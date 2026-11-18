@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const MaxTaskCategoryNameRunes = 80
@@ -53,11 +51,6 @@ func normalizeTaskCategoryName(name string) (string, string, error) {
 		return "", "", fmt.Errorf("%w: name exceeds %d characters", ErrTaskCategoryInvalid, MaxTaskCategoryNameRunes)
 	}
 	return name, strings.ToLower(name), nil
-}
-
-func taskCategoryUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
 }
 
 func (d *DB) CreateTaskCategory(name string) (*TaskCategory, error) {
@@ -137,7 +130,7 @@ FROM updated`, id, name, nkey))
 	if err == sql.ErrNoRows {
 		return nil, ErrTaskCategoryNotFound
 	}
-	if taskCategoryUniqueViolation(err) {
+	if isUniqueViolation(err) {
 		return nil, ErrTaskCategoryNameConflict
 	}
 	if err != nil {
