@@ -7,12 +7,14 @@ import {
   ChevronRightIcon,
   FilePlusIcon,
   FileTextIcon,
+  FileUpIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
   PlusIcon,
   Trash2Icon,
   UploadIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -29,6 +31,14 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -48,6 +58,74 @@ function fmtTime(ts?: string) {
     hour: "2-digit",
     minute: "2-digit",
   });
+}
+
+// ── Import helpers ────────────────────────────────────────────────────────
+type ImportMeta = { name: string; description: string };
+
+function fmtBytes(n: number) {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+// Mirrors the backend's validSkillName: 1–64 characters, starts with a lowercase
+// ASCII letter or a non-ASCII letter, then letters/digits/hyphens. No spaces, dots,
+// separators, leading/trailing hyphens or repeated hyphens.
+function skillNameError(raw: string): string | null {
+  const name = raw.trim();
+  if (!name) return "No skill name found — add a name: line to the frontmatter.";
+  const chars = [...name];
+  if (chars.length > 64) return "The name must be 64 characters or fewer.";
+  const isLetter = (ch: string) => {
+    const cp = ch.codePointAt(0) ?? 0;
+    return (cp >= 97 && cp <= 122) || (cp > 127 && /\p{L}/u.test(ch));
+  };
+  const isDigit = (ch: string) => {
+    const cp = ch.codePointAt(0) ?? 0;
+    return (cp >= 48 && cp <= 57) || (cp > 127 && /\p{Nd}/u.test(ch));
+  };
+  if (!isLetter(chars[0])) return "The name must start with a letter (ASCII names are lowercase).";
+  if (chars[chars.length - 1] === "-" || name.includes("--"))
+    return "Hyphens cannot repeat or sit at the end of the name.";
+  for (const ch of chars) {
+    if (!isLetter(ch) && !isDigit(ch) && ch !== "-")
+      return "Use lowercase letters, digits, hyphens or non-ASCII letters only — no spaces, dots or separators.";
+  }
+  return null;
+}
+
+function parseFrontmatter(text: string): ImportMeta {
+  // Mirrors the backend scan: everything between the first two `---` lines, keys are
+  // case-sensitive (name / description), surrounding quotes trimmed.
+  const lines = text
+    .replace(/^\uFEFF/, "")
+    .replace(/\r\n/g, "\n")
+    .split("\n");
+  const out: ImportMeta = { name: "", description: "" };
+  let inFrontmatter = false;
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed === "---") {
+      if (!inFrontmatter) {
+        inFrontmatter = true;
+        continue;
+      }
+      break;
+    }
+    if (!inFrontmatter) continue;
+    const m = /^(name|description)\s*:\s*(.*)$/.exec(trimmed);
+    if (!m) continue;
+    let value = m[2].trim();
+    if (
+      value.length >= 2 &&
+      ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+    ) {
+      value = value.slice(1, -1);
+    }
+    out[m[1] as keyof ImportMeta] = value;
+  }
+  return out;
 }
 
 // ── Tree node ──────────────────────────────────────────────────────────────
@@ -349,6 +427,19 @@ export default function SkillsPage() {
   const [uploading, setUploading] = React.useState(false);
   const uploadRef = React.useRef<HTMLInputElement>(null);
 
+  // import skill dialog
+  const [importOpen, setImportOpen] = React.useState(false);
+  const [importFile, setImportFile] = React.useState<File | null>(null);
+  const [importKind, setImportKind] = React.useState<"markdown" | "zip">("markdown");
+  const [importMeta, setImportMeta] = React.useState<ImportMeta | null>(null);
+  const [importReading, setImportReading] = React.useState(false);
+  const [importOverwrite, setImportOverwrite] = React.useState(false);
+  const [importing, setImporting] = React.useState(false);
+  const [importError, setImportError] = React.useState<string | null>(null);
+  const [importConflict, setImportConflict] = React.useState(false);
+  const [importDragging, setImportDragging] = React.useState(false);
+  const importRef = React.useRef<HTMLInputElement>(null);
+
   // skill detail — MCP edit state (optimistic, rolls back on error)
   const [detailMcps, setDetailMcps] = React.useState<string[]>([]);
 
@@ -421,6 +512,117 @@ export default function SkillsPage() {
     e.target.value = ""; // reset so picking the same file again re-fires
     if (f) uploadZip(f);
   }
+
+  // ── Import a skill (.md / .markdown / .zip) ───────────────────────────────
+  function resetImport() {
+    setImportFile(null);
+    setImportKind("markdown");
+    setImportMeta(null);
+    setImportReading(false);
+    setImportOverwrite(false);
+    setImportError(null);
+    setImportConflict(false);
+    setImportDragging(false);
+    if (importRef.current) importRef.current.value = "";
+  }
+
+  async function prepareImport(file: File) {
+    const isMarkdown = /\.(md|markdown)$/i.test(file.name) || file.type === "text/markdown";
+    const isZip = /\.zip$/i.test(file.name) || file.type === "application/zip";
+    if (!isMarkdown && !isZip) {
+      setImportFile(null);
+      setImportMeta(null);
+      setImportError("Choose a .md, .markdown or .zip file.");
+      return;
+    }
+
+    setImportError(null);
+    setImportConflict(false);
+    setImportOverwrite(false);
+    setImportFile(file);
+    setImportKind(isMarkdown ? "markdown" : "zip");
+
+    if (!isMarkdown) {
+      setImportMeta(null);
+      return;
+    }
+
+    setImportReading(true);
+    try {
+      const fm = parseFrontmatter(await file.text());
+      const fallback = file.name.replace(/\.(md|markdown)$/i, "");
+      setImportMeta({
+        name: fm.name.trim() || fallback,
+        description: fm.description.trim(),
+      });
+    } catch {
+      setImportMeta({ name: file.name.replace(/\.(md|markdown)$/i, ""), description: "" });
+      setImportError("Could not read the file. Try choosing it again.");
+    } finally {
+      setImportReading(false);
+    }
+  }
+
+  function onImportPick(e: React.ChangeEvent<HTMLInputElement>) {
+    const f = e.target.files?.[0];
+    e.target.value = ""; // allow re-picking the same file
+    if (f) void prepareImport(f);
+  }
+
+  function onImportDragOver(e: React.DragEvent) {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    setImportDragging(true);
+  }
+
+  function onImportDragLeave(e: React.DragEvent) {
+    if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+    setImportDragging(false);
+  }
+
+  function onImportDrop(e: React.DragEvent) {
+    if (!e.dataTransfer.types.includes("Files")) return;
+    e.preventDefault();
+    setImportDragging(false);
+    const f = e.dataTransfer.files?.[0];
+    if (f) void prepareImport(f);
+  }
+
+  async function submitImport() {
+    if (!importFile) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const r = await api.uploadSkill(importFile, importOverwrite);
+      toast.success(
+        importKind === "zip" && typeof r.files === "number"
+          ? `Skill imported: ${r.name} (${r.files} files)`
+          : `Skill imported: ${r.name}`,
+      );
+      setImportOpen(false);
+      resetImport();
+      load();
+      setSelected({ skill: r.name, path: null });
+    } catch (e) {
+      const msg = (e as Error).message;
+      const conflict = !importOverwrite && msg.includes("already exists");
+      setImportConflict(conflict);
+      setImportError(conflict ? `${msg} — tick the overwrite box below and import again.` : msg);
+      toast.error(`Import failed: ${msg}`);
+    } finally {
+      setImporting(false);
+    }
+  }
+
+  const importNameError = importKind === "markdown" && importMeta ? skillNameError(importMeta.name) : null;
+  const importExists = importKind === "markdown" && importMeta ? skills.some((s) => s.name === importMeta.name) : false;
+  const importCanSubmit =
+    !!importFile &&
+    !importing &&
+    !importReading &&
+    (importKind === "zip" ||
+      (!!importMeta && !importNameError && ((!importExists && !importConflict) || importOverwrite)));
 
   React.useEffect(() => {
     if (creating) {
@@ -854,6 +1056,10 @@ export default function SkillsPage() {
               <PlusIcon className="size-3.5" />
               Create skill
             </Button>
+            <Button size="sm" variant="outline" className="w-full" onClick={() => setImportOpen(true)}>
+              <FileUpIcon className="size-3.5" />
+              Import skill
+            </Button>
             <input
               ref={uploadRef}
               type="file"
@@ -1159,6 +1365,178 @@ export default function SkillsPage() {
           )}
         </div>
       </div>
+
+      {/* ── import skill dialog ── */}
+      <Dialog
+        open={importOpen}
+        onOpenChange={(o) => {
+          setImportOpen(o);
+          if (!o) resetImport();
+        }}
+      >
+        <DialogContent
+          className={cn("max-w-lg sm:max-w-lg", importDragging && "ring-2 ring-primary/30")}
+          onDragOver={onImportDragOver}
+          onDragLeave={onImportDragLeave}
+          onDrop={onImportDrop}
+        >
+          <DialogHeader>
+            <DialogTitle>Import skill</DialogTitle>
+            <DialogDescription>
+              Bring in a single markdown skill or a .zip archive exported from another library.
+            </DialogDescription>
+          </DialogHeader>
+
+          <input ref={importRef} type="file" accept=".md,.markdown,.zip" className="hidden" onChange={onImportPick} />
+
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => importRef.current?.click()}
+              aria-label="Choose a skill file to import"
+              className={cn(
+                "flex w-full flex-col items-center justify-center gap-1.5 rounded-[12px] border border-dashed px-4 py-7 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                importDragging ? "border-primary bg-primary/8" : "border-border bg-muted/20 hover:bg-muted/40",
+              )}
+            >
+              <span
+                className={cn(
+                  "flex size-9 items-center justify-center rounded-lg",
+                  importDragging ? "bg-primary/15 text-primary" : "bg-muted text-muted-foreground",
+                )}
+              >
+                <UploadIcon className="size-4" />
+              </span>
+              <span className="font-medium text-[13px]">
+                {importDragging ? "Drop to import" : "Drop a file here, or click to browse"}
+              </span>
+              <span className="text-[11px] text-muted-foreground">Markdown (.md, .markdown) or archive (.zip)</span>
+            </button>
+
+            {importFile && (
+              <div className="rounded-[12px] border border-border bg-card p-3">
+                <div className="flex items-start gap-2">
+                  <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-[13px]" title={importFile.name}>
+                      {importFile.name}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">{fmtBytes(importFile.size)}</p>
+                  </div>
+                  <Button
+                    size="icon-sm"
+                    variant="ghost"
+                    className="-mt-1 -mr-1"
+                    aria-label="Remove selected file"
+                    disabled={importing}
+                    onClick={resetImport}
+                  >
+                    <XIcon />
+                  </Button>
+                </div>
+
+                {importKind === "zip" && (
+                  <p className="mt-2 border-border border-t pt-2 text-[11px] text-muted-foreground leading-relaxed">
+                    The archive's SKILL.md sets the skill name and its files; contents are installed as-is.
+                  </p>
+                )}
+                {importKind === "markdown" && importReading && (
+                  <p className="mt-2 border-border border-t pt-2 text-[11px] text-muted-foreground">
+                    Reading frontmatter…
+                  </p>
+                )}
+                {importKind === "markdown" && !importReading && importMeta && (
+                  <dl className="mt-2 space-y-1.5 border-border border-t pt-2">
+                    <div className="flex gap-3">
+                      <dt className="w-24 shrink-0 text-[11px] text-muted-foreground leading-5">Skill name</dt>
+                      <dd className="min-w-0 flex-1 truncate font-mono text-xs leading-5" title={importMeta.name}>
+                        {importMeta.name}
+                      </dd>
+                    </div>
+                    <div className="flex gap-3">
+                      <dt className="w-24 shrink-0 text-[11px] text-muted-foreground leading-5">Description</dt>
+                      <dd
+                        className={cn(
+                          "min-w-0 flex-1 text-[13px] leading-5",
+                          !importMeta.description && "text-muted-foreground",
+                        )}
+                      >
+                        {importMeta.description || "No description"}
+                      </dd>
+                    </div>
+                    <div className="flex gap-3">
+                      <dt className="w-24 shrink-0 text-[11px] text-muted-foreground leading-5">Target</dt>
+                      <dd className="min-w-0 flex-1 truncate font-mono text-xs leading-5">{`skills/${importMeta.name}`}</dd>
+                    </div>
+                  </dl>
+                )}
+
+                {importKind === "markdown" && importNameError && (
+                  <p
+                    role="alert"
+                    className="mt-2 flex items-start gap-1.5 border-border border-t pt-2 text-[11px] text-destructive leading-relaxed"
+                  >
+                    <AlertTriangleIcon className="mt-0.5 size-3 shrink-0" />
+                    <span>{importNameError}</span>
+                  </p>
+                )}
+              </div>
+            )}
+
+            {importFile && (importKind === "zip" || importExists || importConflict) && (
+              <div className="rounded-[12px] border border-border p-3">
+                <label htmlFor="import-overwrite" className="flex cursor-pointer items-start gap-2">
+                  <Checkbox
+                    id="import-overwrite"
+                    className="mt-0.5"
+                    checked={importOverwrite}
+                    onCheckedChange={(on) => setImportOverwrite(on === true)}
+                    disabled={importing}
+                  />
+                  <span className="space-y-0.5">
+                    <span className="block font-medium text-[13px]">
+                      {importKind === "zip"
+                        ? "Overwrite if the skill already exists"
+                        : `Overwrite existing skill ${importMeta?.name}`}
+                    </span>
+                    <span className="block text-[11px] text-muted-foreground leading-relaxed">
+                      {importKind === "zip"
+                        ? "Off by default. If the archive's skill is already installed, the import stops instead of replacing it."
+                        : "Tick to replace the existing directory and its files. This cannot be undone."}
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
+
+            {importError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-[12px] border border-destructive/30 bg-destructive/5 px-3 py-2 text-[12px] text-destructive leading-relaxed"
+              >
+                <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
+                <span>{importError}</span>
+              </div>
+            )}
+          </div>
+
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setImportOpen(false);
+                resetImport();
+              }}
+              disabled={importing}
+            >
+              Cancel
+            </Button>
+            <Button onClick={() => void submitImport()} disabled={!importCanSubmit}>
+              {importing ? "Importing…" : "Import skill"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* ── delete confirmation ── */}
       <AlertDialog

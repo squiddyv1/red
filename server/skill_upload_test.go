@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"os"
 	"path/filepath"
 	"strings"
@@ -103,12 +105,27 @@ func buildZip(t *testing.T, files ...zipFile) []byte {
 	return buf.Bytes()
 }
 
-// uploadZip posts raw zip bytes to fsUploadSkill and returns the response.
-func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (*httptest.ResponseRecorder, map[string]any) {
+// uploadFile posts raw bytes as the "file" part with an explicit part content type
+// and returns the response.
+func uploadFile(t *testing.T, skillDir, fieldFilename, contentType string, data []byte) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	return uploadFileTo(t, skillDir, "/api/skills/upload", fieldFilename, contentType, data)
+}
+
+// uploadFileTo is uploadFile with an explicit request target (for query strings).
+func uploadFileTo(t *testing.T, skillDir, target, fieldFilename, contentType string, data []byte) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
-	fw, err := mw.CreateFormFile("file", filename)
+	h := make(textproto.MIMEHeader)
+	h.Set("Content-Disposition", mime.FormatMediaType("form-data", map[string]string{
+		"name":     "file",
+		"filename": fieldFilename,
+	}))
+	if contentType != "" {
+		h.Set("Content-Type", contentType)
+	}
+	fw, err := mw.CreatePart(h)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +134,7 @@ func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (*ht
 	}
 	mw.Close()
 
-	req := httptest.NewRequest(http.MethodPost, "/api/skills/upload", &body)
+	req := httptest.NewRequest(http.MethodPost, target, &body)
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	rr := httptest.NewRecorder()
 	(&Server{skillDir: skillDir}).fsUploadSkill(rr, req)
@@ -125,6 +142,12 @@ func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (*ht
 	var out map[string]any
 	_ = json.Unmarshal(rr.Body.Bytes(), &out)
 	return rr, out
+}
+
+// uploadZip posts raw zip bytes to fsUploadSkill and returns the response.
+func uploadZip(t *testing.T, skillDir string, filename string, data []byte) (*httptest.ResponseRecorder, map[string]any) {
+	t.Helper()
+	return uploadFile(t, skillDir, filename, "", data)
 }
 
 const zhSkillMD = "---\nname: chinese-skill\ndescription: test\n---\nbody\n"
@@ -239,5 +262,166 @@ func TestSkillNameFromFrontmatterQuoted(t *testing.T) {
 	got := skillNameFromFrontmatter([]byte("---\nname: \"chinese-skill\"\ndescription: x\n---\n"))
 	if got != "chinese-skill" {
 		t.Fatalf("name = %q, want chinese-skill", got)
+	}
+}
+
+func TestSkillDescriptionFromFrontmatter(t *testing.T) {
+	got := skillDescriptionFromFrontmatter([]byte("---\nname: x\ndescription: \"does things\"\n---\nbody\n"))
+	if got != "does things" {
+		t.Fatalf("description = %q, want \"does things\"", got)
+	}
+	if got := skillDescriptionFromFrontmatter([]byte("---\nname: x\n---\n")); got != "" {
+		t.Fatalf("description = %q, want empty", got)
+	}
+}
+
+func TestUploadSkillMarkdownHappyPath(t *testing.T) {
+	dir := t.TempDir()
+	md := []byte("---\nname: md-skill\ndescription: A markdown skill\n---\n# body\n")
+	rr, out := uploadFile(t, dir, "ignored.zip", "text/markdown; charset=utf-8", md)
+	if rr.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body)
+	}
+	if out["name"] != "md-skill" || out["dir"] != "skills/md-skill" ||
+		out["description"] != "A markdown skill" || out["overwritten"] != false {
+		t.Fatalf("unexpected response: %v", out)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "md-skill", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read installed SKILL.md: %v", err)
+	}
+	if !bytes.Equal(got, md) {
+		t.Fatalf("installed content = %q, want %q", got, md)
+	}
+}
+
+func TestUploadSkillMarkdownCollision(t *testing.T) {
+	dir := t.TempDir()
+	md := []byte("---\nname: dup-skill\n---\nbody\n")
+	if rr, _ := uploadFile(t, dir, "dup.md", "", md); rr.Code != 200 {
+		t.Fatalf("first upload status = %d, body = %s", rr.Code, rr.Body)
+	}
+	rr, out := uploadFile(t, dir, "dup.md", "", md)
+	if rr.Code != 409 {
+		t.Fatalf("status = %d, want 409 (body %s)", rr.Code, rr.Body)
+	}
+	if msg, _ := out["error"].(string); !strings.Contains(msg, "already exists") {
+		t.Fatalf("error = %q, want an already-exists message", msg)
+	}
+}
+
+func TestUploadSkillMarkdownOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	first := []byte("---\nname: over-skill\n---\nfirst\n")
+	second := []byte("---\nname: over-skill\n---\nsecond\n")
+	if rr, _ := uploadFile(t, dir, "over.md", "", first); rr.Code != 200 {
+		t.Fatalf("first upload status = %d, body = %s", rr.Code, rr.Body)
+	}
+	rr, out := uploadFileTo(t, dir, "/api/skills/upload?overwrite=true", "over.md", "", second)
+	if rr.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body)
+	}
+	if out["overwritten"] != true {
+		t.Fatalf("overwritten = %v, want true", out["overwritten"])
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "over-skill", "SKILL.md"))
+	if err != nil {
+		t.Fatalf("read installed SKILL.md: %v", err)
+	}
+	if !bytes.Equal(got, second) {
+		t.Fatalf("content = %q, want the replacement %q", got, second)
+	}
+}
+
+func TestUploadSkillMarkdownInvalidName(t *testing.T) {
+	cases := map[string]string{
+		"space.md":     "---\nname: Bad Name\n---\n",
+		"traversal.md": "---\nname: ../evil\n---\n",
+		"uppercase.md": "---\nname: BadName\n---\n",
+		"Bad Name.md":  "# no frontmatter, bad filename stem\n",
+	}
+	for file, body := range cases {
+		dir := t.TempDir()
+		rr, _ := uploadFile(t, dir, file, "", []byte(body))
+		if rr.Code != 400 {
+			t.Errorf("%s: status = %d, want 400 (body %s)", file, rr.Code, rr.Body)
+			continue
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Errorf("%s: upload left files behind: %v", file, entries)
+		}
+	}
+}
+
+func TestUploadSkillMarkdownFilenameFallback(t *testing.T) {
+	dir := t.TempDir()
+	md := []byte("# no frontmatter\n")
+	rr, out := uploadFile(t, dir, "web-recon.md", "", md)
+	if rr.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body)
+	}
+	if out["name"] != "web-recon" || out["dir"] != "skills/web-recon" || out["description"] != "" {
+		t.Fatalf("unexpected response: %v", out)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "web-recon", "SKILL.md")); err != nil {
+		t.Fatalf("missing installed SKILL.md: %v", err)
+	}
+
+	dir2 := t.TempDir()
+	rr, out = uploadFile(t, dir2, "port-scan.markdown", "", md)
+	if rr.Code != 200 {
+		t.Fatalf(".markdown status = %d, body = %s", rr.Code, rr.Body)
+	}
+	if out["name"] != "port-scan" {
+		t.Fatalf("name = %v, want port-scan", out["name"])
+	}
+}
+
+func TestUploadSkillMarkdownOversized(t *testing.T) {
+	dir := t.TempDir()
+	big := bytes.Repeat([]byte("a"), maxSkillMDBytes+1)
+	rr, out := uploadFile(t, dir, "big.md", "", big)
+	if rr.Code != 400 {
+		t.Fatalf("status = %d, want 400 (body %s)", rr.Code, rr.Body)
+	}
+	if msg, _ := out["error"].(string); !strings.Contains(msg, "too large") {
+		t.Fatalf("error = %q, want a size-limit message", msg)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("upload left files behind: %v", entries)
+	}
+}
+
+// A markdown file is recognised by its part content type even without a .md suffix.
+func TestUploadSkillMarkdownContentType(t *testing.T) {
+	dir := t.TempDir()
+	md := []byte("---\nname: typed-skill\n---\nbody\n")
+	rr, out := uploadFile(t, dir, "skill.txt", "text/markdown", md)
+	if rr.Code != 200 {
+		t.Fatalf("status = %d, body = %s", rr.Code, rr.Body)
+	}
+	if out["name"] != "typed-skill" {
+		t.Fatalf("name = %v, want typed-skill", out["name"])
+	}
+	if _, err := os.Stat(filepath.Join(dir, "typed-skill", "SKILL.md")); err != nil {
+		t.Fatalf("missing installed SKILL.md: %v", err)
+	}
+}
+
+func TestUploadSkillMarkdownFilenameTraversal(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "skills")
+	rr, _ := uploadFile(t, dir, "../../evil.md", "", []byte("---\nname: evil\n---\n"))
+	if rr.Code != 400 {
+		t.Fatalf("status = %d, want 400 (body %s)", rr.Code, rr.Body)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Fatalf("upload left files behind: %v", entries)
+	}
+	if _, err := os.Stat(filepath.Join(parent, "evil")); err == nil {
+		t.Fatal("upload escaped the skill directory")
+	}
+	if _, err := os.Stat(filepath.Join(parent, "evil.md")); err == nil {
+		t.Fatal("upload wrote outside the skill directory")
 	}
 }

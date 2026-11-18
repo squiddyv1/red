@@ -1158,10 +1158,19 @@ export const api = {
     mcps?: string[];
     instructions?: string;
   }) => post<{ name: string }>("/skills", s),
-  // uploadSkill installs a skill from a .zip (multipart). Surfaces the backend
-  // error text (e.g. already exists / missing SKILL.md) so the UI can show a precise message.
-  uploadSkill: async (file: File, overwrite = false): Promise<{ name: string; files: number }> => {
-    if (MOCK) return { name: file.name.replace(/\.zip$/i, ""), files: 1 };
+  // uploadSkill installs a skill from a .zip archive or a single markdown file (multipart).
+  // A zip answers { name, files }; a markdown file answers { name, dir, description, overwritten }.
+  // Surfaces the backend error text (e.g. already exists / missing SKILL.md) so the UI can show a precise message.
+  uploadSkill: async (
+    file: File,
+    overwrite = false,
+  ): Promise<{ name: string; files?: number; dir?: string; description?: string; overwritten?: boolean }> => {
+    if (MOCK) {
+      const stem = file.name.replace(/\.(md|markdown|zip)$/i, "");
+      return /\.(md|markdown)$/i.test(file.name)
+        ? { name: stem, dir: `skills/${stem}`, description: "", overwritten: overwrite }
+        : { name: stem, files: 1 };
+    }
     const fd = new FormData();
     fd.append("file", file);
     const token = getToken();
