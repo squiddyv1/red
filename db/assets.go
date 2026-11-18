@@ -267,12 +267,7 @@ func (s *AssetStore) UpsertRootDomain(req UpsertRootDomainReq) (int64, error) {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
+	taskIDs := assetTaskIDs(req.TaskID)
 
 	var icpVal any
 	if req.ICP != "" {
@@ -322,6 +317,15 @@ func ValidateAssetIP(value string) error {
 		ErrAssetIPInvalid, value)
 }
 
+// assetTaskIDs renders the bigint[] literal for assets.task_ids. A non-positive
+// task id means "not linked to a task" and produces an empty array.
+func assetTaskIDs(taskID int64) string {
+	if taskID > 0 {
+		return fmt.Sprintf("{%d}", taskID)
+	}
+	return "{}"
+}
+
 // =====================================================================
 // UpsertIP
 // =====================================================================
@@ -353,12 +357,7 @@ func (s *AssetStore) UpsertIP(req UpsertIPReq) (int64, error) {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
+	taskIDs := assetTaskIDs(req.TaskID)
 
 	boundDomains := marshalStringArray(req.BoundDomains)
 	openPortsJSON, err := marshalPortServices(req.OpenPorts)
@@ -505,12 +504,7 @@ func (s *AssetStore) UpsertSubdomain(req UpsertSubdomainReq) (id int64, err erro
 		companyID, _ = s.resolveCompanyWithICP("", ipStr, "")
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
+	taskIDs := assetTaskIDs(req.TaskID)
 
 	var icpVal, csegVal, ipVal any
 	if req.ICP != "" {
@@ -575,12 +569,7 @@ func (s *AssetStore) UpsertApp(req UpsertAppReq) (int64, error) {
 		})
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
+	taskIDs := assetTaskIDs(req.TaskID)
 
 	var bundleVal, catVal, descVal, icpVal, companyIDVal any
 	companySource := "scope"
@@ -705,12 +694,7 @@ func (s *AssetStore) UpsertHTTPService(req UpsertHTTPServiceReq) (int64, error) 
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
+	taskIDs := assetTaskIDs(req.TaskID)
 
 	techsArr := marshalStringArray(req.Technologies)
 	authJSON, err := marshalJSONBArray(req.Auth)
@@ -854,12 +838,7 @@ func (s *AssetStore) UpsertOtherService(req UpsertOtherServiceReq) (int64, error
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
+	taskIDs := assetTaskIDs(req.TaskID)
 
 	authJSON, err := marshalJSONBArray(req.Auth)
 	if err != nil {
@@ -989,12 +968,7 @@ func (s *AssetStore) UpsertEndpoint(req UpsertEndpointReq) (int64, error) {
 		return 0, err
 	}
 
-	var taskIDs string
-	if req.TaskID > 0 {
-		taskIDs = fmt.Sprintf("{%d}", req.TaskID)
-	} else {
-		taskIDs = "{}"
-	}
+	taskIDs := assetTaskIDs(req.TaskID)
 
 	paramsJSON, err := marshalJSONBArray(req.Params)
 	if err != nil {
