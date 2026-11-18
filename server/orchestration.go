@@ -500,9 +500,10 @@ func (s *Server) seedOrchestrationTools() {
 	s.seedPlannerDefaultBindings()
 	s.seedPlannerListAssetsBinding()
 	s.seedCompanyScopeRebind()
-	s.seedWorkerReadToolsUnbind()  // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
-	s.seedWorkerReadbackRebind()   // repairs an old migration's wrong removal: re-binds search_all_worker_traces/get_worker_trace/node_detail back onto worker (one-time)
-	s.seedTaskCredentialBindings() // save/list_task_credential onto worker + pentest (one-time, #3)
+	s.seedWorkerReadToolsUnbind()   // list_facts/list_companies/list_worker_traces unbound from worker's defaults (one-time)
+	s.seedWorkerReadToolsUnbindV2() // repair DBs where worker was re-bound to list_facts after v1 (one-time)
+	s.seedWorkerReadbackRebind()    // repairs an old migration's wrong removal: re-binds search_all_worker_traces/get_worker_trace/node_detail back onto worker (one-time)
+	s.seedTaskCredentialBindings()  // save/list_task_credential onto worker + pentest (one-time, #3)
 	s.seedAutoReportFindingBinding()
 	s.unbindGoalMetDefault()
 	s.reseedGoalsPrompt()             // goals prompt gains the "extract operation constraints" step → old DBs append a new default version (one-time)
@@ -884,6 +885,50 @@ func (s *Server) seedWorkerReadToolsUnbind() {
 		}
 	}
 	_ = s.m.pg.SetSetting(flag, "true")
+}
+
+// seedWorkerReadToolsUnbindV2 re-applies the worker read-tool unbind ONCE on
+// databases where the v1 pass did not hold. v1 itself ran (its flag is set and its
+// other two targets stayed clean), but list_facts got worker re-bound afterwards —
+// no code path adds worker to that tool (the seed default is mainagent+planner,
+// and every migration touching it either removes worker or preserves bindings
+// while refreshing desc/schema), so it came from an out-of-band binding edit.
+// The result was worse than a missing tool: ToolResolve injected the task-less
+// server-level copy into every worker run, so the model saw a callable tool that
+// failed 100% of the time with "requires a task context". Note that the injection
+// hazard itself is fixed in resolveDomainInjections; this migration removes the
+// stale default so the tool page and the resolved list agree again.
+//
+// One-shot + flag-guarded: a user who deliberately re-binds worker AFTER this
+// ships is not overridden. planner/mainagent bindings are untouched
+// (RemoveAgentFromTool is per-tool + membership-guarded).
+func (s *Server) seedWorkerReadToolsUnbindV2() {
+	const flag = "worker_readtools_unbind_v2"
+	if v, _, _ := s.m.pg.GetSetting(flag); v == "true" {
+		return
+	}
+	unbound := make([]string, 0, 3)
+	for _, k := range []string{
+		"list_facts", "list_companies", "list_worker_traces",
+	} {
+		before, err := s.m.pg.GetTool(k)
+		if err != nil {
+			log.Printf("[worker] failed to read %s before unbind: %v", k, err)
+			return // flag not set; retried on next startup
+		}
+		if before == nil || !contains(before.Agents, "worker") {
+			continue // already clean (or no such row): nothing to do
+		}
+		if err := s.m.pg.RemoveAgentFromTool("worker", k); err != nil {
+			log.Printf("[worker] failed to unbind %s from worker: %v", k, err)
+			return // on error the flag is not set; retried on next startup
+		}
+		unbound = append(unbound, k)
+	}
+	_ = s.m.pg.SetSetting(flag, "true")
+	if len(unbound) > 0 {
+		log.Printf("[worker] unbound stale read-tool bindings from worker (one-time): %s", strings.Join(unbound, ", "))
+	}
 }
 
 // seedWorkerReadbackRebind re-binds the cross-work look-back / drill-down tools onto
