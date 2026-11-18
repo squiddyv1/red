@@ -1034,15 +1034,7 @@ func (s *ExplorationStore) FactsYielded(intentID int64) ([]int64, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
+	return scanInt64IDs(rows)
 }
 
 // FindingLineage returns the sub-DAG that leads FROM the exploration root TO the

@@ -1027,15 +1027,7 @@ func (d *DB) SkillAgents(skillName string) ([]int64, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return scanInt64IDs(rows)
 }
 
 // SetAgentSkillVisibility replaces all skill visibility for an agent.
@@ -1083,15 +1075,7 @@ func (d *DB) AgentVisible(agentID int64, kind string) ([]int64, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return scanInt64IDs(rows)
 }
 
 // ResourceAgents returns the agent ids that can see a resource.
@@ -1101,15 +1085,7 @@ func (d *DB) ResourceAgents(kind string, resourceID int64) ([]int64, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return scanInt64IDs(rows)
 }
 
 // SetAgentVisibilityKind replaces the full set of visible resources of a kind for

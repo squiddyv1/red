@@ -326,15 +326,7 @@ func (d *DB) TaskSourceIDs(taskID int64) ([]int64, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return scanInt64IDs(rows)
 }
 
 // TaskCompanyIDs returns the companies whose asset scopes are available to the
@@ -348,15 +340,7 @@ ORDER BY id`, taskID)
 		return nil, err
 	}
 	defer rows.Close()
-	var out []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	return scanInt64IDs(rows)
 }
 
 func (d *DB) TaskSources(taskID int64) ([]TaskSource, error) {
