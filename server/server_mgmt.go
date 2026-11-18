@@ -80,6 +80,17 @@ func pathInt(r *http.Request, name string) (int64, bool) {
 
 func decode(r *http.Request, v any) error { return json.NewDecoder(r.Body).Decode(v) }
 
+// writeDecodeError reports a failed request-body decode: an oversized body gets
+// 413 with the shared message, anything else 400 with the decoder error.
+func writeDecodeError(w http.ResponseWriter, err error) {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+		return
+	}
+	writeErr(w, http.StatusBadRequest, err.Error())
+}
+
 // ---------- tasks (delete) ----------
 
 const taskDeleteDrainTimeout = 10 * time.Second

@@ -34,12 +34,7 @@ func (s *Server) attachTaskAssets(w http.ResponseWriter, r *http.Request) {
 		Scope         companyScopeInputs `json:"scope"`
 	}
 	if err := decode(r, &request); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
-		} else {
-			writeErr(w, http.StatusBadRequest, err.Error())
-		}
+		writeDecodeError(w, err)
 		return
 	}
 	request.SourceSummary = strings.TrimSpace(request.SourceSummary)
