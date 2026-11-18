@@ -4010,11 +4010,15 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // pure vulnerabilities (facts are a separate KindFact and never enter the report)
+	// The report belongs to ONE task: count that task's assets, not the global
+	// store. The previous QueryByType sweep stamped every asset in the database
+	// onto every task report (a single-host DVWA run reported 146 subdomains and
+	// 11 IPs borrowed from unrelated engagements).
+	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	counts := map[string]int{}
-	for _, ty := range []string{"root_domain", "ip", "subdomain", "app", "service", "endpoint"} {
-		ns, _ := s.m.Assets().QueryByType(ty, 100000, 0)
-		if len(ns) > 0 {
-			counts[ty] = len(ns)
+	if taskID > 0 {
+		if c, err := s.m.Assets().CountsByTypeForTask(taskID); err == nil {
+			counts = c
 		}
 	}
 	md := report.Markdown(report.Input{
