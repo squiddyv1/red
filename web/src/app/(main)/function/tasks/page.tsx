@@ -963,27 +963,13 @@ export default function TasksPage() {
                       className="font-mono"
                       onSort={sortTasksBy}
                     />
-                    <TableHead>Name</TableHead>
-                    <TableHead>Description</TableHead>
-                    <TableHead>Goal</TableHead>
+                    <TableHead className="min-w-[160px]">Name</TableHead>
+                    <TableHead className="min-w-[120px]">Goal</TableHead>
                     <SortableTaskHead
                       field="status"
                       label="Status"
                       activeField={sortField}
                       direction={sortDirection}
-                      onSort={sortTasksBy}
-                    />
-                    <TableHead className="text-center">Goal progress</TableHead>
-                    <TableHead className="text-center" title="Critical / High / Medium / Low">
-                      Findings <span className="text-muted-foreground font-normal">C/H/M/L</span>
-                    </TableHead>
-                    <TableHead className="text-center">Running workers</TableHead>
-                    <SortableTaskHead
-                      field="created"
-                      label="Created at"
-                      activeField={sortField}
-                      direction={sortDirection}
-                      align="right"
                       onSort={sortTasksBy}
                     />
                     <SortableTaskHead
@@ -992,10 +978,25 @@ export default function TasksPage() {
                       activeField={sortField}
                       direction={sortDirection}
                       align="right"
+                      className="min-w-[104px]"
+                      onSort={sortTasksBy}
+                    />
+                    <TableHead className="text-right">Goal progress</TableHead>
+                    {/* The C/H/M/L order lives in the tooltip so the column clears the pinned Actions column. */}
+                    <TableHead className="min-w-[96px] text-right" title="Critical / High / Medium / Low">
+                      Findings
+                    </TableHead>
+                    <TableHead className="text-right">Running workers</TableHead>
+                    <SortableTaskHead
+                      field="created"
+                      label="Created at"
+                      activeField={sortField}
+                      direction={sortDirection}
+                      align="right"
                       onSort={sortTasksBy}
                     />
                     <TableHead className="text-right">Token</TableHead>
-                    <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)]">
+                    <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] before:pointer-events-none before:absolute before:inset-y-0 before:-left-3 before:w-3 before:bg-inherit before:content-['']">
                       Actions
                     </TableHead>
                   </TableRow>
@@ -1220,35 +1221,37 @@ const TaskRow = React.memo(function TaskRow({
         <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{task.id}</code>
       </TableCell>
       <TableCell className="font-medium">
-        <div className="flex max-w-xs items-center gap-2">
+        <div className="flex max-w-[184px] min-w-0 items-center gap-2" title={task.description || undefined}>
           <TaskNameEditor task={task} onRename={onRename} />
           {task.active && <StarIcon className="size-4 shrink-0 fill-ochre text-ochre" />}
           {taskIsPinned(task) && <PinIcon className="text-primary size-4 shrink-0" aria-label="Pinned" />}
         </div>
       </TableCell>
-      <TableCell className="text-muted-foreground max-w-40">
-        <Link
-          href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
-          className="block truncate rounded-sm hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          title={task.description}
-        >
-          {task.description}
-        </Link>
-      </TableCell>
-      <TableCell className="text-muted-foreground max-w-40 truncate" title={task.goal}>
+      <TableCell className="text-muted-foreground max-w-[128px] truncate" title={task.goal}>
         {task.goal}
       </TableCell>
       <TableCell>
         <StatusBadge domain="task" value={task.status} dot />
       </TableCell>
-      <TableCell className="text-muted-foreground text-center text-xs tabular-nums">
+      <TableCell className="text-right text-xs whitespace-nowrap tabular-nums">
+        {(() => {
+          const secs = taskDuration(task, nowSec);
+          if (secs <= 0) return <span className="text-muted-foreground">—</span>;
+          return (
+            <span className={task.status === "running" ? "text-foreground" : "text-muted-foreground"}>
+              {fmtDuration(secs)}
+            </span>
+          );
+        })()}
+      </TableCell>
+      <TableCell className="text-muted-foreground text-right text-xs tabular-nums">
         {typeof task.goals_total === "number" && task.goals_total > 0 ? (
           `${task.goals_met}/${task.goals_total}`
         ) : (
           <span className="text-muted-foreground">—</span>
         )}
       </TableCell>
-      <TableCell className="text-center text-xs tabular-nums">
+      <TableCell className="text-right text-xs tabular-nums">
         {(() => {
           const f = task.findings;
           const total = f ? f.critical + f.high + f.medium + f.low : 0;
@@ -1267,7 +1270,7 @@ const TaskRow = React.memo(function TaskRow({
           );
         })()}
       </TableCell>
-      <TableCell className="text-center text-xs tabular-nums">
+      <TableCell className="text-right text-xs tabular-nums">
         {task.in_flight && task.in_flight > 0 ? (
           <span className="text-foreground font-medium">{task.in_flight}</span>
         ) : (
@@ -1276,17 +1279,6 @@ const TaskRow = React.memo(function TaskRow({
       </TableCell>
       <TableCell className="text-muted-foreground text-right text-xs whitespace-nowrap tabular-nums">
         {fmtDateTime(task.created_unix)}
-      </TableCell>
-      <TableCell className="text-right text-xs whitespace-nowrap tabular-nums">
-        {(() => {
-          const secs = taskDuration(task, nowSec);
-          if (secs <= 0) return <span className="text-muted-foreground">—</span>;
-          return (
-            <span className={task.status === "running" ? "text-foreground" : "text-muted-foreground"}>
-              {fmtDuration(secs)}
-            </span>
-          );
-        })()}
       </TableCell>
       <TableCell
         className="text-right text-xs whitespace-nowrap tabular-nums"
@@ -1308,7 +1300,7 @@ const TaskRow = React.memo(function TaskRow({
           "—"
         )}
       </TableCell>
-      <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-muted/40">
+      <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-muted/40 before:pointer-events-none before:absolute before:inset-y-0 before:-left-3 before:w-3 before:bg-inherit before:content-['']">
         <div className="flex items-center justify-end gap-0.5">
           <Button size="icon" variant="ghost" asChild aria-label="View task details" title="View task details">
             <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
@@ -1362,6 +1354,8 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
     }
   }
 
+  const label = task.name?.trim() ? task.name : task.description?.trim() || "Unnamed";
+
   if (editing) {
     return (
       <div className="flex min-w-0 items-center gap-1">
@@ -1399,7 +1393,7 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
         className="min-w-0 truncate rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title={task.name?.trim() ? task.name : task.description}
       >
-        {task.name?.trim() ? task.name : <span className="text-muted-foreground">Unnamed</span>}
+        {task.name?.trim() ? task.name : <span className="text-muted-foreground">{label}</span>}
       </Link>
       <Button
         type="button"

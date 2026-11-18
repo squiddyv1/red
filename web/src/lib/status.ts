@@ -12,7 +12,7 @@ export const toneClasses: Record<Tone, string> = {
   // rose is used for "Critical" — a solid high-emphasis fill clearly above the soft red outline of "High".
   rose: "bg-destructive text-white border-destructive",
   violet: "bg-sand/20 text-ochre-strong border-sand/40",
-  slate: "bg-steel/10 text-steel-strong border-steel/20",
+  slate: "bg-steel/16 text-steel-strong border-steel/50",
   brand: "bg-primary/10 text-primary border-primary/20",
 };
 

@@ -46,7 +46,7 @@ import { cn } from "@/lib/utils";
 const dailyTrendConfig = {
   input: { label: "Input", color: "var(--chart-1)" },
   output: { label: "Output", color: "var(--chart-4)" },
-  cacheRead: { label: "Cache read", color: "var(--chart-2)" },
+  cacheRead: { label: "Cache read", color: "var(--chart-3)" },
 } satisfies ChartConfig;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -698,7 +698,7 @@ export default function DashboardPage() {
                     label: "Cache hits",
                     value: displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.cacheRead.color!,
-                    text: "text-sage-strong",
+                    text: "text-ochre-strong",
                   },
                   {
                     label: "Output",
@@ -935,20 +935,22 @@ export default function DashboardPage() {
               </div>
             ) : (
               recentFindings.map((f) => (
-                <div key={f.id} className="flex items-start gap-2 py-2.5">
+                <div key={f.id} className="flex items-start gap-3 py-3">
                   <StatusBadge
                     domain="severity"
                     value={f.severity}
                     className="mt-0.5 shrink-0 px-1.5 py-0 text-[10px]"
                   />
                   <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                       <span className="text-xs font-medium">{f.vulnclass}</span>
                       {f.task_description && (
-                        <span className="truncate text-[11px] text-muted-foreground">{f.task_description}</span>
+                        <span className="line-clamp-1 max-w-64 text-[11px] text-muted-foreground">
+                          {f.task_description}
+                        </span>
                       )}
                     </div>
-                    <div className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-muted-foreground">
+                    <div className="mt-1 line-clamp-2 break-words text-[11px] leading-relaxed text-muted-foreground">
                       {f.summary}
                     </div>
                   </div>
