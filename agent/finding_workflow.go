@@ -53,11 +53,13 @@ func findingWorkflowTools(agentKey string, tools []actool.CoreTool) ([]actool.Co
 		note := ""
 		switch tool.Name() {
 		case "report_finding":
-			note = "\nBy default the report agent verifies and binds traffic before writing the report. The reporter keeps verification commands, key output, any known real traffic IDs and their purpose in evidence, so the report agent can check them against the execution records; no extra packet capture is needed for binding. Explicit immediate binding is still supported: traffic_refs or evidence_hint_id may submit already-verified references, the latter reading the structured references of the given hint in this task; if either is invalid the whole report fails. TCP / no-capture cases do not need these optional parameters. The returned finding_id and finding_node_id denote the standalone record and the exploration node respectively."
+			note = "\nThe report agent checks the evidence after the finding is stored; keep verification commands, key output, and real traffic IDs with their purpose in the evidence. Optional immediate binding: traffic_refs / evidence_hint_id (invalid values fail the whole report). For TCP/no-capture, omit them."
 		case "add_hint", "add_task_hint":
-			note = "\nWhen handing off a confirmed vulnerability, keep the verified traffic's IDs, purpose, notes, and order in the corresponding hint's traffic_refs (top-level for a single hint, inside the corresponding hints element for a batch), and state in text exactly which vulnerability it proves. The caller must not hand off only text while dropping existing traffic references. Unverified candidates must not be passed as evidence."
-		case "get_finding_traffic", "bind_finding_traffic", "list_findings", "list_task_findings", "node_detail", "get_task_node_detail", "update_finding_report":
-			note = findingIDGuidance
+			note = "\nWhen handing off a confirmed vulnerability, carry its verified traffic IDs, purpose, and order in traffic_refs; never pass unverified candidates as evidence."
+		case "get_finding_traffic", "bind_finding_traffic":
+			note = "\nfinding_id here is the standalone vulnerability record ID, not the exploration node ID."
+		case "update_finding_report":
+			note = "\nThe finding_id parameter takes the exploration node ID (finding_node_id), not the standalone finding_id."
 		}
 		if note != "" {
 			out[i] = DecorateTool(tool, tool.Description()+note, tool.InputSchema())
@@ -76,7 +78,8 @@ func findingWorkflowTools(agentKey string, tools []actool.CoreTool) ([]actool.Co
 	if has["update_finding_report"] && has["bind_finding_traffic"] && has["get_finding_traffic"] {
 		guidance += "\n\n**Auto-link traffic before reporting (enabled)**: you are responsible for verifying and binding traffic for the vulnerability that triggered this run, then writing the report. First obtain the unambiguous finding_id and finding_node_id from the report_finding return JSON or get_task_node_detail / list_task_findings. Read the vulnerability details, the corresponding intent's execution records, and the existing evidence list, preferring the real IDs handed off by the reporter. If this verification is HTTP and the traffic tools are available, use traffic_search to filter candidates, then traffic_get to verify item by item that the request/response truly supports the vulnerability; domains and times are only for filtering and do not prove attribution. Bind the confirmed evidence in reproduction order via bind_finding_traffic(finding_id, traffic_refs), choosing baseline / proof / verification / supporting and stating the purpose. Operate only on this vulnerability — do not recreate vulnerabilities or re-probe the target. After a successful bind, call get_finding_traffic again for the latest version, read the bodies you need, then pass the version you actually read as evidence_version to update_finding_report (whose finding_id parameter still takes finding_node_id). Do not re-append existing bindings. For TCP, no-capture, unavailable tools, or no exact match, skip auto-binding, write the report from textual/command evidence with the reason stated, and never guess to force traffic in. Do not claim success when binding fails; keep the existing evidence and explain in the report why nothing was bound."
 	}
-	if guidance != "" || has["get_finding_traffic"] || has["update_finding_report"] {
+	if guidance != "" || has["get_finding_traffic"] || has["bind_finding_traffic"] || has["update_finding_report"] ||
+		has["list_findings"] || has["list_task_findings"] || has["node_detail"] || has["get_task_node_detail"] {
 		guidance += findingIDGuidance
 	}
 	return out, guidance
