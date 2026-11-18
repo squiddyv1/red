@@ -116,22 +116,22 @@ func telegramEndpoint(cfg map[string]any) (string, error) {
 // items actually written (see Channel.Send).
 func telegramHTML(m Message) (string, int) {
 	var b strings.Builder
-	b.WriteString("<b>" + telegramEscape(markdownTitle(m)) + "</b>\n")
+	b.WriteString("<b>" + htmlEscape(markdownTitle(m)) + "</b>\n")
 	if m.Batch {
 		// Telegram's limit is in **characters**, so packing is measured in
 		// characters too (runeSize).
 		footer := ""
 		if m.HomeURL != "" {
-			footer = fmt.Sprintf("\n\n<a href=\"%s\">View all on the platform</a>", telegramEscapeAttr(m.HomeURL))
+			footer = fmt.Sprintf("\n\n<a href=\"%s\">View all on the platform</a>", htmlEscapeAttr(m.HomeURL))
 		}
 		kept := packItemCount(m.Items, telegramTextLimit, telegramReservedRunes, footer, runeSize, func(it Item, idx int) string {
 			return telegramBatchLine(it, idx+1)
 		})
 		items := m.Items[:kept]
 		b.Reset()
-		b.WriteString("<b>" + telegramEscape(telegramBatchTitle(m, items, len(m.Items))) + "</b>")
+		b.WriteString("<b>" + htmlEscape(telegramBatchTitle(m, items, len(m.Items))) + "</b>")
 		for i, it := range items {
-			b.WriteString("\n" + telegramEscape(telegramBatchLine(it, i+1)))
+			b.WriteString("\n" + htmlEscape(telegramBatchLine(it, i+1)))
 		}
 		b.WriteString(footer)
 		return TruncateHTML(b.String(), telegramTextLimit), kept
@@ -142,19 +142,19 @@ func telegramHTML(m Message) (string, int) {
 	it := m.Items[0]
 	if it.IsStatusChange() {
 		b.WriteString(fmt.Sprintf("\n<b>Status change</b>: %s → %s",
-			telegramEscape(StatusLabel(it.FromStatus)), telegramEscape(StatusLabel(it.ToStatus))))
+			htmlEscape(StatusLabel(it.FromStatus)), htmlEscape(StatusLabel(it.ToStatus))))
 	}
 	if it.VulnClass != "" && it.VulnClass != it.Title() {
-		b.WriteString("\n<b>Type</b>: " + telegramEscape(it.VulnClass))
+		b.WriteString("\n<b>Type</b>: " + htmlEscape(it.VulnClass))
 	}
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {
-		b.WriteString("\n<b>Assets</b>: " + telegramEscape(a))
+		b.WriteString("\n<b>Assets</b>: " + htmlEscape(a))
 	}
 	if s := OneLine(it.Summary, maxSummaryRunes); s != "" {
-		b.WriteString("\n<b>Summary</b>: " + telegramEscape(s))
+		b.WriteString("\n<b>Summary</b>: " + htmlEscape(s))
 	}
 	if it.DetailURL != "" {
-		b.WriteString(fmt.Sprintf("\n\n<a href=\"%s\">View details</a>", telegramEscapeAttr(it.DetailURL)))
+		b.WriteString(fmt.Sprintf("\n\n<a href=\"%s\">View details</a>", htmlEscapeAttr(it.DetailURL)))
 	}
 	return TruncateHTML(b.String(), telegramTextLimit), 1
 }
@@ -185,24 +185,4 @@ func telegramBatchTitle(m Message, items []Item, total int) string {
 		title = fmt.Sprintf("Last %d min · %s", m.WindowMinutes, title)
 	}
 	return title
-}
-
-// telegramEscape escapes HTML text content.
-// Telegram only recognizes these three entities, so existing entities like &amp;
-// get double-escaped — which is exactly the desired behavior: we want to display
-// the raw characters, not let users inject HTML.
-func telegramEscape(s string) string {
-	s = strings.ReplaceAll(s, "&", "&amp;")
-	s = strings.ReplaceAll(s, "<", "&lt;")
-	s = strings.ReplaceAll(s, ">", "&gt;")
-	return s
-}
-
-// telegramEscapeAttr escapes an HTML attribute value. On top of text escaping it
-// also handles quotes — a quote in a URL would close the href attribute early
-// and turn the rest into an injection point.
-func telegramEscapeAttr(s string) string {
-	s = telegramEscape(s)
-	s = strings.ReplaceAll(s, "\"", "&quot;")
-	return s
 }
