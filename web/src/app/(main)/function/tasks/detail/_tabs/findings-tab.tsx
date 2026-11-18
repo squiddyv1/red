@@ -4,7 +4,7 @@ import * as React from "react";
 
 import Link from "next/link";
 
-import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
 import { StatusBadge } from "@/components/status-badge";
@@ -215,7 +215,14 @@ export function FindingsTab({ taskId }: { taskId: string }) {
           <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
         ))}
         {items.length === 0 && (
-          <p className="px-4 py-8 text-center text-sm text-muted-foreground">No confirmed findings yet for this task or its directly linked tasks.</p>
+          <div className="flex flex-col items-center gap-2 px-4 py-10">
+            <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+              <ShieldCheckIcon className="size-4" />
+            </span>
+            <p className="text-center text-muted-foreground text-sm">
+              No confirmed findings yet for this task or its directly linked tasks.
+            </p>
+          </div>
         )}
       </CardContent>
     </Card>

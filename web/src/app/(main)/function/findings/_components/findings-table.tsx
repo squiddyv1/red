@@ -10,6 +10,7 @@ import {
   FileTextIcon,
   FlaskConicalIcon,
   RotateCcwIcon,
+  SearchIcon,
   ShieldAlertIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -213,7 +214,9 @@ export function FindingsTable({
                       <span className="truncate font-medium">{f.name || f.vulnclass || "Uncategorized"}</span>
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
-                    <Badge variant="outline">Traffic evidence: {f.traffic_count ?? 0}</Badge>
+                    <Badge variant="outline" className="text-[11px] text-muted-foreground">
+                      Traffic evidence: {f.traffic_count ?? 0}
+                    </Badge>
                   </div>
                 </TableCell>
                 <TableCell>
@@ -281,7 +284,12 @@ export function FindingsTable({
                       </Button>
                     ) : null}
                     {!retest && f.finding_id && !f.inherited ? (
-                      <Button size="sm" variant="ghost" onClick={() => onRetest(f)} title="Retest this vulnerability in a separate conversation">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onRetest(f)}
+                        title="Retest this vulnerability in a separate conversation"
+                      >
                         <RotateCcwIcon data-icon="inline-start" />
                         Retest
                       </Button>
@@ -312,7 +320,8 @@ export function FindingsTable({
                               <span className="break-all">
                                 {f.name || f.vulnclass || f.summary || `#${f.finding_id}`}
                               </span>
-                              " will be permanently deleted and removed from the findings list, the task findings tab, and the exploration graph. This action cannot be undone.
+                              " will be permanently deleted and removed from the findings list, the task findings tab,
+                              and the exploration graph. This action cannot be undone.
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
@@ -443,8 +452,11 @@ export function FindingsTable({
         })}
         {items.length === 0 && (
           <TableRow>
-            <TableCell colSpan={COLUMN_COUNT} className="py-12 text-center text-sm text-muted-foreground">
-              No matching findings.
+            <TableCell colSpan={COLUMN_COUNT} className="py-10 text-center">
+              <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                <SearchIcon className="size-4" aria-hidden="true" />
+                <span className="text-sm">No matching findings.</span>
+              </div>
             </TableCell>
           </TableRow>
         )}

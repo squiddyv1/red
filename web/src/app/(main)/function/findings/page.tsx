@@ -30,6 +30,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Empty, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "@/components/ui/input-group";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
@@ -752,12 +753,48 @@ export default function FindingsPage() {
   }
 
   const statCards = [
-    { label: "Total findings", value: stats.total, icon: BugIcon },
-    { label: "Pending", value: stats.pending, tone: "text-amber-500", icon: ClockIcon },
-    { label: "Critical", value: stats.critical, tone: "text-rose-600", icon: ShieldAlertIcon },
-    { label: "High", value: stats.high, tone: "text-red-500", icon: TriangleAlertIcon },
-    { label: "Medium", value: stats.medium, tone: "text-amber-500", icon: TriangleAlertIcon },
-    { label: "Low", value: stats.low, tone: "text-slate-500", icon: InfoIcon },
+    {
+      label: "Total findings",
+      value: stats.total,
+      icon: BugIcon,
+      tone: "text-foreground",
+      tile: "bg-muted text-muted-foreground",
+    },
+    {
+      label: "Pending",
+      value: stats.pending,
+      icon: ClockIcon,
+      tone: "text-ochre-strong",
+      tile: "bg-ochre/10 text-ochre-strong",
+    },
+    {
+      label: "Critical",
+      value: stats.critical,
+      icon: ShieldAlertIcon,
+      tone: "text-destructive",
+      tile: "bg-destructive/10 text-destructive",
+    },
+    {
+      label: "High",
+      value: stats.high,
+      icon: TriangleAlertIcon,
+      tone: "text-primary",
+      tile: "bg-primary/10 text-primary",
+    },
+    {
+      label: "Medium",
+      value: stats.medium,
+      icon: TriangleAlertIcon,
+      tone: "text-ochre-strong",
+      tile: "bg-ochre/10 text-ochre-strong",
+    },
+    {
+      label: "Low",
+      value: stats.low,
+      icon: InfoIcon,
+      tone: "text-steel-strong",
+      tile: "bg-steel/10 text-steel-strong",
+    },
   ];
 
   // The "current filter" count in the export dialog: both views share the same filters, only the counting source differs.
@@ -815,10 +852,11 @@ export default function FindingsPage() {
   );
 
   return (
-    <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Findings</h1>
+    <div className="flex flex-1 flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <span className="label-caps">Functions</span>
+          <h1 className="text-xl font-medium tracking-tight">Findings</h1>
           <p className="text-muted-foreground text-sm">Cross-task vulnerability overview</p>
         </div>
         <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
@@ -829,28 +867,33 @@ export default function FindingsPage() {
           </TabsList>
         </Tabs>
       </div>
-      <div className="flex flex-1 flex-col gap-4 md:gap-6">
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-6">
+      <div className="flex flex-1 flex-col gap-5">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {statCards.map((stat) => {
             const StatIcon = stat.icon;
             return (
-              <Card key={stat.label} className="gap-1 py-4">
-                <CardHeader className="px-4">
-                  <CardDescription>{stat.label}</CardDescription>
-                  <CardTitle className={cn("flex items-center gap-2 text-2xl tabular-nums", stat.tone)}>
-                    <StatIcon className="size-5" aria-hidden="true" />
-                    {stat.value}
-                  </CardTitle>
-                </CardHeader>
+              <Card key={stat.label} className="gap-0 py-3">
+                <CardContent className="flex items-center gap-2.5 px-3">
+                  <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-md", stat.tile)}>
+                    <StatIcon className="size-3.5" aria-hidden="true" />
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-0.5">
+                    <span className="label-caps">{stat.label}</span>
+                    <span className={cn("text-2xl font-medium tabular-nums leading-none", stat.tone)}>
+                      {stat.value}
+                    </span>
+                  </div>
+                </CardContent>
               </Card>
             );
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <InputGroup className="w-full sm:w-72">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 p-2">
+          <InputGroup className="h-[38px] w-full sm:w-72">
             <InputGroupInput
               type="search"
+              className="h-full"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
               placeholder="Search findings"
@@ -866,7 +909,6 @@ export default function FindingsPage() {
             value={severity}
             onValueChange={(value) => value && setSeverity(value as "all" | Severity)}
             variant="outline"
-            size="sm"
             spacing={0}
           >
             {(
@@ -878,14 +920,19 @@ export default function FindingsPage() {
                 ["low", "Low"],
               ] as const
             ).map(([val, label]) => (
-              <ToggleGroupItem key={val} value={val} aria-label={`Filter by ${label} severity`}>
+              <ToggleGroupItem
+                key={val}
+                value={val}
+                className="h-[38px] px-2.5"
+                aria-label={`Filter by ${label} severity`}
+              >
                 {label}
               </ToggleGroupItem>
             ))}
           </ToggleGroup>
 
           <Select value={status} onValueChange={(v) => setStatus(v as "all" | FindingStatus)}>
-            <SelectTrigger size="sm" className="w-32">
+            <SelectTrigger className="w-32">
               <SelectValue placeholder="Status" />
             </SelectTrigger>
             <SelectContent>
@@ -899,7 +946,7 @@ export default function FindingsPage() {
           </Select>
 
           <Select value={vulnclass} onValueChange={setVulnclass}>
-            <SelectTrigger size="sm" className="w-40">
+            <SelectTrigger className="w-40">
               <SelectValue placeholder="Vulnerability type" />
             </SelectTrigger>
             <SelectContent>
@@ -913,7 +960,7 @@ export default function FindingsPage() {
           </Select>
 
           <Select value={task} onValueChange={setTask}>
-            <SelectTrigger size="sm" className="w-48">
+            <SelectTrigger className="w-48">
               <SelectValue placeholder="Task" />
             </SelectTrigger>
             <SelectContent>
@@ -940,7 +987,7 @@ export default function FindingsPage() {
           </Select>
 
           <Select value={sort} onValueChange={(v) => setSort(v as "severity" | "time")}>
-            <SelectTrigger size="sm" className="w-36">
+            <SelectTrigger className="w-36">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -949,11 +996,11 @@ export default function FindingsPage() {
             </SelectContent>
           </Select>
 
-          <div className="ml-auto flex items-center gap-3">
+          <div className="ml-auto flex items-center gap-2">
             {selectedIds.size > 0 && (
               <span className="text-xs text-muted-foreground tabular-nums">{selectedIds.size} selected</span>
             )}
-            <Button size="sm" variant="outline" onClick={openExport}>
+            <Button variant="outline" className="h-[38px]" onClick={openExport}>
               <DownloadIcon /> Export
             </Button>
           </div>
@@ -963,8 +1010,8 @@ export default function FindingsPage() {
 
         {view === "asset" && (
           <div className="grid min-h-0 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
-            <Card className="gap-0 py-3 lg:sticky lg:top-4">
-              <CardContent className="flex flex-col px-3">
+            <Card className="gap-0 py-2 lg:sticky lg:top-4">
+              <CardContent className="flex flex-col px-2">
                 {assetTree.loading && !assetTree.loaded ? (
                   <div className="flex min-h-36 items-center justify-center">
                     <Spinner />
@@ -984,21 +1031,24 @@ export default function FindingsPage() {
               </CardContent>
             </Card>
             <div className="flex min-w-0 flex-col gap-2">
-              <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm text-muted-foreground">
+              <div className="flex min-w-0 flex-wrap items-center gap-1 text-xs text-muted-foreground">
                 <button
                   type="button"
-                  className={cn("hover:text-foreground", assetScope === null && "font-medium text-foreground")}
+                  className={cn(
+                    "rounded px-1 py-0.5 transition-colors hover:bg-muted/40 hover:text-foreground",
+                    assetScope === null && "font-medium text-foreground",
+                  )}
                   onClick={() => setAssetScope(null)}
                 >
                   All assets
                 </button>
                 {assetPath.map((node) => (
                   <React.Fragment key={node.key}>
-                    <ChevronRightIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                    <ChevronRightIcon className="size-3 shrink-0 text-muted-foreground/70" aria-hidden="true" />
                     <button
                       type="button"
                       className={cn(
-                        "max-w-[16rem] truncate hover:text-foreground",
+                        "max-w-[16rem] truncate rounded px-1 py-0.5 transition-colors hover:bg-muted/40 hover:text-foreground",
                         node.key === assetScope && "font-medium text-foreground",
                       )}
                       title={node.label}
@@ -1008,7 +1058,7 @@ export default function FindingsPage() {
                     </button>
                   </React.Fragment>
                 ))}
-                <span className="ml-auto shrink-0 text-xs tabular-nums">{flat.total} in total</span>
+                <span className="ml-auto shrink-0 text-[11px] tabular-nums">{flat.total} in total</span>
               </div>
               {flatListCard}
             </div>
@@ -1030,11 +1080,11 @@ export default function FindingsPage() {
               };
               return (
                 <Card key={key} className="gap-0 py-0">
-                  <CardHeader className="px-4 py-3">
+                  <CardHeader className="px-3 py-2.5">
                     <div className="flex min-w-0 flex-wrap items-center gap-3">
                       <button
                         type="button"
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-3 rounded-md px-1 py-1 text-left transition-colors hover:bg-muted/40"
                         aria-expanded={groupOpen}
                         onClick={() => toggleGroup(key)}
                       >
@@ -1065,11 +1115,11 @@ export default function FindingsPage() {
                           return (
                             <span key={level} className="inline-flex items-center gap-1">
                               <StatusBadge domain="severity" value={level} dot />
-                              <span className="text-xs tabular-nums text-muted-foreground">{count}</span>
+                              <span className="text-[11px] tabular-nums text-muted-foreground">{count}</span>
                             </span>
                           );
                         })}
-                        <span className="text-xs tabular-nums text-muted-foreground">
+                        <span className="text-[11px] tabular-nums text-muted-foreground">
                           {fmtTime(group.last_found_at)}
                         </span>
                         {group.task_id !== null && (
@@ -1093,7 +1143,11 @@ export default function FindingsPage() {
                         </div>
                       ) : (
                         <>
-                          <FindingsTable items={state.items} selectAllLabel="Select all on this page in this group" {...rowProps} />
+                          <FindingsTable
+                            items={state.items}
+                            selectAllLabel="Select all on this page in this group"
+                            {...rowProps}
+                          />
                           <TablePagination
                             page={state.page}
                             pageSize={state.pageSize}
@@ -1109,9 +1163,12 @@ export default function FindingsPage() {
               );
             })}
             {groups.length === 0 && (
-              <Card>
-                <CardContent className="py-12 text-center text-sm text-muted-foreground">No matching findings.</CardContent>
-              </Card>
+              <Empty className="border border-border bg-card py-10">
+                <EmptyMedia variant="icon">
+                  <SearchIcon aria-hidden="true" />
+                </EmptyMedia>
+                <EmptyTitle>No matching findings.</EmptyTitle>
+              </Empty>
             )}
             <TablePagination
               page={page}
@@ -1161,7 +1218,8 @@ export default function FindingsPage() {
           <DialogHeader>
             <DialogTitle>Deepen exploitation</DialogTitle>
             <DialogDescription className="break-words">
-              A priority-10 worker intent will be created in the original task #{deepenFinding?.task_id} to run secondary verification based on this vulnerability:
+              A priority-10 worker intent will be created in the original task #{deepenFinding?.task_id} to run
+              secondary verification based on this vulnerability:
               {deepenFinding?.name || deepenFinding?.vulnclass || deepenFinding?.summary}
             </DialogDescription>
           </DialogHeader>
@@ -1205,7 +1263,9 @@ export default function FindingsPage() {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Export findings</DialogTitle>
-            <DialogDescription>Choose the export scope and format; the browser downloads the file automatically once generated.</DialogDescription>
+            <DialogDescription>
+              Choose the export scope and format; the browser downloads the file automatically once generated.
+            </DialogDescription>
           </DialogHeader>
 
           <div className="flex flex-col gap-5 py-1">
@@ -1213,8 +1273,8 @@ export default function FindingsPage() {
               <span className="text-xs text-muted-foreground">Export scope</span>
               <RadioGroup value={exportScope} onValueChange={(v) => setExportScope(v as typeof exportScope)}>
                 <label htmlFor="export-scope-filtered" className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem id="export-scope-filtered" value="filtered" /> Export the current filter results ({filteredTotal}{" "}
-                  items)
+                  <RadioGroupItem id="export-scope-filtered" value="filtered" /> Export the current filter results (
+                  {filteredTotal} items)
                 </label>
                 <label htmlFor="export-scope-all" className="flex items-center gap-2 text-sm">
                   <RadioGroupItem id="export-scope-all" value="all" /> Export all
@@ -1233,10 +1293,12 @@ export default function FindingsPage() {
               <span className="text-xs text-muted-foreground">Export format</span>
               <RadioGroup value={exportFormat} onValueChange={(v) => setExportFormat(v as typeof exportFormat)}>
                 <label htmlFor="export-format-md-single" className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem id="export-format-md-single" value="md-single" /> Markdown summary report (a single .md file)
+                  <RadioGroupItem id="export-format-md-single" value="md-single" /> Markdown summary report (a single
+                  .md file)
                 </label>
                 <label htmlFor="export-format-md-zip" className="flex items-center gap-2 text-sm">
-                  <RadioGroupItem id="export-format-md-zip" value="md-zip" /> Markdown per finding (one .md per vulnerability, packaged as .zip)
+                  <RadioGroupItem id="export-format-md-zip" value="md-zip" /> Markdown per finding (one .md per
+                  vulnerability, packaged as .zip)
                 </label>
                 <label htmlFor="export-format-csv" className="flex items-center gap-2 text-sm">
                   <RadioGroupItem id="export-format-csv" value="csv" /> CSV table (.csv)

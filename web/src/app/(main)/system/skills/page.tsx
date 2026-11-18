@@ -1,19 +1,20 @@
 "use client";
 
 import * as React from "react";
-import { toast } from "sonner";
+
 import {
+  AlertTriangleIcon,
   ChevronRightIcon,
+  FilePlusIcon,
+  FileTextIcon,
   FolderIcon,
   FolderOpenIcon,
   FolderPlusIcon,
-  FileTextIcon,
-  FilePlusIcon,
   PlusIcon,
   Trash2Icon,
   UploadIcon,
-  AlertTriangleIcon,
 } from "lucide-react";
+import { toast } from "sonner";
 
 import {
   AlertDialog,
@@ -25,25 +26,19 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Badge } from "@/components/ui/badge";
-import {
-  Sheet,
-  SheetContent,
-  SheetFooter,
-  SheetHeader,
-  SheetTitle,
-} from "@/components/ui/sheet";
+import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { cn } from "@/lib/utils";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
-import type { Agent, SkillItem, MCPServer, SkillCall, MissingSkill } from "@/lib/types";
+import type { Agent, MCPServer, MissingSkill, SkillCall, SkillItem } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 function fmtTime(ts?: string) {
   if (!ts) return "Never called";
@@ -58,7 +53,7 @@ function fmtTime(ts?: string) {
 // ── Tree node ──────────────────────────────────────────────────────────────
 interface TreeNode {
   name: string;
-  path: string;   // relative to skill root, dirs WITHOUT trailing slash
+  path: string; // relative to skill root, dirs WITHOUT trailing slash
   type: "file" | "dir";
   children: TreeNode[];
 }
@@ -124,9 +119,7 @@ function sortNodes(nodes: TreeNode[]): void {
 }
 
 // ── State types ───────────────────────────────────────────────────────────
-type Selected =
-  | { skill: string; path: null }
-  | { skill: string; path: string };
+type Selected = { skill: string; path: null } | { skill: string; path: string };
 
 type Creating = {
   skill: string;
@@ -148,10 +141,12 @@ function SkillsOverview({
   skills,
   missing,
   onSelect,
+  onCreate,
 }: {
   skills: SkillItem[];
   missing: MissingSkill[];
   onSelect: (name: string) => void;
+  onCreate: () => void;
 }) {
   const agg = React.useMemo(() => {
     const totalCalls = skills.reduce((n, s) => n + s.calls, 0);
@@ -177,7 +172,18 @@ function SkillsOverview({
   if (skills.length === 0) {
     return (
       <div className="flex h-full items-center justify-center">
-        <p className="text-sm text-muted-foreground">No skills yet — click "Create" or "Upload archive" on the left to get started</p>
+        <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-[12px] border border-border border-dashed px-6 py-10 text-center">
+          <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <FolderIcon className="size-4" />
+          </span>
+          <p className="text-[13px] text-muted-foreground">
+            No skills yet — click "Create" or "Upload archive" on the left to get started
+          </p>
+          <Button size="sm" variant="outline" onClick={onCreate}>
+            <PlusIcon className="size-3.5" />
+            Create skill
+          </Button>
+        </div>
       </div>
     );
   }
@@ -185,52 +191,64 @@ function SkillsOverview({
   const stats: { label: string; value: React.ReactNode; hint?: string }[] = [
     { label: "Total skills", value: skills.length, hint: `${agg.usedCount} have been called` },
     { label: "Total calls", value: agg.totalCalls },
-    { label: "Unused", value: agg.neverUsed.length, hint: agg.neverUsed.length > 0 ? "never loaded by any agent" : "all used" },
-    { label: "Missed calls", value: agg.missingCalls, hint: missing.length > 0 ? `${missing.length} missing skills` : "none" },
+    {
+      label: "Unused",
+      value: agg.neverUsed.length,
+      hint: agg.neverUsed.length > 0 ? "never loaded by any agent" : "all used",
+    },
+    {
+      label: "Missed calls",
+      value: agg.missingCalls,
+      hint: missing.length > 0 ? `${missing.length} missing skills` : "none",
+    },
   ];
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6">
-      <div>
-        <h2 className="text-base font-semibold">Skill library overview</h2>
-        <p className="text-muted-foreground text-sm">Select a skill on the left to view details and call history, or get a quick picture of overall usage here.</p>
+      <div className="space-y-1">
+        <h2 className="font-medium text-base tracking-tight">Skill library overview</h2>
+        <p className="text-[13px] text-muted-foreground">
+          Select a skill on the left to view details and call history, or get a quick picture of overall usage here.
+        </p>
       </div>
 
       {/* stat cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stats.map((s) => (
-          <div key={s.label} className="rounded-lg border p-3">
-            <p className="text-2xl font-semibold tabular-nums">{s.value}</p>
-            <p className="text-xs font-medium">{s.label}</p>
-            {s.hint && <p className="text-muted-foreground mt-0.5 text-[11px]">{s.hint}</p>}
+          <div key={s.label} className="rounded-[10px] border border-border p-3">
+            <p className="font-medium text-xl tabular-nums">{s.value}</p>
+            <p className="font-medium text-[11px] text-muted-foreground">{s.label}</p>
+            {s.hint && <p className="mt-0.5 text-[11px] text-muted-foreground">{s.hint}</p>}
           </div>
         ))}
       </div>
 
       {/* call ranking */}
       <div className="space-y-2">
-        <Label className="text-xs text-muted-foreground">Call ranking</Label>
+        <p className="label-caps">Call ranking</p>
         {agg.ranked.length === 0 ? (
-          <p className="text-muted-foreground rounded-lg border border-dashed p-4 text-center text-xs">
+          <p className="rounded-[10px] border border-border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
             No skill call records yet.
           </p>
         ) : (
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {agg.ranked.slice(0, 8).map((s) => (
               <button
                 key={s.name}
                 type="button"
                 onClick={() => onSelect(s.name)}
-                className="group flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left hover:bg-muted"
+                className="group flex h-8 w-full items-center gap-3 rounded-lg px-2 text-left transition-colors hover:bg-muted/50"
               >
-                <span className="w-40 shrink-0 truncate font-mono text-xs" title={s.name}>{s.name}</span>
-                <span className="relative h-2 flex-1 overflow-hidden rounded-full bg-muted">
+                <span className="w-40 shrink-0 truncate font-mono text-xs" title={s.name}>
+                  {s.name}
+                </span>
+                <span className="relative h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
                   <span
                     className="absolute inset-y-0 left-0 rounded-full bg-primary/70"
                     style={{ width: `${agg.topCalls > 0 ? (s.calls / agg.topCalls) * 100 : 0}%` }}
                   />
                 </span>
-                <span className="w-16 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
+                <span className="w-16 shrink-0 text-right text-[11px] text-muted-foreground tabular-nums">
                   {s.calls} calls
                 </span>
               </button>
@@ -242,20 +260,24 @@ function SkillsOverview({
       <div className="grid gap-6 sm:grid-cols-2">
         {/* recent calls */}
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">Recent calls</Label>
+          <p className="label-caps">Recent calls</p>
           {agg.recent.length === 0 ? (
-            <p className="text-muted-foreground text-xs">No records yet.</p>
+            <p className="text-[13px] text-muted-foreground">No records yet.</p>
           ) : (
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               {agg.recent.map((s) => (
                 <button
                   key={s.name}
                   type="button"
                   onClick={() => onSelect(s.name)}
-                  className="flex w-full items-center gap-2 rounded px-1.5 py-1 text-left hover:bg-muted"
+                  className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left transition-colors hover:bg-muted/50"
                 >
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs" title={s.name}>{s.name}</span>
-                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{fmtTime(s.last_used)}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-xs" title={s.name}>
+                    {s.name}
+                  </span>
+                  <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                    {fmtTime(s.last_used)}
+                  </span>
                 </button>
               ))}
             </div>
@@ -264,22 +286,22 @@ function SkillsOverview({
 
         {/* unused (candidates for cleanup / exposure) */}
         <div className="space-y-2">
-          <Label className="text-xs text-muted-foreground">
+          <p className="label-caps">
             Unused skills
-            {agg.neverUsed.length > 0 && <span className="ml-1 font-normal"> ({agg.neverUsed.length})</span>}
-          </Label>
+            {agg.neverUsed.length > 0 && (
+              <span className="ml-1 font-normal normal-case tracking-normal"> ({agg.neverUsed.length})</span>
+            )}
+          </p>
           {agg.neverUsed.length === 0 ? (
-            <p className="text-muted-foreground text-xs">All skills have been called.</p>
+            <p className="text-[13px] text-muted-foreground">All skills have been called.</p>
           ) : (
             <div className="flex flex-wrap gap-1.5">
               {agg.neverUsed.map((s) => (
-                <button
-                  key={s.name}
-                  type="button"
-                  onClick={() => onSelect(s.name)}
-                  title={s.name}
-                >
-                  <Badge variant="outline" className="max-w-[12rem] cursor-pointer truncate font-mono text-xs font-normal hover:bg-muted">
+                <button key={s.name} type="button" onClick={() => onSelect(s.name)} title={s.name}>
+                  <Badge
+                    variant="outline"
+                    className="max-w-[12rem] cursor-pointer truncate font-mono font-normal text-[11px] hover:bg-muted/50"
+                  >
                     {s.name}
                   </Badge>
                 </button>
@@ -342,20 +364,35 @@ export default function SkillsPage() {
 
   // ── Data ──────────────────────────────────────────────────────────────────
   const load = React.useCallback(() => {
-    api.agents().then(setAgents).catch(() => {});
-    api.mcpServers().then(setMcpOptions).catch(() => {});
-    api.missingSkills().then(setMissing).catch(() => {});
-    api.skills().then((ss) => {
-      setSkills(ss);
-      ss.forEach((s) =>
-        api.skillVisibility(s.name)
-          .then((ids) => setVisibility((v) => ({ ...v, [s.name]: ids })))
-          .catch(() => {}),
-      );
-    }).catch(() => {});
+    api
+      .agents()
+      .then(setAgents)
+      .catch(() => {});
+    api
+      .mcpServers()
+      .then(setMcpOptions)
+      .catch(() => {});
+    api
+      .missingSkills()
+      .then(setMissing)
+      .catch(() => {});
+    api
+      .skills()
+      .then((ss) => {
+        setSkills(ss);
+        ss.forEach((s) =>
+          api
+            .skillVisibility(s.name)
+            .then((ids) => setVisibility((v) => ({ ...v, [s.name]: ids })))
+            .catch(() => {}),
+        );
+      })
+      .catch(() => {});
   }, []);
 
-  React.useEffect(() => { load(); }, [load]);
+  React.useEffect(() => {
+    load();
+  }, [load]);
 
   // ── Upload a .zip skill ───────────────────────────────────────────────────
   async function uploadZip(file: File, overwrite = false) {
@@ -401,20 +438,32 @@ export default function SkillsPage() {
 
   // Recent calls for the selected skill (detail panel only).
   React.useEffect(() => {
-    if (!selected || selected.path !== null) { setUsageCalls([]); return; }
+    if (!selected || selected.path !== null) {
+      setUsageCalls([]);
+      return;
+    }
     const name = selected.skill;
     setUsageLoading(true);
-    api.skillUsage(name, 20)
+    api
+      .skillUsage(name, 20)
       .then((calls) => setUsageCalls(calls))
       .catch(() => setUsageCalls([]))
       .finally(() => setUsageLoading(false));
   }, [selected]);
 
   React.useEffect(() => {
-    if (!selected || selected.path === null) { setFileContent(""); setDirty(false); return; }
+    if (!selected || selected.path === null) {
+      setFileContent("");
+      setDirty(false);
+      return;
+    }
     setFileLoading(true);
-    api.readSkillFile(selected.skill, selected.path)
-      .then((c) => { setFileContent(c); setDirty(false); })
+    api
+      .readSkillFile(selected.skill, selected.path)
+      .then((c) => {
+        setFileContent(c);
+        setDirty(false);
+      })
       .catch(() => toast.error("Failed to read the file"))
       .finally(() => setFileLoading(false));
   }, [selected]);
@@ -423,7 +472,8 @@ export default function SkillsPage() {
   function toggleExpanded(key: string) {
     setExpanded((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key); else next.add(key);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
       return next;
     });
   }
@@ -453,12 +503,19 @@ export default function SkillsPage() {
   // Use a ref snapshot so commitCreate reads the latest creating value
   // without depending on potentially stale closure state.
   const creatingRef = React.useRef<Creating>(null);
-  React.useEffect(() => { creatingRef.current = creating; }, [creating]);
+  React.useEffect(() => {
+    creatingRef.current = creating;
+  }, [creating]);
   const newEntryRef = React.useRef("");
-  React.useEffect(() => { newEntryRef.current = newEntryName; }, [newEntryName]);
+  React.useEffect(() => {
+    newEntryRef.current = newEntryName;
+  }, [newEntryName]);
 
   async function commitCreate() {
-    if (cancelRef.current) { cancelRef.current = false; return; }
+    if (cancelRef.current) {
+      cancelRef.current = false;
+      return;
+    }
     const c = creatingRef.current;
     const name = newEntryRef.current.trim();
     setCreating(null);
@@ -533,13 +590,13 @@ export default function SkillsPage() {
       setDirty(false);
     } catch (e) {
       toast.error("Save failed: " + (e as Error).message);
-    } finally { setSaving(false); }
+    } finally {
+      setSaving(false);
+    }
   }
 
   async function toggleSkillMcp(skillName: string, mcpName: string, mcpOn: boolean) {
-    const next = mcpOn
-      ? [...detailMcps, mcpName]
-      : detailMcps.filter((n) => n !== mcpName);
+    const next = mcpOn ? [...detailMcps, mcpName] : detailMcps.filter((n) => n !== mcpName);
     setDetailMcps(next);
     try {
       await api.updateSkillMeta(skillName, { mcps: next });
@@ -565,13 +622,20 @@ export default function SkillsPage() {
   }
 
   async function createNewSkill() {
-    if (!newName.trim()) { toast.error("Please fill in the name"); return; }
-    if (!newDesc.trim()) { toast.error("description is required"); return; }
+    if (!newName.trim()) {
+      toast.error("Please fill in the name");
+      return;
+    }
+    if (!newDesc.trim()) {
+      toast.error("description is required");
+      return;
+    }
     setCreatingSkill(true);
     try {
       const name = newName.trim();
       await api.createSkill({
-        name, description: newDesc.trim(),
+        name,
+        description: newDesc.trim(),
         license: newLicense.trim() || undefined,
         compatibility: newCompat.trim() || undefined,
         mcps: newMcps.length ? newMcps : undefined,
@@ -581,38 +645,47 @@ export default function SkillsPage() {
       await Promise.all(newVisibility.map((id) => api.toggleSkillVisibility(id, name, true)));
       toast.success("Skill created");
       setNewOpen(false);
-      setNewName(""); setNewDesc(""); setNewLicense(""); setNewCompat(""); setNewInst("");
-      setNewMcps([]); setNewVisibility([]);
+      setNewName("");
+      setNewDesc("");
+      setNewLicense("");
+      setNewCompat("");
+      setNewInst("");
+      setNewMcps([]);
+      setNewVisibility([]);
       load();
     } catch (e) {
       toast.error("Create failed: " + (e as Error).message);
-    } finally { setCreatingSkill(false); }
+    } finally {
+      setCreatingSkill(false);
+    }
   }
 
   // ── Inline input JSX helper (NOT a React component — avoids remount on re-render) ──
   // Defined as a plain function returning JSX so React never sees a new component type.
   function inlineInputJSX(indent: number) {
     return (
-      <div
-        key="__inline_create__"
-        className="flex items-center gap-1 py-0.5 pr-2"
-        style={{ paddingLeft: indent }}
-      >
-        {creating?.kind === "dir"
-          ? <FolderIcon className="size-3.5 shrink-0 text-amber-500" />
-          : <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-        }
+      <div key="__inline_create__" className="flex items-center gap-1 py-0.5 pr-2" style={{ paddingLeft: indent }}>
+        {creating?.kind === "dir" ? (
+          <FolderIcon className="size-3.5 shrink-0 text-ochre" />
+        ) : (
+          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
+        )}
         <Input
           ref={inlineRef}
-          className="h-6 flex-1 px-1 py-0 font-mono text-xs"
+          className="h-7 flex-1 px-1.5 py-0 font-mono text-xs"
           placeholder={creating?.kind === "dir" ? "folder-name" : "filename.py"}
           value={newEntryName}
           onChange={(e) => setNewEntryName(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") { cancelRef.current = false; void commitCreate(); }
+            if (e.key === "Enter") {
+              cancelRef.current = false;
+              void commitCreate();
+            }
             if (e.key === "Escape") cancelCreate();
           }}
-          onBlur={() => { void commitCreate(); }}
+          onBlur={() => {
+            void commitCreate();
+          }}
         />
       </div>
     );
@@ -630,28 +703,55 @@ export default function SkillsPage() {
         return (
           <div key={node.path}>
             <div
-              className="group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm hover:bg-muted"
+              className="group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg pr-1 text-sm transition-colors hover:bg-muted/50"
               style={{ paddingLeft: baseIndent }}
               onClick={() => toggleExpanded(key)}
             >
               <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
-              {open
-                ? <FolderOpenIcon className="size-3.5 shrink-0 text-amber-500" />
-                : <FolderIcon className="size-3.5 shrink-0 text-amber-500" />
-              }
-              <span className="min-w-0 flex-1 truncate" title={node.path}>{node.name}</span>
+              {open ? (
+                <FolderOpenIcon className="size-3.5 shrink-0 text-ochre" />
+              ) : (
+                <FolderIcon className="size-3.5 shrink-0 text-ochre" />
+              )}
+              <span className="min-w-0 flex-1 truncate" title={node.path}>
+                {node.name}
+              </span>
               {/* Absolute so a long name can never push the actions out of view */}
-              <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded bg-muted pl-1 group-hover:flex">
-                <Button size="icon" variant="ghost" className="size-5" title="New file"
-                  onClick={(e) => { e.stopPropagation(); startCreate(skill, node.path, "file"); }}>
+              <span className="absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded-md bg-muted/70 pl-1 group-hover:flex">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-5"
+                  title="New file"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    startCreate(skill, node.path, "file");
+                  }}
+                >
                   <FilePlusIcon className="size-3 text-muted-foreground" />
                 </Button>
-                <Button size="icon" variant="ghost" className="size-5" title="New folder"
-                  onClick={(e) => { e.stopPropagation(); startCreate(skill, node.path, "dir"); }}>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-5"
+                  title="New folder"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    startCreate(skill, node.path, "dir");
+                  }}
+                >
                   <FolderPlusIcon className="size-3 text-muted-foreground" />
                 </Button>
-                <Button size="icon" variant="ghost" className="size-5" title="Delete folder"
-                  onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: "dir", skill, path: node.path }); }}>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="size-5"
+                  title="Delete folder"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPendingDelete({ kind: "dir", skill, path: node.path });
+                  }}
+                >
                   <Trash2Icon className="size-3 text-destructive" />
                 </Button>
               </span>
@@ -659,8 +759,7 @@ export default function SkillsPage() {
             {open && (
               <>
                 {renderTree(node.children, skill, depth + 1)}
-                {creating?.skill === skill && creating.inDir === node.path &&
-                  inlineInputJSX(baseIndent + 14)}
+                {creating?.skill === skill && creating.inDir === node.path && inlineInputJSX(baseIndent + 14)}
               </>
             )}
           </div>
@@ -673,21 +772,32 @@ export default function SkillsPage() {
         <div
           key={node.path}
           className={cn(
-            "group relative flex cursor-pointer select-none items-center gap-1 rounded py-0.5 pr-1 text-sm",
-            isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
+            "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg pr-1 text-sm transition-colors",
+            isSelected ? "bg-primary/8 text-primary" : "hover:bg-muted/50",
           )}
           style={{ paddingLeft: baseIndent + 16 }}
           onClick={() => setSelected({ skill, path: node.path })}
         >
-          <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
-          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>{node.name}</span>
-          <span className={cn(
-            "absolute inset-y-0 right-1 hidden items-center rounded pl-1 group-hover:flex",
-            isSelected ? "bg-accent" : "bg-muted",
-          )}>
-            <Button size="icon" variant="ghost" className="size-5"
+          <FileTextIcon className={cn("size-3.5 shrink-0", isSelected ? "text-primary/70" : "text-muted-foreground")} />
+          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>
+            {node.name}
+          </span>
+          <span
+            className={cn(
+              "absolute inset-y-0 right-1 hidden items-center rounded-md pl-1 group-hover:flex",
+              isSelected ? "bg-primary/8" : "bg-muted/70",
+            )}
+          >
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-5"
               title="Delete file"
-              onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: "file", skill, path: node.path }); }}>
+              onClick={(e) => {
+                e.stopPropagation();
+                setPendingDelete({ kind: "file", skill, path: node.path });
+              }}
+            >
               <Trash2Icon className="size-3 text-destructive" />
             </Button>
           </span>
@@ -696,36 +806,39 @@ export default function SkillsPage() {
     });
   }
 
-  const selectedSkill = selected
-    ? skills.find((s) => s.name === selected.skill) ?? null
-    : null;
+  const selectedSkill = selected ? (skills.find((s) => s.name === selected.skill) ?? null) : null;
 
   return (
     <div data-content-padding="false" className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex items-center gap-3 border-b px-4 py-2.5 lg:px-6">
-        <div className="flex flex-col gap-0.5">
-          <h1 className="text-sm font-semibold leading-tight">Skill</h1>
-          <p className="text-muted-foreground text-xs">Skill library · agentskills.io spec · visibility granted per agent</p>
+      <div className="flex items-center gap-3 border-border border-b px-5 py-4 lg:px-6">
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="label-caps">System</span>
+          <h1 className="font-medium text-xl leading-tight tracking-tight">Skill</h1>
+          <p className="text-muted-foreground text-xs">
+            Skill library · agentskills.io spec · visibility granted per agent
+          </p>
         </div>
         {/* Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add. */}
         {missing.length > 0 && (
           <Popover>
             <PopoverTrigger asChild>
-              <Button size="sm" variant="outline" className="ml-auto">
-                <AlertTriangleIcon className="size-3.5 text-amber-500" />
+              <Button size="sm" variant="outline" className="ml-auto shrink-0">
+                <AlertTriangleIcon className="size-3.5 text-ochre-strong" />
                 {missing.length} missed calls
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-80">
-              <p className="mb-2 text-xs text-muted-foreground">
+              <p className="mb-2 text-muted-foreground text-xs">
                 Skills agents invoke by name that do not exist in the library. Sorted by invocation count.
               </p>
               <div className="space-y-1">
                 {missing.map((m) => (
                   <div key={m.skill} className="flex items-center gap-2 text-sm">
-                    <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>{m.skill}</code>
-                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{m.calls} calls</span>
-                    <span className="shrink-0 text-xs text-muted-foreground">{fmtTime(m.last_used)}</span>
+                    <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
+                      {m.skill}
+                    </code>
+                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{m.calls} calls</span>
+                    <span className="shrink-0 text-muted-foreground text-xs">{fmtTime(m.last_used)}</span>
                   </div>
                 ))}
               </div>
@@ -733,12 +846,13 @@ export default function SkillsPage() {
           </Popover>
         )}
       </div>
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 gap-5 overflow-hidden px-5 py-4">
         {/* ── left file tree ── */}
-        <div className="flex w-64 shrink-0 flex-col border-r">
-          <div className="flex flex-col gap-2 border-b p-2">
+        <div className="flex w-64 shrink-0 flex-col overflow-hidden rounded-[12px] border border-border bg-card">
+          <div className="flex flex-col gap-2 border-border border-b p-3">
             <Button size="sm" variant="outline" className="w-full" onClick={() => setNewOpen(true)}>
-              <PlusIcon className="size-3.5" />Create skill
+              <PlusIcon className="size-3.5" />
+              Create skill
             </Button>
             <input
               ref={uploadRef}
@@ -762,8 +876,8 @@ export default function SkillsPage() {
           {/* Radix viewport wraps children in a display:table div that grows with
               content — force it to block so long names truncate instead of
               widening the rows past the sidebar. */}
-          <ScrollArea className="flex-1 [&>[data-slot=scroll-area-viewport]>div]:!block">
-            <div className="p-1">
+          <ScrollArea className="[&>[data-slot=scroll-area-viewport]>div]:!block flex-1">
+            <div className="p-1.5">
               {skills.map((s) => {
                 const isOpen = expanded.has(s.name);
                 const tree = buildTree(s.files);
@@ -773,42 +887,76 @@ export default function SkillsPage() {
                     {/* skill root node */}
                     <div
                       className={cn(
-                        "group relative flex cursor-pointer select-none items-center gap-1 rounded px-2 py-1 text-sm",
-                        isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted",
+                        "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg px-2 text-sm transition-colors",
+                        isSkillSelected ? "bg-primary/8 text-primary" : "hover:bg-muted/50",
                       )}
                       onClick={() => {
                         toggleExpanded(s.name);
                         setSelected({ skill: s.name, path: null });
                       }}
                     >
-                      <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")} />
-                      {isOpen
-                        ? <FolderOpenIcon className="size-3.5 shrink-0 text-blue-500" />
-                        : <FolderIcon className="size-3.5 shrink-0 text-blue-500" />
-                      }
-                      <span className="min-w-0 flex-1 truncate font-semibold" title={s.name}>{s.name}</span>
+                      {isSkillSelected && (
+                        <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary" />
+                      )}
+                      <ChevronRightIcon
+                        className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")}
+                      />
+                      {isOpen ? (
+                        <FolderOpenIcon className="size-3.5 shrink-0 text-steel" />
+                      ) : (
+                        <FolderIcon className="size-3.5 shrink-0 text-steel" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate font-medium" title={s.name}>
+                        {s.name}
+                      </span>
                       {s.calls > 0 && (
                         <span
-                          className="shrink-0 rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground"
+                          className="shrink-0 text-[11px] text-muted-foreground tabular-nums"
                           title={`Called ${s.calls} times · last ${fmtTime(s.last_used)}`}
                         >
                           {s.calls}
                         </span>
                       )}
-                      <span className={cn(
-                        "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded pl-1 group-hover:flex",
-                        isSkillSelected ? "bg-accent" : "bg-muted",
-                      )}>
-                        <Button size="icon" variant="ghost" className="size-5" title="New file"
-                          onClick={(e) => { e.stopPropagation(); startCreate(s.name, "", "file"); }}>
+                      <span
+                        className={cn(
+                          "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded-md pl-1 group-hover:flex",
+                          isSkillSelected ? "bg-primary/8" : "bg-muted/70",
+                        )}
+                      >
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-5"
+                          title="New file"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startCreate(s.name, "", "file");
+                          }}
+                        >
                           <FilePlusIcon className="size-3 text-muted-foreground" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-5" title="New folder"
-                          onClick={(e) => { e.stopPropagation(); startCreate(s.name, "", "dir"); }}>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-5"
+                          title="New folder"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            startCreate(s.name, "", "dir");
+                          }}
+                        >
                           <FolderPlusIcon className="size-3 text-muted-foreground" />
                         </Button>
-                        <Button size="icon" variant="ghost" className="size-5" title="Delete skill"
-                          onClick={(e) => { e.stopPropagation(); setPendingDelete({ kind: "skill", skill: s.name }); }}>
+                        <Button
+                          size="icon"
+                          variant="ghost"
+                          className="size-5"
+                          title="Delete skill"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setPendingDelete({ kind: "skill", skill: s.name });
+                          }}
+                        >
                           <Trash2Icon className="size-3 text-destructive" />
                         </Button>
                       </span>
@@ -818,8 +966,7 @@ export default function SkillsPage() {
                     {isOpen && (
                       <>
                         {renderTree(tree, s.name, 0)}
-                        {creating?.skill === s.name && creating.inDir === "" &&
-                          inlineInputJSX(22)}
+                        {creating?.skill === s.name && creating.inDir === "" && inlineInputJSX(22)}
                       </>
                     )}
                   </div>
@@ -827,35 +974,51 @@ export default function SkillsPage() {
               })}
 
               {skills.length === 0 && (
-                <p className="p-3 text-xs text-muted-foreground">No skills yet — click "Create" to get started</p>
+                <div className="flex flex-col items-center gap-3 px-3 py-8 text-center">
+                  <span className="flex size-8 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <FolderIcon className="size-3.5" />
+                  </span>
+                  <p className="text-[13px] text-muted-foreground">No skills yet — click "Create" to get started</p>
+                  <Button size="sm" variant="outline" onClick={() => setNewOpen(true)}>
+                    <PlusIcon className="size-3.5" />
+                    Create skill
+                  </Button>
+                </div>
               )}
             </div>
           </ScrollArea>
         </div>
 
         {/* ── right panel ── */}
-        <div className="flex flex-1 flex-col overflow-auto p-4">
+        <div className="flex flex-1 flex-col overflow-auto rounded-[12px] border border-border bg-card p-5">
           {!selected && (
             <SkillsOverview
               skills={skills}
               missing={missing}
               onSelect={(name) => setSelected({ skill: name, path: null })}
+              onCreate={() => setNewOpen(true)}
             />
           )}
 
           {selected && selected.path === null && selectedSkill && (
-            <div className="max-w-5xl space-y-5">
+            <div className="max-w-5xl space-y-6">
               <div>
-                <h2 className="font-mono text-base font-semibold">{selectedSkill.name}</h2>
+                <h2 className="font-medium font-mono text-base">{selectedSkill.name}</h2>
                 {selectedSkill.description && (
-                  <p className="mt-1 text-sm text-muted-foreground">{selectedSkill.description}</p>
+                  <p className="mt-1.5 text-[13px] text-muted-foreground leading-relaxed">
+                    {selectedSkill.description}
+                  </p>
                 )}
-                <div className="mt-2 flex flex-wrap gap-2">
+                <div className="mt-2.5 flex flex-wrap gap-2">
                   {selectedSkill.license && (
-                    <Badge variant="outline" className="text-xs font-normal">License: {selectedSkill.license}</Badge>
+                    <Badge variant="outline" className="font-normal text-[11px]">
+                      License: {selectedSkill.license}
+                    </Badge>
                   )}
                   {selectedSkill.compatibility && (
-                    <Badge variant="secondary" className="text-xs font-normal">{selectedSkill.compatibility}</Badge>
+                    <Badge variant="secondary" className="font-normal text-[11px]">
+                      {selectedSkill.compatibility}
+                    </Badge>
                   )}
                 </div>
               </div>
@@ -866,41 +1029,50 @@ export default function SkillsPage() {
               <div className="flex flex-col gap-6 lg:flex-row-reverse lg:items-start">
                 {/* ── right: call stats ── */}
                 <div className="space-y-2 lg:w-80 lg:shrink-0">
-                  <Label className="text-xs text-muted-foreground">Call stats</Label>
+                  <p className="label-caps">Call stats</p>
                   <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-md border p-2">
-                      <p className="text-lg font-semibold tabular-nums">{selectedSkill.calls}</p>
-                      <p className="text-xs text-muted-foreground">Total calls</p>
+                    <div className="rounded-[10px] border border-border p-3">
+                      <p className="font-medium text-lg tabular-nums">{selectedSkill.calls}</p>
+                      <p className="text-[11px] text-muted-foreground">Total calls</p>
                     </div>
-                    <div className="rounded-md border p-2">
-                      <p className="text-lg font-semibold tabular-nums">{selectedSkill.tasks}</p>
-                      <p className="text-xs text-muted-foreground">Tasks covered</p>
+                    <div className="rounded-[10px] border border-border p-3">
+                      <p className="font-medium text-lg tabular-nums">{selectedSkill.tasks}</p>
+                      <p className="text-[11px] text-muted-foreground">Tasks covered</p>
                     </div>
-                    <div className="rounded-md border p-2">
-                      <p className="truncate text-sm font-medium" title={fmtTime(selectedSkill.last_used)}>
+                    <div className="rounded-[10px] border border-border p-3">
+                      <p className="truncate font-medium text-[13px]" title={fmtTime(selectedSkill.last_used)}>
                         {fmtTime(selectedSkill.last_used)}
                       </p>
-                      <p className="text-xs text-muted-foreground">Last called</p>
+                      <p className="text-[11px] text-muted-foreground">Last called</p>
                     </div>
                   </div>
                   {selectedSkill.usage_agents.length > 0 && (
                     <div className="flex flex-wrap items-center gap-1">
-                      <span className="text-xs text-muted-foreground">Called by:</span>
+                      <span className="text-[11px] text-muted-foreground">Called by:</span>
                       {selectedSkill.usage_agents.map((k) => (
-                        <Badge key={k} variant="secondary" className="text-xs font-normal">{k}</Badge>
+                        <Badge key={k} variant="secondary" className="font-normal text-[11px]">
+                          {k}
+                        </Badge>
                       ))}
                     </div>
                   )}
                   {usageLoading ? (
-                    <p className="text-xs text-muted-foreground">Loading call details…</p>
+                    <p className="text-[13px] text-muted-foreground">Loading call details…</p>
                   ) : usageCalls.length > 0 ? (
-                    <div className="rounded-md border">
-                      <div className="border-b px-2 py-1 text-xs text-muted-foreground">Last {usageCalls.length} calls</div>
+                    <div className="rounded-[10px] border border-border">
+                      <div className="border-border border-b px-3 py-2 text-[11px] text-muted-foreground uppercase tracking-wide">
+                        Last {usageCalls.length} calls
+                      </div>
                       <div className="max-h-56 overflow-y-auto">
                         {usageCalls.map((c, i) => (
-                          <div key={`${c.ts}-${i}`} className="flex items-center gap-2 border-b px-2 py-1 text-xs last:border-b-0">
-                            <span className="tabular-nums text-muted-foreground">{fmtTime(c.ts)}</span>
-                            <Badge variant="outline" className="font-normal">{c.agent_key || "—"}</Badge>
+                          <div
+                            key={`${c.ts}-${i}`}
+                            className="flex items-center gap-2 border-border border-b px-3 py-1.5 text-[11px] last:border-b-0"
+                          >
+                            <span className="text-muted-foreground tabular-nums">{fmtTime(c.ts)}</span>
+                            <Badge variant="outline" className="font-normal text-[11px]">
+                              {c.agent_key || "—"}
+                            </Badge>
                             <span className="ml-auto text-muted-foreground">
                               {c.task_id > 0 ? `Task #${c.task_id}` : c.session_id ? "Chat session" : "—"}
                             </span>
@@ -909,19 +1081,23 @@ export default function SkillsPage() {
                       </div>
                     </div>
                   ) : (
-                    <p className="text-xs text-muted-foreground">No call records yet.</p>
+                    <p className="text-[13px] text-muted-foreground">No call records yet.</p>
                   )}
                 </div>
 
                 {/* ── left: linked MCP + visibility ── */}
-                <div className="space-y-5 lg:min-w-0 lg:flex-1">
+                <div className="space-y-6 lg:min-w-0 lg:flex-1">
                   <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">
-                      Linked MCP
-                      <span className="ml-1 font-normal"> (tools are disclosed/unlocked only when the skill loads)</span>
-                    </Label>
+                    <div className="flex flex-wrap items-baseline gap-1.5">
+                      <p className="label-caps">Linked MCP</p>
+                      <span className="text-[11px] text-muted-foreground">
+                        (tools are disclosed/unlocked only when the skill loads)
+                      </span>
+                    </div>
                     {mcpOptions.length === 0 ? (
-                      <p className="text-xs text-muted-foreground">No MCP servers yet; add one on the "MCP" page.</p>
+                      <p className="text-[13px] text-muted-foreground">
+                        No MCP servers yet; add one on the "MCP" page.
+                      </p>
                     ) : (
                       <div className="flex flex-wrap gap-x-4 gap-y-2">
                         {mcpOptions.map((m) => (
@@ -938,7 +1114,7 @@ export default function SkillsPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="text-xs text-muted-foreground">Visibility (granted per agent)</Label>
+                    <p className="label-caps">Visibility (granted per agent)</p>
                     <div className="space-y-2">
                       {agents.map((a) => (
                         <label key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
@@ -949,9 +1125,7 @@ export default function SkillsPage() {
                           {a.name}
                         </label>
                       ))}
-                      {agents.length === 0 && (
-                        <span className="text-xs text-muted-foreground">(no agents)</span>
-                      )}
+                      {agents.length === 0 && <span className="text-[13px] text-muted-foreground">(no agents)</span>}
                     </div>
                   </div>
                 </div>
@@ -960,22 +1134,25 @@ export default function SkillsPage() {
           )}
 
           {selected && selected.path !== null && (
-            <div className="flex h-full flex-col gap-2">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <div className="flex h-full flex-col gap-3">
+              <div className="flex items-center gap-2 border-border border-b pb-3 text-[11px] text-muted-foreground">
                 <span className="font-medium text-foreground">{selected.skill}</span>
                 <span>/</span>
-                <span className="font-mono">{selected.path}</span>
-                <Button size="sm" className="ml-auto" onClick={saveFile} disabled={!dirty || saving}>
+                <span className="truncate font-mono">{selected.path}</span>
+                <Button size="sm" className="ml-auto shrink-0" onClick={saveFile} disabled={!dirty || saving}>
                   {saving ? "Saving…" : "Save"}
                 </Button>
               </div>
               {fileLoading ? (
-                <p className="text-xs text-muted-foreground">Loading…</p>
+                <p className="text-[13px] text-muted-foreground">Loading…</p>
               ) : (
                 <Textarea
-                  className="flex-1 resize-none font-mono text-xs"
+                  className="flex-1 resize-none font-mono text-[13px] leading-relaxed"
                   value={fileContent}
-                  onChange={(e) => { setFileContent(e.target.value); setDirty(true); }}
+                  onChange={(e) => {
+                    setFileContent(e.target.value);
+                    setDirty(true);
+                  }}
                 />
               )}
             </div>
@@ -984,7 +1161,12 @@ export default function SkillsPage() {
       </div>
 
       {/* ── delete confirmation ── */}
-      <AlertDialog open={!!pendingDelete} onOpenChange={(o) => { if (!o) setPendingDelete(null); }}>
+      <AlertDialog
+        open={!!pendingDelete}
+        onOpenChange={(o) => {
+          if (!o) setPendingDelete(null);
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>
@@ -1004,7 +1186,10 @@ export default function SkillsPage() {
             <AlertDialogCancel disabled={deleting}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               disabled={deleting}
-              onClick={(e) => { e.preventDefault(); void runPendingDelete(); }}
+              onClick={(e) => {
+                e.preventDefault();
+                void runPendingDelete();
+              }}
             >
               {deleting ? "Deleting…" : "Delete"}
             </AlertDialogAction>
@@ -1024,7 +1209,7 @@ export default function SkillsPage() {
               <TabsTrigger value="mcp">
                 Linked MCP
                 {newMcps.length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none text-primary-foreground">
+                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] text-primary-foreground leading-none">
                     {newMcps.length}
                   </span>
                 )}
@@ -1032,7 +1217,7 @@ export default function SkillsPage() {
               <TabsTrigger value="visibility">
                 Visibility
                 {newVisibility.length > 0 && (
-                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] leading-none text-primary-foreground">
+                  <span className="ml-1.5 rounded-full bg-primary px-1.5 py-0.5 text-[10px] text-primary-foreground leading-none">
                     {newVisibility.length}
                   </span>
                 )}
@@ -1040,42 +1225,78 @@ export default function SkillsPage() {
             </TabsList>
 
             {/* basics */}
-            <TabsContent value="basic" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-4 pt-4 data-[state=inactive]:hidden">
+            <TabsContent
+              value="basic"
+              className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pt-4 pb-4 data-[state=inactive]:hidden"
+            >
               <div className="grid gap-1.5">
-                <Label htmlFor="sk-name">Name <span className="text-destructive">*</span></Label>
-                <Input id="sk-name" placeholder="sqli-deepdive" value={newName} onChange={(e) => setNewName(e.target.value)} />
-                <p className="text-muted-foreground text-xs">Lowercase letters / digits / hyphens, 1–64 characters</p>
+                <Label htmlFor="sk-name">
+                  Name <span className="text-destructive">*</span>
+                </Label>
+                <Input
+                  id="sk-name"
+                  placeholder="sqli-deepdive"
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                />
+                <p className="text-[11px] text-muted-foreground">
+                  Lowercase letters / digits / hyphens, 1–64 characters
+                </p>
               </div>
               <div className="grid gap-1.5">
-                <Label htmlFor="sk-desc">Description <span className="text-destructive">*</span></Label>
-                <Textarea id="sk-desc" rows={2} className="resize-none"
+                <Label htmlFor="sk-desc">
+                  Description <span className="text-destructive">*</span>
+                </Label>
+                <Textarea
+                  id="sk-desc"
+                  rows={2}
+                  className="resize-none"
                   placeholder="What this skill does and when to use it."
-                  value={newDesc} onChange={(e) => setNewDesc(e.target.value)} />
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div className="grid gap-1.5">
-                  <Label className="text-muted-foreground text-xs">license</Label>
-                  <Input placeholder="MIT / Proprietary" value={newLicense} onChange={(e) => setNewLicense(e.target.value)} />
+                  <Label>license</Label>
+                  <Input
+                    placeholder="MIT / Proprietary"
+                    value={newLicense}
+                    onChange={(e) => setNewLicense(e.target.value)}
+                  />
                 </div>
                 <div className="grid gap-1.5">
-                  <Label className="text-muted-foreground text-xs">compatibility</Label>
-                  <Input placeholder="Requires sqlmap, python3" value={newCompat} onChange={(e) => setNewCompat(e.target.value)} />
+                  <Label>compatibility</Label>
+                  <Input
+                    placeholder="Requires sqlmap, python3"
+                    value={newCompat}
+                    onChange={(e) => setNewCompat(e.target.value)}
+                  />
                 </div>
               </div>
               <div className="flex min-h-0 flex-1 flex-col gap-1.5">
-                <Label htmlFor="sk-inst">Body <span className="text-muted-foreground text-xs font-normal">(skeleton generated automatically when empty)</span></Label>
-                <Textarea id="sk-inst"
+                <Label htmlFor="sk-inst">
+                  Body <span className="font-normal text-[11px]">(skeleton generated automatically when empty)</span>
+                </Label>
+                <Textarea
+                  id="sk-inst"
                   className="min-h-40 flex-1 resize-none font-mono text-sm leading-relaxed"
-                  placeholder={"## How to run\n\n1. Probe for errors first\n2. Distinguish blind injection types\n\nScripts go in the scripts/ directory."}
-                  value={newInst} onChange={(e) => setNewInst(e.target.value)} />
+                  placeholder={
+                    "## How to run\n\n1. Probe for errors first\n2. Distinguish blind injection types\n\nScripts go in the scripts/ directory."
+                  }
+                  value={newInst}
+                  onChange={(e) => setNewInst(e.target.value)}
+                />
               </div>
             </TabsContent>
 
             {/* linked MCP */}
-            <TabsContent value="mcp" className="overflow-y-auto px-4 pb-4 pt-4 data-[state=inactive]:hidden">
-              <p className="mb-3 text-xs text-muted-foreground">The selected MCP's tools are disclosed and unlocked only when the skill loads.</p>
+            <TabsContent value="mcp" className="overflow-y-auto px-4 pt-4 pb-4 data-[state=inactive]:hidden">
+              <p className="mb-3 text-[13px] text-muted-foreground">
+                The selected MCP's tools are disclosed and unlocked only when the skill loads.
+              </p>
               {mcpOptions.length === 0 ? (
-                <p className="text-xs text-muted-foreground">No MCP servers yet; add one on the "MCP" page.</p>
+                <p className="text-[13px] text-muted-foreground">No MCP servers yet; add one on the "MCP" page.</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   {mcpOptions.map((m) => (
@@ -1083,7 +1304,7 @@ export default function SkillsPage() {
                       <Checkbox
                         checked={newMcps.includes(m.name)}
                         onCheckedChange={(on) =>
-                          setNewMcps((cur) => on ? [...cur, m.name] : cur.filter((n) => n !== m.name))
+                          setNewMcps((cur) => (on ? [...cur, m.name] : cur.filter((n) => n !== m.name)))
                         }
                       />
                       {m.name}
@@ -1094,10 +1315,12 @@ export default function SkillsPage() {
             </TabsContent>
 
             {/* visibility */}
-            <TabsContent value="visibility" className="overflow-y-auto px-4 pb-4 pt-4 data-[state=inactive]:hidden">
-              <p className="mb-3 text-xs text-muted-foreground">The selected agents will see this skill once it is created.</p>
+            <TabsContent value="visibility" className="overflow-y-auto px-4 pt-4 pb-4 data-[state=inactive]:hidden">
+              <p className="mb-3 text-[13px] text-muted-foreground">
+                The selected agents will see this skill once it is created.
+              </p>
               {agents.length === 0 ? (
-                <p className="text-xs text-muted-foreground">(no agents)</p>
+                <p className="text-[13px] text-muted-foreground">(no agents)</p>
               ) : (
                 <div className="flex flex-col gap-2">
                   {agents.map((a) => (
@@ -1105,7 +1328,7 @@ export default function SkillsPage() {
                       <Checkbox
                         checked={newVisibility.includes(a.id)}
                         onCheckedChange={(on) =>
-                          setNewVisibility((cur) => on ? [...cur, a.id] : cur.filter((id) => id !== a.id))
+                          setNewVisibility((cur) => (on ? [...cur, a.id] : cur.filter((id) => id !== a.id)))
                         }
                       />
                       {a.name}
@@ -1117,8 +1340,12 @@ export default function SkillsPage() {
           </Tabs>
 
           <SheetFooter className="flex-row justify-end gap-2 border-t px-4 py-3">
-            <Button variant="outline" onClick={() => setNewOpen(false)}>Cancel</Button>
-            <Button onClick={createNewSkill} disabled={creatingSkill}>{creatingSkill ? "Creating…" : "Create"}</Button>
+            <Button variant="outline" onClick={() => setNewOpen(false)}>
+              Cancel
+            </Button>
+            <Button onClick={createNewSkill} disabled={creatingSkill}>
+              {creatingSkill ? "Creating…" : "Create"}
+            </Button>
           </SheetFooter>
         </SheetContent>
       </Sheet>

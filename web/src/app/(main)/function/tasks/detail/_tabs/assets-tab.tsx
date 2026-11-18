@@ -6,6 +6,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   GlobeIcon,
+  InboxIcon,
   KeyRoundIcon,
   LayoutTemplateIcon,
   LinkIcon,
@@ -47,13 +48,13 @@ import { cn } from "@/lib/utils";
 const PAGE_SIZES = [25, 50, 100, 200];
 
 const METHOD_COLOR: Record<string, string> = {
-  DELETE: "bg-red-100 text-red-700",
-  GET: "bg-emerald-100 text-emerald-700",
-  HEAD: "bg-purple-100 text-purple-700",
-  OPTIONS: "bg-slate-100 text-slate-600",
-  PATCH: "bg-orange-100 text-orange-700",
-  POST: "bg-blue-100 text-blue-700",
-  PUT: "bg-amber-100 text-amber-700",
+  DELETE: "bg-destructive/10 text-destructive",
+  GET: "bg-sage/12 text-sage-strong",
+  HEAD: "bg-steel/10 text-steel-strong",
+  OPTIONS: "bg-muted text-muted-foreground",
+  PATCH: "bg-sand/25 text-ochre-strong",
+  POST: "bg-steel/10 text-steel-strong",
+  PUT: "bg-ochre/12 text-ochre-strong",
 };
 
 const TABS: { key: NewAssetType; label: string; icon: LucideIcon }[] = [
@@ -103,10 +104,10 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 function statusTone(code: number) {
-  if (code >= 500) return "text-red-500";
-  if (code >= 400) return "text-amber-500";
-  if (code >= 300) return "text-blue-500";
-  if (code >= 200) return "text-emerald-500";
+  if (code >= 500) return "text-destructive";
+  if (code >= 400) return "text-ochre-strong";
+  if (code >= 300) return "text-steel-strong";
+  if (code >= 200) return "text-sage-strong";
   return "text-muted-foreground";
 }
 
@@ -133,7 +134,10 @@ function Chips({ items, mono }: { items: string[]; mono?: boolean }) {
 
 function SourceCell({ asset }: { asset: Asset }) {
   const source = firstText([asset.task_source], "legacy");
-  const summary = firstText([asset.task_source_summary], "Migrated from a historical task's asset association; no more detailed source information");
+  const summary = firstText(
+    [asset.task_source_summary],
+    "Migrated from a historical task's asset association; no more detailed source information",
+  );
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -191,8 +195,13 @@ function AssetCard({
   } else {
     tableRows = (
       <TableRow>
-        <TableCell colSpan={cols.length} className="py-10 text-center text-muted-foreground text-sm">
-          No test assets in this category yet
+        <TableCell colSpan={cols.length} className="py-10 text-center">
+          <div className="flex flex-col items-center gap-2">
+            <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+              <InboxIcon className="size-4" />
+            </span>
+            <span className="text-muted-foreground text-sm">No test assets in this category yet</span>
+          </div>
         </TableCell>
       </TableRow>
     );
@@ -309,7 +318,8 @@ function AddTaskAssetsSheet({
         <SheetHeader>
           <SheetTitle>Add test assets</SheetTitle>
           <SheetDescription>
-            Enter the test scope directly. Domains and IPs create or reuse global assets; CIDRs, ICP records, and keywords act as agent scope context.
+            Enter the test scope directly. Domains and IPs create or reuse global assets; CIDRs, ICP records, and
+            keywords act as agent scope context.
           </SheetDescription>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4">
@@ -474,7 +484,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
   );
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
+    <div className="flex min-h-0 flex-1 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 className="font-medium text-sm">Test assets</h2>
@@ -521,7 +531,10 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="ip" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["IP", "C segment", "Bound domains", "Open ports", "Source", "Actions"]} {...commonCardProps}>
+          <AssetCard
+            cols={["IP", "C segment", "Bound domains", "Open ports", "Source", "Actions"]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="font-medium font-mono text-xs">{asset.ip}</TableCell>
@@ -547,7 +560,10 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="subdomain" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["Domain", "Root domain", "Record type", "Record value", "Source", "Actions"]} {...commonCardProps}>
+          <AssetCard
+            cols={["Domain", "Root domain", "Record type", "Record value", "Source", "Actions"]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="font-medium font-mono text-xs">{asset.domain}</TableCell>
@@ -566,7 +582,10 @@ export function AssetsTab({ taskId }: { taskId: string }) {
         </TabsContent>
 
         <TabsContent value="app" className="mt-0 flex min-h-0 flex-1 flex-col">
-          <AssetCard cols={["App", "Address", "Category", "Title", "Fingerprints", "Source", "Actions"]} {...commonCardProps}>
+          <AssetCard
+            cols={["App", "Address", "Category", "Title", "Fingerprints", "Source", "Actions"]}
+            {...commonCardProps}
+          >
             {rows.map((asset) => (
               <TableRow key={asset.id}>
                 <TableCell className="max-w-48 truncate font-medium text-xs">{asset.app_name || "—"}</TableCell>
@@ -589,7 +608,16 @@ export function AssetsTab({ taskId }: { taskId: string }) {
 
         <TabsContent value="service" className="mt-0 flex min-h-0 flex-1 flex-col">
           <AssetCard
-            cols={["Address / service", "Status code", "Title", "Response size", "Fingerprints", "Auth", "Source", "Actions"]}
+            cols={[
+              "Address / service",
+              "Status code",
+              "Title",
+              "Response size",
+              "Fingerprints",
+              "Auth",
+              "Source",
+              "Actions",
+            ]}
             {...commonCardProps}
           >
             {rows.map((asset) => {

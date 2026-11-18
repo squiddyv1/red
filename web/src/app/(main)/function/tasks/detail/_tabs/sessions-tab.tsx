@@ -168,19 +168,19 @@ function mergeBySeq(current: Activity[], incoming: Activity[]): Activity[] {
 function statusIcon(status: SessionStatus) {
   switch (status) {
     case "running": // executing
-      return <Loader2Icon className="size-3.5 animate-spin text-blue-500" />;
+      return <Loader2Icon className="size-3.5 animate-spin text-steel-strong" />;
     case "paused":
-      return <PauseIcon className="size-3.5 text-amber-500" />;
+      return <PauseIcon className="size-3.5 text-ochre-strong" />;
     case "pending": // open to claim (open intent)
       return <ClockIcon className="size-3.5 text-muted-foreground" />;
     case "done": // completed
-      return <CircleCheckIcon className="size-3.5 text-emerald-500" />;
+      return <CircleCheckIcon className="size-3.5 text-sage-strong" />;
     case "stopped": // cancelled/stopped (terminated by the planner)
-      return <CircleSlashIcon className="size-3.5 text-amber-500" />;
+      return <CircleSlashIcon className="size-3.5 text-ochre-strong" />;
     case "blocked": // error
-      return <CircleXIcon className="size-3.5 text-red-500" />;
+      return <CircleXIcon className="size-3.5 text-destructive" />;
     case "exhausted": // steps exhausted (hit max_turns)
-      return <ZapOffIcon className="size-3.5 text-violet-500" />;
+      return <ZapOffIcon className="size-3.5 text-ochre-strong" />;
     case "deleted": // soft-deleted by the user
       return <CircleSlashIcon className="size-3.5 text-muted-foreground" />;
   }
@@ -362,7 +362,7 @@ function SessionItem({
   ) : s.role === "worker" ? (
     statusIcon(s.status)
   ) : s.live ? (
-    <Loader2Icon className="size-3.5 animate-spin text-blue-500" />
+    <Loader2Icon className="size-3.5 animate-spin text-steel-strong" />
   ) : null;
 
   const cancellable =
@@ -404,15 +404,15 @@ function SessionItem({
             Deleted
           </Badge>
         )}
-        {hasPending && <ShieldAlertIcon className="size-3.5 shrink-0 text-amber-500" />}
+        {hasPending && <ShieldAlertIcon className="size-3.5 shrink-0 text-ochre-strong" />}
         {!active && unread ? (
-          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-medium tabular-nums text-blue-600 dark:text-blue-400">
+          <span className="inline-flex min-w-4 items-center justify-center rounded-full bg-steel/12 px-1 font-medium text-[10px] text-steel-strong tabular-nums">
             {unread > 99 ? "99+" : unread}
           </span>
         ) : null}
         {s.live && (
-          <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-            <span className="size-1 animate-pulse rounded-full bg-blue-500" />
+          <span className="inline-flex items-center gap-1 rounded bg-steel/12 px-1.5 py-0.5 font-medium text-[10px] text-steel-strong">
+            <span className="size-1 animate-pulse rounded-full bg-steel" />
             Live
           </span>
         )}
@@ -1577,7 +1577,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
         )}
       >
         {/* Left: session list */}
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-lg border bg-card">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-[12px] border bg-card">
           <div className="border-b px-3 py-2">
             <div className="flex items-center justify-between gap-2">
               <button
@@ -1597,7 +1597,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                       · {activeDisplayTitle}
                     </span>
                     {hiddenUnread > 0 && (
-                      <span className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-blue-500/15 px-1 text-[10px] font-medium tabular-nums text-blue-600 lg:hidden dark:text-blue-400">
+                      <span className="inline-flex min-w-4 shrink-0 items-center justify-center rounded-full bg-steel/12 px-1 font-medium text-[10px] text-steel-strong tabular-nums lg:hidden">
                         {hiddenUnread > 99 ? "99+" : hiddenUnread}
                       </span>
                     )}
@@ -1608,13 +1608,17 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                 <span
                   className={cn(
                     "inline-flex items-center gap-1 text-[10px]",
-                    sseLive ? "text-emerald-500" : "text-amber-500",
+                    sseLive ? "text-sage-strong" : "text-ochre-strong",
                   )}
-                  title={sseLive ? "Live connection healthy" : "Live connection lost, reconnecting automatically (history still visible)"}
+                  title={
+                    sseLive
+                      ? "Live connection healthy"
+                      : "Live connection lost, reconnecting automatically (history still visible)"
+                  }
                 >
                   {sseLive ? (
                     <>
-                      <span className="size-1 animate-pulse rounded-full bg-emerald-500" />
+                      <span className="size-1 animate-pulse rounded-full bg-sage" />
                       Live
                     </>
                   ) : (
@@ -1640,8 +1644,8 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                   </div>
                 </TooltipTrigger>
                 <TooltipContent>
-                  Input {taskTokens.input_tokens.toLocaleString()} · Output {taskTokens.output_tokens.toLocaleString()} ·
-                  Cache read {taskTokens.cache_read_tokens.toLocaleString()} · Cache write{" "}
+                  Input {taskTokens.input_tokens.toLocaleString()} · Output {taskTokens.output_tokens.toLocaleString()}{" "}
+                  · Cache read {taskTokens.cache_read_tokens.toLocaleString()} · Cache write{" "}
                   {taskTokens.cache_write_tokens.toLocaleString()}
                 </TooltipContent>
               </Tooltip>
@@ -1738,7 +1742,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
           side={side}
           label={active.role === "worker" ? `Worker #${active.intent_id} · ${activeDisplayTitle}` : activeDisplayTitle}
         >
-          <div className="flex min-h-0 flex-1 min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
+          <div className="flex min-h-0 flex-1 min-w-0 flex-col overflow-hidden rounded-[12px] border bg-card">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 sm:px-4 sm:py-2.5">
               {(() => {
                 const isWorker = active.role === "worker";
@@ -1766,7 +1770,9 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                       variant="outline"
                       className="max-w-28 shrink-0 font-normal"
                       aria-label={
-                        activeResolution.available ? `Current config: ${resolutionLabel(activeResolution)}` : "Model unavailable"
+                        activeResolution.available
+                          ? `Current config: ${resolutionLabel(activeResolution)}`
+                          : "Model unavailable"
                       }
                     >
                       <span className="truncate">
@@ -1786,8 +1792,8 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                 <Badge variant="outline">Source task #{active.source_task_id} · read-only history</Badge>
               )}
               {active.live && (
-                <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-                  <span className="size-1 animate-pulse rounded-full bg-blue-500" />
+                <span className="inline-flex items-center gap-1 rounded bg-steel/12 px-1.5 py-0.5 font-medium text-[10px] text-steel-strong">
+                  <span className="size-1 animate-pulse rounded-full bg-steel" />
                   Live
                 </span>
               )}
@@ -1844,7 +1850,8 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                   <div className="min-w-0">
                     <span className="font-medium text-destructive">This intent was deleted by the user</span>
                     <span className="text-muted-foreground">
-                      (execution stopped and the planner notified; the intent and its output are kept — view the history below)
+                      (execution stopped and the planner notified; the intent and its output are kept — view the history
+                      below)
                     </span>
                     {dm.deleteReason && (
                       <p className="mt-1 break-words text-foreground">
@@ -1884,7 +1891,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                     Loading activity stream…
                   </div>
                 ) : activeState?.error ? (
-                  <div className="flex items-center gap-2 pl-9 text-xs text-red-500">
+                  <div className="flex items-center gap-2 pl-9 text-xs text-destructive">
                     <CircleXIcon className="size-3.5" />
                     Failed to load: {activeState.error}
                     <Button
@@ -1906,7 +1913,9 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                   />
                 ) : (
                   <div className="pl-9 text-xs text-muted-foreground">
-                    {isMain ? "No conversation yet. Message the main agent below to steer exploration or step into the flow." : "No activity records."}
+                    {isMain
+                      ? "No conversation yet. Message the main agent below to steer exploration or step into the flow."
+                      : "No activity records."}
                   </div>
                 )}
               </div>
@@ -1949,7 +1958,9 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                     rows={1}
                     aria-label="Message the main agent"
                     placeholder={
-                      mainBusy ? "The main agent is running; type /btw to ask a side question…" : "Message the main agent; @ to reference findings, assets, and more…"
+                      mainBusy
+                        ? "The main agent is running; type /btw to ask a side question…"
+                        : "Message the main agent; @ to reference findings, assets, and more…"
                     }
                     value={input}
                     disabled={sending}
@@ -2121,14 +2132,18 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
               <AlertDialogDescription className="break-words whitespace-normal">
                 {deleteMode === "hard" ? (
                   <>
-                    <strong>Hard delete</strong> physically removes this intent and the downstream nodes <strong>supported solely by it</strong>
-                    (cascading to the leaves to avoid orphaned data); shared nodes, goals, and the task's root facts are kept.
-                    <strong>This action is irreversible.</strong> The planner is notified of the deletion and re-plans accordingly.
+                    <strong>Hard delete</strong> physically removes this intent and the downstream nodes{" "}
+                    <strong>supported solely by it</strong>
+                    (cascading to the leaves to avoid orphaned data); shared nodes, goals, and the task's root facts are
+                    kept.
+                    <strong>This action is irreversible.</strong> The planner is notified of the deletion and re-plans
+                    accordingly.
                   </>
                 ) : (
                   <>
-                    <strong>Soft delete</strong> marks the intent as "deleted" and records the reason; the intent node, execution records,
-                    registered facts, and findings <strong>are all kept</strong>. The planner receives "intent deleted by user + reason" and re-plans accordingly.
+                    <strong>Soft delete</strong> marks the intent as "deleted" and records the reason; the intent node,
+                    execution records, registered facts, and findings <strong>are all kept</strong>. The planner
+                    receives "intent deleted by user + reason" and re-plans accordingly.
                   </>
                 )}
               </AlertDialogDescription>
@@ -2191,7 +2206,8 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
             <AlertDialogHeader>
               <AlertDialogTitle>Start a new session?</AlertDialogTitle>
               <AlertDialogDescription className="break-words whitespace-normal">
-                The current session will be archived (you can switch back anytime) and the main agent continues with a clean context. The task's graph, assets, and goals are unaffected.
+                The current session will be archived (you can switch back anytime) and the main agent continues with a
+                clean context. The task's graph, assets, and goals are unaffected.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>

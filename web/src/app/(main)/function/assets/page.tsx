@@ -64,13 +64,13 @@ import type { Asset, Company, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const METHOD_COLOR: Record<string, string> = {
-  GET: "bg-emerald-100 text-emerald-700",
-  POST: "bg-blue-100 text-blue-700",
-  PUT: "bg-amber-100 text-amber-700",
-  PATCH: "bg-orange-100 text-orange-700",
-  DELETE: "bg-red-100 text-red-700",
-  HEAD: "bg-purple-100 text-purple-700",
-  OPTIONS: "bg-slate-100 text-slate-600",
+  GET: "bg-sage/14 text-sage-strong",
+  POST: "bg-steel/12 text-steel-strong",
+  PUT: "bg-ochre/14 text-ochre-strong",
+  PATCH: "bg-sand/25 text-ochre-strong",
+  DELETE: "bg-destructive/10 text-destructive",
+  HEAD: "bg-steel/10 text-steel-strong",
+  OPTIONS: "bg-muted text-muted-foreground",
 };
 
 function MethodBadge({ method }: { method: string }) {
@@ -78,7 +78,7 @@ function MethodBadge({ method }: { method: string }) {
   return (
     <span
       className={cn(
-        "inline-block rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none",
+        "inline-block rounded border border-transparent px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none",
         METHOD_COLOR[m] ?? "bg-muted text-muted-foreground",
       )}
     >
@@ -87,11 +87,12 @@ function MethodBadge({ method }: { method: string }) {
   );
 }
 
-function statusTone(code: number) {
-  if (code >= 500) return "text-red-500";
-  if (code >= 400) return "text-amber-500";
-  if (code >= 300) return "text-blue-500";
-  if (code >= 200) return "text-emerald-500";
+// Response-code tone: 2xx sage, 3xx steel, 4xx ochre, 5xx destructive.
+function statusColor(code: number) {
+  if (code >= 500) return "text-destructive";
+  if (code >= 400) return "text-ochre-strong";
+  if (code >= 300) return "text-steel-strong";
+  if (code >= 200) return "text-sage-strong";
   return "text-muted-foreground";
 }
 
@@ -313,21 +314,22 @@ export default function AssetsPage() {
   );
 
   return (
-    <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-4">
+    <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-5">
       <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Assets</h1>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="label-caps">Functions</span>
+          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+            <h1 className="text-xl font-medium tracking-tight">Assets</h1>
+            <span className="text-sm text-muted-foreground tabular-nums">{totalAssets} assets in total</span>
+          </div>
         </div>
-        <div className="flex items-center gap-3">
-          <span className="text-sm text-muted-foreground">
-            <span className="tabular-nums">{totalAssets}</span> assets in total
-          </span>
+        <div className="flex shrink-0 items-center gap-2">
           {selected.size > 0 && (
-            <Button variant="destructive" size="sm" onClick={() => openDelete(Array.from(selected) as number[])}>
+            <Button variant="destructive" onClick={() => openDelete(Array.from(selected) as number[])}>
               <Trash2Icon className="size-3.5" /> Delete selected ({selected.size})
             </Button>
           )}
-          <Button variant="outline" size="sm" onClick={refresh} disabled={loading}>
+          <Button variant="outline" onClick={refresh} disabled={loading}>
             <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> Refresh
           </Button>
           <CompanyDialog onSaved={refresh} />
@@ -374,7 +376,11 @@ export default function AssetsPage() {
                         {c.scope?.length ? (
                           <div className="flex flex-wrap gap-1">
                             {c.scope.map((s, i) => (
-                              <Badge key={i} variant="secondary" className="font-mono text-[11px]">
+                              <Badge
+                                key={i}
+                                variant="outline"
+                                className="border-border/70 bg-muted/40 font-mono text-muted-foreground"
+                              >
                                 {s.raw}
                               </Badge>
                             ))}
@@ -406,7 +412,8 @@ export default function AssetsPage() {
                   {companies.length === 0 && (
                     <TableRow>
                       <TableCell colSpan={4} className="py-10 text-center text-sm text-muted-foreground">
-                        No companies yet. Click "Add company" in the top-right corner and fill in the asset scope; the system will automatically claim matching assets.
+                        No companies yet. Click "Add company" in the top-right corner and fill in the asset scope; the
+                        system will automatically claim matching assets.
                       </TableCell>
                     </TableRow>
                   )}
@@ -607,12 +614,7 @@ export default function AssetsPage() {
               let domainCell: React.ReactNode = "—";
               if (isHttp && a.url) {
                 domainCell = (
-                  <a
-                    href={a.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-blue-600 hover:underline dark:text-blue-400"
-                  >
+                  <a href={a.url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
                     {a.domain || a.url}
                   </a>
                 );
@@ -625,7 +627,7 @@ export default function AssetsPage() {
                     <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
                   </TableCell>
                   <TableCell className="text-xs">
-                    <Badge variant={isHttp ? "default" : "secondary"} className="font-mono text-[10px]">
+                    <Badge variant="outline" className="border-border/70 bg-muted/40 font-mono text-muted-foreground">
                       {svc || "—"}
                     </Badge>
                   </TableCell>
@@ -636,7 +638,7 @@ export default function AssetsPage() {
                   <TableCell className="font-mono text-xs tabular-nums">{a.port || "—"}</TableCell>
                   <TableCell>
                     {a.status_code != null ? (
-                      <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(a.status_code))}>
+                      <span className={cn("font-mono text-xs font-medium tabular-nums", statusColor(a.status_code))}>
                         {a.status_code}
                       </span>
                     ) : (
@@ -739,8 +741,8 @@ export default function AssetsPage() {
           <AlertDialogHeader>
             <AlertDialogTitle>Confirm delete</AlertDialogTitle>
             <AlertDialogDescription>
-              This will permanently delete <span className="font-semibold tabular-nums">{deleteIds.length}</span>{" "}
-               asset records. This action cannot be undone.
+              This will permanently delete <span className="font-semibold tabular-nums">{deleteIds.length}</span> asset
+              records. This action cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -773,7 +775,10 @@ export default function AssetsPage() {
             <AlertDialogTitle>Delete company · {companyDeleteTarget?.name}</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="space-y-3">
-                <p>This will permanently delete the company and its asset scope configuration. This action cannot be undone.</p>
+                <p>
+                  This will permanently delete the company and its asset scope configuration. This action cannot be
+                  undone.
+                </p>
                 <label
                   htmlFor="delete-assets-opt"
                   className="flex cursor-pointer items-center gap-2.5 rounded-md border p-3 hover:bg-muted/50"
@@ -785,7 +790,9 @@ export default function AssetsPage() {
                   />
                   <span className="text-sm leading-snug">
                     Also delete all assets under this company
-                    <span className="block text-xs text-muted-foreground">Leave unchecked to keep the assets and only remove the ownership</span>
+                    <span className="block text-xs text-muted-foreground">
+                      Leave unchecked to keep the assets and only remove the ownership
+                    </span>
                   </span>
                 </label>
               </div>
@@ -933,7 +940,11 @@ function Chips({ items, mono }: { items: string[]; mono?: boolean }) {
   return (
     <div className="flex flex-wrap gap-1">
       {clean.map((s, i) => (
-        <Badge key={i} variant="outline" className={cn("text-[10px]", mono && "font-mono")}>
+        <Badge
+          key={i}
+          variant="outline"
+          className={cn("border-border/70 bg-muted/40 text-muted-foreground", mono && "font-mono")}
+        >
           {s}
         </Badge>
       ))}
@@ -946,7 +957,7 @@ function CompanyAvatar({ name, logo }: { name: string; logo?: string }) {
   return (
     <Avatar className="size-7 shrink-0">
       {logo ? <AvatarImage src={logo} alt={name} /> : null}
-      <AvatarFallback className="text-xs">{initial}</AvatarFallback>
+      <AvatarFallback className="bg-muted text-[11px] font-medium">{initial}</AvatarFallback>
     </Avatar>
   );
 }
@@ -1015,14 +1026,17 @@ function CompanyDialog({ onSaved }: { onSaved: () => void }) {
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>
-        <Button size="sm">
+        <Button>
           <BuildingIcon data-icon="inline-start" /> Add company
         </Button>
       </SheetTrigger>
       <SheetContent className="w-full! max-w-none! gap-0 p-0 sm:w-[520px]! sm:max-w-[520px]!">
         <SheetHeader className="border-b p-6">
           <SheetTitle>Add company</SheetTitle>
-          <SheetDescription>Configure the company and its asset scope. Keywords only serve as agent hints and do not automatically assign assets.</SheetDescription>
+          <SheetDescription>
+            Configure the company and its asset scope. Keywords only serve as agent hints and do not automatically
+            assign assets.
+          </SheetDescription>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto p-6">
           <FieldGroup>
@@ -1183,7 +1197,10 @@ function AppendScopeDialog({ company, onSaved }: { company: Company; onSaved: ()
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Append asset scope · {company.name}</DialogTitle>
-          <DialogDescription>New scopes are appended to the existing ones. ICP matches assets exactly; company keywords only serve as agent hints.</DialogDescription>
+          <DialogDescription>
+            New scopes are appended to the existing ones. ICP matches assets exactly; company keywords only serve as
+            agent hints.
+          </DialogDescription>
         </DialogHeader>
         <FieldGroup className="py-2">
           <ScopeTextEditor
