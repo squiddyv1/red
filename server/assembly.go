@@ -233,6 +233,14 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			log.Printf("[tools] seed %s failed: %v", s.Key, err)
 		}
 	}
+	// Heal stored schemas whose required list names a property the schema does not
+	// declare (older builds could seed one); the row overrides the code default, so
+	// without this the provider rejects every call to that tool.
+	if n, err := pg.RepairToolSchemas(); err != nil {
+		log.Printf("[tools] schema repair failed: %v", err)
+	} else if n > 0 {
+		log.Printf("[tools] repaired %d stored tool schema(s) with unsatisfiable required keys", n)
+	}
 	// Seed the traffic host tools so they're bindable per-agent like built-ins.
 	// Default binding = worker (preserves prior behavior). Their runtime availability
 	// is still gated by the global capture switch (hostTools() returns them only when
