@@ -69,7 +69,7 @@ export default function SetupPage() {
           <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
           <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="ARTEX Red" width={160} height={160} className="relative brightness-0 invert" />
+          <img src="/logo.png" alt="Red" width={160} height={160} className="relative brightness-0 invert" />
         </div>
       </div>
 
@@ -81,7 +81,7 @@ export default function SetupPage() {
             <p className="mx-auto max-w-xl text-muted-foreground">
               {unavailable
                 ? "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed — restore the service and try again."
-                : "First time using ARTEX Red? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)"}
+                : "First time using Red? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)"}
             </p>
           </div>
           {unavailable ? (
