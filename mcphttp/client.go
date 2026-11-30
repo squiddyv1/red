@@ -140,8 +140,10 @@ func New(ctx context.Context, server, url string, headers map[string]string, ins
 
 // NewSSE connects to the legacy MCP SSE transport: a long-lived GET /sse
 // announces a per-session POST /message endpoint, while JSON-RPC responses are
-// delivered asynchronously as SSE message events.
-func NewSSE(ctx context.Context, server, sseURL string, headers map[string]string, insecure bool) (*Client, error) {
+// delivered asynchronously as SSE message events. timeoutSeconds bounds each
+// JSON-RPC POST (0 falls back to the 120s default, like New); the SSE stream
+// itself is never bounded by it.
+func NewSSE(ctx context.Context, server, sseURL string, headers map[string]string, insecure bool, timeoutSeconds int) (*Client, error) {
 	cleanHeaders, err := normalizeHeaders(headers)
 	if err != nil {
 		return nil, err

@@ -346,7 +346,7 @@ func TestLegacySSEStreamStatusError(t *testing.T) {
 		http.Error(w, "missing", http.StatusNotFound)
 	}))
 	defer srv.Close()
-	_, err := NewSSE(context.Background(), "t", srv.URL+"/sse", nil, false)
+	_, err := NewSSE(context.Background(), "t", srv.URL+"/sse", nil, false, 0)
 	if err == nil || !strings.Contains(err.Error(), "mcp sse http 404: missing") {
 		t.Fatalf("NewSSE err = %v, want `mcp sse http 404: missing`", err)
 	}
@@ -368,7 +368,7 @@ func TestLegacySSEPostStatusError(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	_, err := NewSSE(context.Background(), "t", srv.URL+"/sse", nil, false)
+	_, err := NewSSE(context.Background(), "t", srv.URL+"/sse", nil, false, 0)
 	if err == nil || !strings.Contains(err.Error(), "mcp sse http 403: denied") {
 		t.Fatalf("NewSSE err = %v, want `mcp sse http 403: denied`", err)
 	}
