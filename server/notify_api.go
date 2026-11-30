@@ -130,8 +130,11 @@ func (s *Server) notifyMeta(w http.ResponseWriter, r *http.Request) {
 			"secret_keys":          ch.SecretKeys(),
 		})
 	}
-	baseURL, _, _ := pg.GetSetting(settingNotifyPublicBaseURL)
-	digest, _, _ := pg.GetSetting(settingNotifyDigestMinutes)
+	baseURL := notifyBaseURL(pg, false)
+	// Raw string on purpose: /api/notify/meta echoes the stored value, while
+	// /api/settings parses the same setting into an int. The endpoints have always
+	// disagreed on the JSON type of digest_interval_min; see ticket 07 / S10.
+	digest := readNotifySetting(pg, settingNotifyDigestMinutes).value
 	stats, err := pg.NotificationStatsSnapshot(r.Context())
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -478,10 +481,10 @@ func notifyTestMessage(baseURL string) notify.Message {
 	}
 }
 
-// notifierBaseURL reads the external address used for back-links.
+// notifierBaseURL reads the external address used for back-links, without
+// trailing slashes.
 func (s *Server) notifierBaseURL(pg *db.DB) string {
-	v, _, _ := pg.GetSetting(settingNotifyPublicBaseURL)
-	return trimTrailingSlash(v)
+	return notifyBaseURL(pg, true)
 }
 
 func (s *Server) notifyListDeliveries(w http.ResponseWriter, r *http.Request) {
