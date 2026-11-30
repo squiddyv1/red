@@ -129,6 +129,10 @@ type Interceptor struct {
 	enabledTools map[string]bool // nil means not loaded yet
 	pending      *pendingManager
 	reviewer     Reviewer // nil = LLM fallback judge not wired
+	// afterPendingRegistered, when set, runs after the pending row and its
+	// channel exist and just before HandleAsk blocks. Test hook only: nil in
+	// production.
+	afterPendingRegistered func(pendingID int64)
 }
 
 // SetReviewer installs the LLM fallback judge callback. Passing nil disables it.
@@ -600,6 +604,9 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	// later decisions will be delivered through ch.
 	if saved, err := i.db.GetInterceptDetail(pendingID); err == nil && saved != nil && saved.Status != "pending" {
 		return saved.Status == "allowed" || (saved.Audit != nil && saved.Audit.EffectiveAction == "allow")
+	}
+	if i.afterPendingRegistered != nil {
+		i.afterPendingRegistered(pendingID)
 	}
 
 	detail, _ := json.Marshal(map[string]any{
