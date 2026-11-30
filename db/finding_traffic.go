@@ -332,10 +332,9 @@ type RecordFindingInput struct {
 }
 
 type RecordedFinding struct {
-	FindingID       int64                  `json:"finding_id,string"`
-	NodeID          int64                  `json:"finding_node_id,string"`
-	Traffic         *FindingTraffic        `json:"traffic"`
-	DuplicateReview *DuplicateReviewNotice `json:"duplicate_review,omitempty"`
+	FindingID int64           `json:"finding_id,string"`
+	NodeID    int64           `json:"finding_node_id,string"`
+	Traffic   *FindingTraffic `json:"traffic"`
 }
 
 // ctx is passed in by the caller for this transaction (rather than taking
@@ -364,31 +363,6 @@ func RecordFindingTx(ctx context.Context, tx *sql.Tx, in RecordFindingInput, pre
 			return nil, errors.New("intent_id must be an intent of this task (intents of associated tasks are read-only)")
 		}
 	}
-	// Duplicate detection runs before the row exists so it only compares this
-	// finding against prior ones. It is isolated on a savepoint: any failure is
-	// swallowed and the finding is still recorded without a review.
-	var duplicate *findingDuplicateCandidate
-	duplicateScore := 0.0
-	duplicateReason := ""
-	if in.TaskID > 0 {
-		if _, err := tx.Exec(`SAVEPOINT finding_duplicate_detect`); err != nil {
-			return nil, err
-		}
-		candidate, score, reason, detectErr := detectFindingDuplicateTx(tx, in)
-		if detectErr != nil {
-			if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT finding_duplicate_detect`); err != nil {
-				return nil, err
-			}
-			if _, err := tx.Exec(`RELEASE SAVEPOINT finding_duplicate_detect`); err != nil {
-				return nil, err
-			}
-		} else {
-			if _, err := tx.Exec(`RELEASE SAVEPOINT finding_duplicate_detect`); err != nil {
-				return nil, err
-			}
-			duplicate, duplicateScore, duplicateReason = candidate, score, reason
-		}
-	}
 	payload, _ := json.Marshal(map[string]any{"vulnclass": in.VulnClass, "name": in.Name, "severity": in.Severity, "summary": in.Summary, "evidence": map[string]any{"by": in.Worker, "poc": in.Evidence}})
 	out := &RecordedFinding{}
 	if err := tx.QueryRow(`INSERT INTO exploration_nodes(exploration_id,kind,payload,priority,state,origin)
@@ -413,26 +387,6 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 	if err := tx.QueryRow(`INSERT INTO findings(task_id,node_id,vulnclass,name,severity,summary,evidence,worker,asset_ids)
 VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw)).Scan(&out.FindingID); err != nil {
 		return nil, err
-	}
-	if duplicate != nil {
-		// Auxiliary write: never let a review failure lose the finding.
-		if _, err := tx.Exec(`SAVEPOINT finding_duplicate_review`); err != nil {
-			return nil, err
-		}
-		notice, reviewErr := insertFindingDuplicateReviewTx(tx, in.TaskID, duplicate.ID, out.FindingID, duplicateScore, duplicateReason)
-		if reviewErr != nil {
-			if _, err := tx.Exec(`ROLLBACK TO SAVEPOINT finding_duplicate_review`); err != nil {
-				return nil, err
-			}
-			if _, err := tx.Exec(`RELEASE SAVEPOINT finding_duplicate_review`); err != nil {
-				return nil, err
-			}
-		} else {
-			if _, err := tx.Exec(`RELEASE SAVEPOINT finding_duplicate_review`); err != nil {
-				return nil, err
-			}
-			out.DuplicateReview = notice
-		}
 	}
 	// Register a push event in the **same transaction**: committing guarantees
 	// "finding persisted" and "push task exists" are atomic — there is no window

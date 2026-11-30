@@ -56,7 +56,6 @@
   --color-sage-strong: var(--sage-strong);
   --color-ochre-strong: var(--ochre-strong);
   --color-steel-strong: var(--steel-strong);
-  --color-destructive-foreground: var(--destructive-foreground);
   --font-heading: var(--font-sans);
   --font-sans: var(--font-sans);
 }
@@ -94,20 +93,6 @@ These serve as the fallback; there is no separate default.css file. */
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
-
-  /* Semantic status accents. The Red Modern preset overrides these, but every
-  other preset (and the default) needs resolvable values or Live dots and
-  green/amber/blue status chips render transparent. */
-  --sage: #4c7a62;
-  --ochre: #95651c;
-  --steel: #456689;
-  --sand: #8f7455;
-  --sage-strong: #34614b;
-  --ochre-strong: #7a5214;
-  --steel-strong: #2f4e6c;
-
-  /* Solid danger fills are dark in light mode, so white stays readable. */
-  --destructive-foreground: #ffffff;
 
   /* fonts */
   --font-sans: var(--font-geist);
@@ -150,21 +135,6 @@ These serve as the fallback; there is no separate default.css file. */
   --sidebar-ring: oklch(0.556 0 0);
 }
 
-/* Dark status accents stay light on dark surfaces. Declared in their own rule so
-the theme minifier keeps them alongside the palette block above. */
-.dark {
-  --sage: #8fc3a7;
-  --ochre: #ddb06f;
-  --steel: #91b4d5;
-  --sand: #c9ac8b;
-  --sage-strong: #a9d8bd;
-  --ochre-strong: #e7bd82;
-  --steel-strong: #abc8e2;
-
-  /* Danger fills invert to a light red in dark mode: pair them with dark ink. */
-  --destructive-foreground: #2a0c09;
-}
-
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -185,8 +155,8 @@ the theme minifier keeps them alongside the palette block above. */
   h2,
   h3,
   h4 {
-    font-weight: 600;
-    letter-spacing: -0.02em;
+    font-weight: 500;
+    letter-spacing: -0.015em;
   }
   ::selection {
     background: color-mix(in srgb, var(--primary) 18%, transparent);
@@ -295,48 +265,6 @@ the theme minifier keeps them alongside the palette block above. */
 
 html {
   overscroll-behavior: none;
-}
-
-:where(a, button, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid var(--ring);
-  outline-offset: 2px;
-}
-
-[data-slot="card"] {
-  min-width: 0;
-}
-
-@media (max-width: 767px) {
-  button[data-size],
-  a[data-size] {
-    min-height: 44px;
-  }
-
-  button[data-size^="icon"],
-  a[data-size^="icon"] {
-    min-width: 44px;
-  }
-
-  [data-slot="tabs-trigger"] {
-    min-height: 44px;
-  }
-
-  [data-slot="input"],
-  [data-slot="native-select"],
-  [data-slot="select-trigger"] {
-    min-height: 44px;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-  }
 }
 
 .disable-transitions * {

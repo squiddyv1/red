@@ -1,129 +1,131 @@
 /*
-label: Red Modern
+label: Scandinavian
 value: scandinavian
-
-Design intent: cool neutral workspaces keep dense security data readable; Red is reserved for
-primary actions and active state; generous radii separate surfaces without turning every control
-into a pill; borders ground cards and shadows are reserved for overlays.
-Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
 */
 
 :root[data-theme-preset="scandinavian"] {
-  --radius: 1rem;
+  --radius: 0.625rem;
 
-  --background: #f5f6f8;
-  --foreground: #1b1c1f;
+  /* Paper surfaces and charcoal ink */
+  --background: #f7f5f1;
+  --foreground: #1f2421;
   --card: #ffffff;
-  --card-foreground: #1b1c1f;
+  --card-foreground: #1f2421;
   --popover: #ffffff;
-  --popover-foreground: #1b1c1f;
+  --popover-foreground: #1f2421;
 
-  --primary: #b93832;
+  /* One muted brick-red accent */
+  --primary: #b4433a;
   --primary-foreground: #ffffff;
 
-  --secondary: #edf0f3;
-  --secondary-foreground: #3f454d;
-  --muted: #eff1f4;
-  --muted-foreground: #565b64;
-  --accent: #f9e0dc;
-  --accent-foreground: #8f2824;
-  --destructive: #a92f2a;
+  /* Soft sage surface for secondary controls */
+  --secondary: #edefe9;
+  --secondary-foreground: #46543f;
+  --muted: #f1eee8;
+  --muted-foreground: #5c625d;
+  --accent: #f3e9e6;
+  --accent-foreground: #7d2f29;
+  --destructive: #a33a32;
 
-  --panel-ink: #202124;
-  --panel-ink-foreground: #f8f9fa;
+  /* Charcoal panel for auth / brand surfaces */
+  --panel-ink: #1f2421;
+  --panel-ink-foreground: #f7f5f1;
 
-  --border: #e2e4e8;
-  --input: #8a919b;
-  --ring: #b93832;
+  --border: #e5e1d8;
+  --input: #dcd7cc;
+  --ring: #b4433a;
 
-  --chart-1: #b93832;
-  --chart-2: #56806b;
-  --chart-3: #a96d28;
-  --chart-4: #4e6f91;
-  --chart-5: #aa8a67;
+  /* Muted chart palette: red, sage, ochre, slate, sand */
+  --chart-1: #b4433a;
+  --chart-2: #7c8c7a;
+  --chart-3: #c08a4e;
+  --chart-4: #5b7083;
+  --chart-5: #c9bba4;
 
-  --sage: #56806b;
-  --ochre: #a96d28;
-  --steel: #4e6f91;
-  --sand: #aa8a67;
-  --sage-strong: #35614c;
-  --ochre-strong: #7b4b16;
-  --steel-strong: #355572;
+  /* Supporting accents for status and data marks */
+  --sage: #7c8c7a;
+  --ochre: #c08a4e;
+  --steel: #5b7083;
+  --sand: #c9bba4;
+  --sage-strong: #4f5f4d;
+  --ochre-strong: #8a5e2f;
+  --steel-strong: #42586b;
 
-  --sidebar: #ffffff;
-  --sidebar-foreground: #303238;
-  --sidebar-primary: #b93832;
+  --sidebar: #f7f5f1;
+  --sidebar-foreground: #1f2421;
+  --sidebar-primary: #b4433a;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f9e0dc;
-  --sidebar-accent-foreground: #8f2824;
-  --sidebar-border: #e8eaee;
-  --sidebar-ring: #b93832;
+  --sidebar-accent: #f3e9e6;
+  --sidebar-accent-foreground: #7d2f29;
+  --sidebar-border: #e5e1d8;
+  --sidebar-ring: #b4433a;
 
+  /* Hairline surfaces; a soft shadow is reserved for popovers and dialogs */
   --shadow-2xs: 0 0 #0000;
   --shadow-xs: 0 0 #0000;
   --shadow-sm: 0 0 #0000;
   --shadow: 0 0 #0000;
-  --shadow-md: 0 12px 32px -16px rgb(16 24 40 / 0.2);
-  --shadow-lg: 0 20px 44px -20px rgb(16 24 40 / 0.24);
-  --shadow-xl: 0 24px 52px -24px rgb(16 24 40 / 0.26);
-  --shadow-2xl: 0 28px 64px -28px rgb(16 24 40 / 0.3);
+  --shadow-md: 0 10px 24px -16px rgb(31 36 33 / 0.26);
+  --shadow-lg: 0 16px 32px -20px rgb(31 36 33 / 0.28);
+  --shadow-xl: 0 20px 40px -24px rgb(31 36 33 / 0.3);
+  --shadow-2xl: 0 24px 48px -28px rgb(31 36 33 / 0.34);
 }
 
 .dark:root[data-theme-preset="scandinavian"] {
-  --background: #121315;
-  --foreground: #f3f4f6;
-  --card: #1b1d20;
-  --card-foreground: #f3f4f6;
-  --popover: #202225;
-  --popover-foreground: #f3f4f6;
+  --background: #141614;
+  --foreground: #eceae4;
+  --card: #1b1e1c;
+  --card-foreground: #eceae4;
+  --popover: #1b1e1c;
+  --popover-foreground: #eceae4;
 
-  --primary: #ff9a91;
-  --primary-foreground: #2a0c09;
+  --primary: #d2705f;
+  --primary-foreground: #1a1210;
 
-  --secondary: #292c30;
-  --secondary-foreground: #d8dce2;
-  --muted: #25272b;
-  --muted-foreground: #a9afb9;
-  --accent: #382523;
-  --accent-foreground: #ffb4ad;
-  --destructive: #ff8f86;
+  --secondary: #242924;
+  --secondary-foreground: #d8ded6;
+  --muted: #222624;
+  --muted-foreground: #b0b6b0;
+  --accent: #2c2422;
+  --accent-foreground: #e9c4bd;
+  --destructive: #d06a5e;
 
-  --panel-ink: #0e0f11;
-  --panel-ink-foreground: #f3f4f6;
+  --panel-ink: #101210;
+  --panel-ink-foreground: #eceae4;
 
-  --border: #303338;
-  --input: #858c98;
-  --ring: #ff9a91;
+  --border: #2a2e2b;
+  --input: #343934;
+  --ring: #d2705f;
 
-  --chart-1: #ff9a91;
-  --chart-2: #8fc3a7;
-  --chart-3: #ddb06f;
-  --chart-4: #91b4d5;
-  --chart-5: #c9ac8b;
+  --chart-1: #d2705f;
+  --chart-2: #97a894;
+  --chart-3: #d3a06b;
+  --chart-4: #819ab1;
+  --chart-5: #c9bba4;
 
-  --sage: #8fc3a7;
-  --ochre: #ddb06f;
-  --steel: #91b4d5;
-  --sand: #c9ac8b;
-  --sage-strong: #a9d8bd;
-  --ochre-strong: #e7bd82;
-  --steel-strong: #abc8e2;
+  --sage: #97a894;
+  --ochre: #d3a06b;
+  --steel: #819ab1;
+  --sand: #c9bba4;
+  --sage-strong: #a9bca6;
+  --ochre-strong: #d3a06b;
+  --steel-strong: #9db4c9;
 
-  --sidebar: #181a1d;
-  --sidebar-foreground: #e7e9ec;
-  --sidebar-primary: #ff9a91;
-  --sidebar-primary-foreground: #2a0c09;
-  --sidebar-accent: #382523;
-  --sidebar-accent-foreground: #ffb4ad;
-  --sidebar-border: #2b2e33;
-  --sidebar-ring: #ff9a91;
+  --sidebar: #171a18;
+  --sidebar-foreground: #eceae4;
+  --sidebar-primary: #d2705f;
+  --sidebar-primary-foreground: #1a1210;
+  --sidebar-accent: #2c2422;
+  --sidebar-accent-foreground: #e9c4bd;
+  --sidebar-border: #2a2e2b;
+  --sidebar-ring: #d2705f;
 
   --shadow-2xs: 0 0 #0000;
   --shadow-xs: 0 0 #0000;
   --shadow-sm: 0 0 #0000;
   --shadow: 0 0 #0000;
-  --shadow-md: 0 12px 32px -16px rgb(0 0 0 / 0.55);
-  --shadow-lg: 0 20px 44px -20px rgb(0 0 0 / 0.6);
-  --shadow-xl: 0 24px 52px -24px rgb(0 0 0 / 0.65);
-  --shadow-2xl: 0 28px 64px -28px rgb(0 0 0 / 0.7);
+  --shadow-md: 0 10px 24px -16px rgb(0 0 0 / 0.5);
+  --shadow-lg: 0 16px 32px -20px rgb(0 0 0 / 0.55);
+  --shadow-xl: 0 20px 40px -24px rgb(0 0 0 / 0.6);
+  --shadow-2xl: 0 24px 48px -28px rgb(0 0 0 / 0.65);
 }

@@ -5,7 +5,6 @@ import * as React from "react";
 import { BanIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -176,23 +175,28 @@ export default function AssetInterceptPage() {
   const placeholder = KIND_OPTIONS.find((o) => o.value === form.kind)?.placeholder ?? "";
 
   return (
-    <div className="flex w-full min-w-0 flex-1 flex-col gap-4 md:gap-6">
+    <div className="flex flex-1 flex-col gap-5 p-6">
       {/* header */}
-      <PageHeader
-        title="Asset interception"
-        description="Global asset blocklist: matching domains / IPs / URLs / networks are intercepted; no operations run against them"
-        actions={
-          <Button onClick={openNew} size="sm" className="shrink-0">
-            <PlusIcon className="h-4 w-4" />
-            Create rule
-          </Button>
-        }
-      />
+      <div className="flex items-center gap-2.5">
+        <BanIcon className="h-5 w-5 shrink-0" />
+        <div>
+          <h1 className="text-lg font-semibold leading-tight">Asset interception</h1>
+          <p className="text-sm text-muted-foreground mt-0.5">
+            Global asset blocklist: matching domains / IPs / URLs / networks are intercepted; no operations run against them
+          </p>
+        </div>
+      </div>
 
-      <p className="text-xs text-muted-foreground">
-        Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy blocks
-        for government (.gov / .gov.cn) and education (.edu / .edu.cn) sites
-      </p>
+      <div className="flex items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy blocks for government (.gov / .gov.cn) and education (.edu /
+          .edu.cn) sites
+        </p>
+        <Button onClick={openNew} size="sm" className="shrink-0">
+          <PlusIcon className="h-4 w-4" />
+          Create rule
+        </Button>
+      </div>
 
       <Card>
         <CardContent className="p-0">
@@ -270,9 +274,7 @@ export default function AssetInterceptPage() {
         <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
           <SheetHeader className="border-b px-6 py-4">
             <SheetTitle>{editing ? "Edit asset interception rule" : "Create asset interception rule"}</SheetTitle>
-            <SheetDescription className="text-xs">
-              Target assets matching this rule are intercepted globally
-            </SheetDescription>
+            <SheetDescription className="text-xs">Target assets matching this rule are intercepted globally</SheetDescription>
           </SheetHeader>
 
           <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5 space-y-5">

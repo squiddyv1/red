@@ -49,7 +49,7 @@ function FieldRow({ label, children }: { label: string; children: React.ReactNod
   return (
     <div className="flex items-start justify-between gap-3 py-2.5">
       <span className="shrink-0 pt-0.5 text-xs text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-col items-end gap-1 break-words text-right text-sm">{children}</div>
+      <div className="flex min-w-0 flex-col items-end gap-1 text-right text-sm">{children}</div>
     </div>
   );
 }
@@ -160,28 +160,26 @@ function FindingDetailInner() {
       {/* Tab content */}
       <div className="flex-1 p-4 lg:p-6">
         {/* Overview: left (digest + evidence) / right (status panel) */}
-        <TabsContent value="overview" className="mt-0 min-w-0">
-          <div className="grid min-w-0 gap-4 lg:grid-cols-3">
+        <TabsContent value="overview" className="mt-0">
+          <div className="grid gap-4 lg:grid-cols-3">
             {/* Left column */}
-            <div className="flex min-w-0 flex-col gap-4 lg:col-span-2">
-              <Card className="min-w-0">
+            <div className="flex flex-col gap-4 lg:col-span-2">
+              <Card>
                 <CardHeader>
                   <CardTitle className="text-sm">Digest</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="text-sm leading-relaxed break-words whitespace-pre-wrap">
-                    {finding.summary || "(no digest)"}
-                  </p>
+                  <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.summary || "(no digest)"}</p>
                 </CardContent>
               </Card>
-              <FindingRetestPanel key={`retest-${id}`} findingId={id} readOnly={finding.inherited} onCompleted={load} />
-              <Card className="min-w-0">
+              <FindingRetestPanel key={id} findingId={id} readOnly={finding.inherited} onCompleted={load} />
+              <Card>
                 <CardHeader>
                   <CardTitle className="text-sm">Evidence / PoC</CardTitle>
                 </CardHeader>
                 <CardContent>
                   {finding.evidence ? (
-                    <pre className="max-h-[46vh] min-w-0 overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">
+                    <pre className="max-h-[46vh] overflow-auto rounded-md bg-muted px-3 py-2 font-mono text-xs whitespace-pre-wrap">
                       {finding.evidence}
                     </pre>
                   ) : (
@@ -190,14 +188,14 @@ function FindingDetailInner() {
                 </CardContent>
               </Card>
               <FindingTrafficPanel
-                key={`traffic-${id}`}
+                key={id}
                 findingId={id}
                 contextTask={contextTaskId || undefined}
                 readOnly={finding.inherited}
                 onChanged={load}
               />
               {/* Below evidence: detailed report (rendered Markdown) */}
-              <Card className="min-w-0">
+              <Card>
                 <CardHeader className="flex-row items-center justify-between">
                   <CardTitle className="text-sm">Detailed report</CardTitle>
                   {finding.report && <CopyButton text={finding.report} successMessage="Detailed report copied" />}
@@ -209,9 +207,7 @@ function FindingDetailInner() {
                     </Alert>
                   ) : null}
                   {finding.report ? (
-                    <div className="min-w-0 break-words [overflow-wrap:anywhere]">
-                      <Markdown text={finding.report} />
-                    </div>
+                    <Markdown text={finding.report} />
                   ) : (
                     <p className="text-sm text-muted-foreground">No detailed report yet.</p>
                   )}
@@ -220,7 +216,7 @@ function FindingDetailInner() {
             </div>
 
             {/* Right column: status panel */}
-            <Card className="h-fit min-w-0 lg:sticky lg:top-24">
+            <Card className="h-fit lg:sticky lg:top-24">
               <CardHeader>
                 <CardTitle className="text-sm">Status</CardTitle>
               </CardHeader>

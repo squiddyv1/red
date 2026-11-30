@@ -512,18 +512,6 @@ export interface Finding {
   ts: string;
 }
 
-// FindingDuplicateReview is one pending server-side duplicate review awaiting an
-// operator decision (consolidate the two findings, or keep both).
-export interface FindingDuplicateReview {
-  id: string;
-  task_id?: string;
-  score: number;
-  reason: string;
-  created_at: string;
-  primary: Finding;
-  duplicate: Finding;
-}
-
 // FindingsPage is the server-side paginated response of the findings list.
 export interface FindingsPage {
   items: Finding[];
