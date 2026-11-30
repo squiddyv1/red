@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -103,24 +102,7 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 				intentItem              // single mode: top-level summary/asset_ids/parent_ids/priority
 			}
 			_ = json.Unmarshal(in, &a)
-			batch := len(a.Intents) > 0
-			items := a.Intents
-			if !batch {
-				items = []intentItem{a.intentItem}
-			}
-
-			ids := make([]int64, len(items))
-			errs := map[string]string{}
-			createdAny := false
-			for i, it := range items {
-				id, err := t.addOneIntent(it)
-				if err != nil {
-					errs[strconv.Itoa(i)] = err.Error()
-					continue
-				}
-				ids[i] = id
-				createdAny = true
-			}
+			run := applyBatch(a.Intents, a.intentItem, t.addOneIntent)
 
 			// A human drops an intent directly via the main agent → if the task is done
 			// (the goalless branch with no open goals), pull it back to running so a
@@ -129,21 +111,13 @@ func (t *ToolSet) addIntent() actool.CoreTool {
 			// no-op when the planner itself calls add_intent and doesn't disturb its
 			// normal intent production. The intent node is already created above (open),
 			// so it won't be misjudged as drained on revival.
-			if createdAny && t.resumeTask != nil {
+			if run.createdAny() && t.resumeTask != nil {
 				t.resumeTask()
 			}
 
-			if !batch { // single: keep the original return
-				if e, bad := errs["0"]; bad {
-					return actool.Errorf(e), nil
-				}
-				return actool.Text(fmt.Sprintf("intent created: %d", ids[0])), nil
-			}
-			out := map[string]any{"ids": ids}
-			if len(errs) > 0 {
-				out["errors"] = errs
-			}
-			return jsonResult(out)
+			return batchIDsText(run, func(id int64) string {
+				return fmt.Sprintf("intent created: %d", id)
+			})
 		})
 }
 

@@ -426,32 +426,19 @@ func digestMemberIDs(n *db.Node) []int64 {
 // --- helpers: compression input + LLM (§4) ---
 
 func nodeSummary(n *db.Node) string {
-	if n == nil {
-		return ""
+	p := payloadMap(n)
+	if s, ok := p["summary"].(string); ok {
+		return s
 	}
-	var p map[string]any
-	if json.Unmarshal(n.Payload, &p) == nil {
-		if s, ok := p["summary"].(string); ok {
-			return s
-		}
-		if t, ok := p["text"].(string); ok {
-			return t
-		}
+	if t, ok := p["text"].(string); ok {
+		return t
 	}
 	return ""
 }
 
 func nodeConfidence(n *db.Node) string {
-	if n == nil {
-		return ""
-	}
-	var p map[string]any
-	if json.Unmarshal(n.Payload, &p) == nil {
-		if c, ok := p["confidence"].(string); ok {
-			return c
-		}
-	}
-	return ""
+	c, _ := payloadMap(n)["confidence"].(string)
+	return c
 }
 
 // buildCompressionInput renders the connected sub-graph for the §4 prompt:

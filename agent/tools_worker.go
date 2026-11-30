@@ -433,9 +433,7 @@ func (t *ToolSet) listWorkerTraces() actool.CoreTool {
 				default:
 					continue
 				}
-				var p map[string]any
-				_ = json.Unmarshal(n.Payload, &p)
-				summary, _ := p["summary"].(string)
+				summary := payloadString(n, "summary")
 				if q != "" && !strings.Contains(strings.ToLower(summary), q) {
 					continue
 				}
