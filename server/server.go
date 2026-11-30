@@ -51,18 +51,17 @@ type Server struct {
 	llmOn     bool
 	llmProf   string // active LLM profile name (for llmrec tagging)
 
-	// chatBusy guards the per-task main-agent run: the chat handler launches the
-	// agent on the server's background ctx (not the request ctx) and returns
-	// immediately, so a page reload / proxy timeout can't abort a live run. This
-	// map serializes turns per task — one main-agent run at a time per task, so
+	// taskChatRuns guards the per-task main-agent run: the chat handler launches
+	// the agent on the server's background ctx (not the request ctx) and returns
+	// immediately, so a page reload / proxy timeout can't abort a live run. It
+	// serializes turns per task — one main-agent run at a time per task, so
 	// concurrent messages don't corrupt the shared exp<id>-main transcript.
-	chatMu   sync.Mutex
-	chatBusy map[string]bool
-	// chatCancel holds the cancel func for each in-flight conversation run (keyed by
-	// convBusyKey), so a manual stop can abort JUST that session's agent run. Set/
-	// cleared alongside chatBusy under chatMu. Aborting a run does NOT touch the P3
-	// trigger queue — the drain goroutine simply proceeds to the next queued fire.
-	chatCancel map[string]context.CancelCauseFunc
+	taskChatRuns *chatRuns
+	// convRuns holds the cancel func for each in-flight conversation run (keyed by
+	// convBusyKey), so a manual stop can abort JUST that session's agent run.
+	// Aborting a run does NOT touch the P3 trigger queue — the drain goroutine
+	// simply proceeds to the next queued fire.
+	convRuns *chatRuns
 
 	// triggerQ buffers P3 trigger fires PER AGENT. A per-agent "pump" launches runs up
 	// to a concurrency limit derived from the agent's policy: serial → limit 1 (+ optional
@@ -70,7 +69,7 @@ type Server struct {
 	// counts in-flight runs per agent (replaces a boolean drain flag); a run's
 	// completion decrements it and re-pumps to fill the freed slot. triggerCfg caches
 	// the agent's last-read policy so the pump never queries the DB while holding queueMu.
-	// Distinct agents always run concurrently. Queue is in-memory (matches chatBusy); a
+	// Distinct agents always run concurrently. Queue is in-memory (matches taskChatRuns); a
 	// restart drops pending fires — the scheduler re-fires from watermarks next tick.
 	queueMu       sync.Mutex
 	triggerQ      map[string][]triggeredRun
@@ -135,8 +134,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key, chatBusy: map[string]bool{},
-		chatCancel: map[string]context.CancelCauseFunc{}, triggerQ: map[string][]triggeredRun{},
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key,
+		taskChatRuns: newChatRuns(), convRuns: newChatRuns(),
+		triggerQ:      map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
 		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),

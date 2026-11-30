@@ -17,9 +17,7 @@ func TestConversationListRunningState(t *testing.T) {
 		ids = append(ids, c.ID)
 	}
 	t.Cleanup(func() {
-		s.chatMu.Lock()
-		clear(s.chatBusy)
-		s.chatMu.Unlock()
+		s.convRuns = newChatRuns()
 		for _, id := range ids {
 			_, _ = s.m.pg.Exec(`DELETE FROM conversations WHERE id=$1`, id)
 		}
@@ -50,14 +48,10 @@ func TestConversationListRunningState(t *testing.T) {
 		}
 	}
 	check(map[int64]bool{ids[0]: false, ids[1]: false, ids[2]: false})
-	s.chatMu.Lock()
-	s.chatBusy[s.convBusyKey(ids[1])] = true
-	s.chatBusy[s.convBusyKey(ids[2])] = true
-	s.chatBusy["unrelated-task"] = true
-	s.chatMu.Unlock()
+	s.convRuns.mark(s.convBusyKey(ids[1]))
+	s.convRuns.mark(s.convBusyKey(ids[2]))
+	s.taskChatRuns.mark("unrelated-task")
 	check(map[int64]bool{ids[0]: false, ids[1]: true, ids[2]: true})
-	s.chatMu.Lock()
-	clear(s.chatBusy)
-	s.chatMu.Unlock()
+	s.convRuns = newChatRuns()
 	check(map[int64]bool{ids[0]: false, ids[1]: false, ids[2]: false})
 }

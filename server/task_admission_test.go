@@ -26,7 +26,7 @@ func newAdmissionTestServer(m *Manager, available func(*Task) bool) *Server {
 		}
 		return nil, nil
 	})
-	return &Server{m: m, engine: e, ctx: ctx, chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{}}
+	return &Server{m: m, engine: e, ctx: ctx, convRuns: newChatRuns(), taskChatRuns: newChatRuns()}
 }
 
 func restoreConcurrencySetting(t *testing.T, m *Manager) func() {

@@ -123,7 +123,7 @@ func TestChatMentionWorkerReceivesServerDetails(t *testing.T) {
 	}
 	defer m.Close()
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{ctx: ctx, m: m, engine: NewEngine(m)}
+	s := &Server{ctx: ctx, m: m, engine: NewEngine(m), taskChatRuns: newChatRuns(), convRuns: newChatRuns()}
 	task, err := m.CreateTask("Worker mention test", "Read referenced records", nil, 0, 0)
 	if err != nil {
 		t.Fatal(err)

@@ -47,7 +47,7 @@ func newRetestServer(t *testing.T) (*Server, int64) {
 	td := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{ctx: ctx, m: &Manager{pg: pg, dir: td, tasks: map[string]*Task{}},
-		chatBusy: map[string]bool{}, chatCancel: map[string]context.CancelCauseFunc{}}
+		convRuns: newChatRuns(), taskChatRuns: newChatRuns()}
 	if err := s.seedFindingRetester(); err != nil {
 		t.Fatal(err)
 	}
@@ -89,9 +89,7 @@ func waitRetestIdle(t *testing.T, s *Server) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		s.chatMu.Lock()
-		n := len(s.chatBusy)
-		s.chatMu.Unlock()
+		n := len(s.convRuns.snapshot())
 		if n == 0 {
 			return
 		}
