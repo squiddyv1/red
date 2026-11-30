@@ -158,11 +158,7 @@ func (s *Server) updateTaskCategory(w http.ResponseWriter, r *http.Request) {
 
 // batchCategoryItem reports one requested task. Unlike batch pause/resume there
 // is no per-task runtime outcome, so only the failure reason is carried.
-type batchCategoryItem struct {
-	ID    string `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-}
+type batchCategoryItem = batchItemResult[string]
 
 // updateTasksCategoryBatch moves every selected task into one category, or
 // clears it when category_id is null. The database write is atomic; per-task
@@ -185,9 +181,8 @@ func (s *Server) updateTasksCategoryBatch(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("task_ids count must be 1-%d", db.MaxTaskCategoryBatchSize))
 		return
 	}
-	items := make([]batchCategoryItem, 0, len(taskIDs))
 	pending := make([]string, 0, len(taskIDs))
-	for _, parsed := range taskIDs {
+	items := runBatch(taskIDs, func(parsed parsedTaskID) batchCategoryItem {
 		item := batchCategoryItem{ID: parsed.id}
 		switch {
 		case !parsed.valid:
@@ -199,8 +194,8 @@ func (s *Server) updateTasksCategoryBatch(w http.ResponseWriter, r *http.Request
 				item.Error = "task not found"
 			}
 		}
-		items = append(items, item)
-	}
+		return item
+	})
 	var category *db.TaskCategory
 	if len(pending) > 0 {
 		updated, moved, err := s.m.SetTasksCategory(pending, categoryID)
