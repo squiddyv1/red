@@ -18,11 +18,12 @@ import { useCurrentUser } from "@/hooks/use-current-user";
 import { sidebarItems } from "@/navigation/sidebar/sidebar-items";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
-import { NavMain } from "./nav-main";
+import { NavMain, useCloseMobileSidebar } from "./nav-main";
 import { NavUser } from "./nav-user";
 
 export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
   const currentUser = useCurrentUser();
+  const closeMobileSidebar = useCloseMobileSidebar();
   const { sidebarVariant, sidebarCollapsible, isSynced } = usePreferencesStore(
     useShallow((s) => ({
       sidebarVariant: s.sidebarVariant,
@@ -40,7 +41,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild size="lg" className="h-9 gap-2.5 px-2 hover:bg-transparent">
-              <Link prefetch={false} href="/function/tasks">
+              <Link prefetch={false} href="/function/tasks" onClick={closeMobileSidebar}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/logo.png" alt="Red" width={28} height={28} className="size-7 shrink-0 object-contain" />
                 <span className="truncate font-medium text-[15px] tracking-tight">{APP_CONFIG.name}</span>
