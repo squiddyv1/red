@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -33,7 +34,7 @@ func (d *DB) PromptVars(agentID int64) ([]PromptVar, error) {
 func (d *DB) CurrentPrompt(agentID int64) (string, error) {
 	var tmpl sql.NullString
 	err := d.QueryRow(`SELECT p.template_text FROM agents a JOIN agent_prompts p ON p.id=a.current_prompt_id WHERE a.id=$1`, agentID).Scan(&tmpl)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return tmpl.String, err

@@ -179,7 +179,7 @@ func (s *CompanyStore) GetCompany(id int64) (*Company, error) {
 SELECT id, name, nkey, logo, created_at::text, updated_at::text
 FROM companies WHERE id = $1`, id).Scan(
 		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.CreatedAt, &c.UpdatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return c, err
@@ -193,7 +193,7 @@ func (s *CompanyStore) GetCompanyByName(name string) (*Company, error) {
 SELECT id, name, nkey, logo, created_at::text, updated_at::text
 FROM companies WHERE nkey = $1`, nkey).Scan(
 		&c.ID, &c.Name, &c.NKey, &c.Logo, &c.CreatedAt, &c.UpdatedAt)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return c, err
@@ -737,7 +737,7 @@ LIMIT 1`, rootDomain).Scan(&cid)
 		if err == nil {
 			return &cid, nil
 		}
-		if err != sql.ErrNoRows {
+		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
 	}
@@ -753,7 +753,7 @@ LIMIT 1`, ipStr).Scan(&cid)
 			if err == nil {
 				return &cid, nil
 			}
-			if err != sql.ErrNoRows {
+			if !errors.Is(err, sql.ErrNoRows) {
 				return nil, err
 			}
 		}
@@ -768,7 +768,7 @@ LIMIT 1`, normalized).Scan(&cid)
 		if err == nil {
 			return &cid, nil
 		}
-		if err != sql.ErrNoRows {
+		if !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
 	}

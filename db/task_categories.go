@@ -74,7 +74,7 @@ WITH inserted AS (
 )
 SELECT inserted.id, inserted.name, inserted.nkey, 0, inserted.created_at, inserted.updated_at
 FROM inserted`, name, nkey))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskCategoryNameConflict
 	}
 	if err != nil {
@@ -118,7 +118,7 @@ SELECT updated.id, updated.name, updated.nkey,
        (SELECT count(*) FROM tasks WHERE category_id=updated.id AND deleted_at IS NULL),
        updated.created_at, updated.updated_at
 FROM updated`, id, name, nkey))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskCategoryNotFound
 	}
 	if taskCategoryUniqueViolation(err) {
@@ -172,7 +172,7 @@ SELECT selected.id, selected.name, selected.nkey,
        (SELECT count(*) FROM tasks WHERE category_id=selected.id AND deleted_at IS NULL),
        selected.created_at, selected.updated_at
 FROM selected, updated`, taskID, *categoryID))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		var taskExists bool
 		if checkErr := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL)`, taskID).Scan(&taskExists); checkErr != nil {
 			return nil, checkErr

@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 )
 
 // ---------- Agents / prompts ----------
@@ -66,7 +67,7 @@ func (d *DB) ListAgents() ([]*Agent, error) {
 
 func (d *DB) GetAgentByKey(key string) (*Agent, error) {
 	a, err := scanAgent(d.QueryRow(`SELECT `+agentCols+` FROM agents WHERE key=$1`, key))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -174,7 +175,7 @@ func (d *DB) SetAgentLLMProfile(key string, id *int64) error {
 	// order here so a concurrent rebind cannot form a child/profile deadlock.
 	var agentID int64
 	if err := tx.QueryRow(`SELECT id FROM agents WHERE key=$1 FOR UPDATE`, key).Scan(&agentID); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			// Preserve the previous UPDATE semantics: an unknown key is a no-op.
 			return tx.Commit()
 		}
@@ -197,7 +198,7 @@ func lockLLMProfileForReference(tx *sql.Tx, profileID *int64) error {
 	}
 	var lockedID int64
 	if err := tx.QueryRow(`SELECT id FROM llm_profiles WHERE id=$1 FOR KEY SHARE`, *profileID).Scan(&lockedID); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return ErrLLMProfileNotFound
 		}
 		return err
