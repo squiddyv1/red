@@ -1,6 +1,7 @@
 package traffic
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -8,6 +9,8 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	sqlite "modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ExternalExchange is one captured request/response pair handed in from
@@ -89,20 +92,58 @@ func exchangeWriteErr(stage string, err error) error {
 	return &exchangeWriteError{stage: stage, err: err}
 }
 
+// maxExchangeIDAttempts bounds the id allocation retry. The id space is 10,000
+// sequence numbers per second, so a whole second's worth of collisions is the
+// most a capture can usefully retry before it has to fail.
+const maxExchangeIDAttempts = 10000
+
+// errExchangeIDConflict marks an "exchanges.id already exists" primary-key
+// collision. insertExchange turns it into the next id instead of overwriting.
+var errExchangeIDConflict = errors.New("exchange id already exists")
+
+// isConstraintViolation reports whether err is SQLite refusing a write because
+// of a constraint. The only constraint the index insert can violate is the
+// exchanges id primary key, since every other column accepts NULL.
+func isConstraintViolation(err error) bool {
+	var sqliteErr *sqlite.Error
+	return errors.As(err, &sqliteErr) && sqliteErr.Code()&0xff == sqlite3.SQLITE_CONSTRAINT
+}
+
 // insertExchange writes the index row, the body row, blob references and the
 // FTS entry inside one transaction. record() and RecordExternal share it so
-// both capture paths stay byte-identical in storage layout.
+// both capture paths stay byte-identical in storage layout. When the id is
+// already taken (more than 10,000 captures in one second, or a sequence reused
+// after a restart) the write is retried under the next sequence number instead
+// of replacing the earlier capture.
 func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody) error {
+	for attempt := 0; attempt < maxExchangeIDAttempts; attempt++ {
+		err := t.insertExchangeOnce(id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB)
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, errExchangeIDConflict) {
+			return err
+		}
+		id, ts = t.nextExchangeID()
+	}
+	return exchangeWriteErr("allocating exchange id",
+		fmt.Errorf("no free exchange id after %d attempts", maxExchangeIDAttempts))
+}
+
+func (t *Traffic) insertExchangeOnce(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody) error {
 	tx, err := t.db.Begin()
 	if err != nil {
 		return exchangeWriteErr("beginning transaction", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 
-	res, err := tx.Exec(`INSERT OR REPLACE INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
+	res, err := tx.Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
 VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
 		id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen)
 	if err != nil {
+		if isConstraintViolation(err) {
+			return errExchangeIDConflict
+		}
 		return exchangeWriteErr("writing index", err)
 	}
 	rowid, err := res.LastInsertId()
@@ -110,7 +151,7 @@ VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
 		return exchangeWriteErr("fetching rowid", err)
 	}
 
-	if _, err := tx.Exec(`INSERT OR REPLACE INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
+	if _, err := tx.Exec(`INSERT INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
 VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
 		return exchangeWriteErr("writing body", err)
