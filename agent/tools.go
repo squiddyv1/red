@@ -111,10 +111,6 @@ type WriteCounts struct {
 	Findings int
 }
 
-// Total is every node persisted this run, regardless of kind — the
-// "explored but persisted nothing" signal (Total == 0).
-func (w WriteCounts) Total() int { return w.Facts + w.Assets + w.Findings }
-
 // String renders the per-kind breakdown for logs, e.g. "facts=1 assets=25 findings=0".
 func (w WriteCounts) String() string {
 	return fmt.Sprintf("facts=%d assets=%d findings=%d", w.Facts, w.Assets, w.Findings)

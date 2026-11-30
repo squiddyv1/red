@@ -8,6 +8,10 @@ import (
 	"github.com/Autumn-27/norma/hook"
 )
 
+// New creates a Guard without user-configured intercept rules. Only tests need
+// this constructor; production always uses NewWithInterceptor.
+func New() *Guard { return newGuard(nil) }
+
 // A guard with no interceptor no longer hard-blocks anything: destructive/exfil
 // gating moved to the DB intercept rules (see db.seedDefaultInterceptRulesV2).
 // PreToolUse must pass every command through and still record it to the audit log.
