@@ -148,3 +148,9 @@ func (s *Server) waitTaskQuiescent(ctx context.Context, taskID string) error {
 		}
 	}
 }
+
+// registerTaskDeleteRoutes registers the admin task delete endpoint.
+func (s *Server) registerTaskDeleteRoutes(mux *http.ServeMux) {
+	// --- Admin API (PostgreSQL data source; new database & admin console plan) ---
+	mux.HandleFunc("DELETE /api/tasks/{id}", s.pgDeleteTask)
+}

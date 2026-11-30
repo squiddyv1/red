@@ -225,3 +225,26 @@ func (s *Server) pgMCPTools(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"tools": tools})
 }
+
+// registerToolRoutes registers the built-in tool catalog and custom tool endpoints.
+func (s *Server) registerToolRoutes(mux *http.ServeMux) {
+	// built-in tool catalog (description/param defaults editable, bound per agent; key and handler live in code)
+	mux.HandleFunc("GET /api/tools", s.pgListTools)
+	mux.HandleFunc("PUT /api/tools/{key}", s.pgUpdateTool)
+	mux.HandleFunc("POST /api/tools/custom", s.pgCreateCustomTool)
+	mux.HandleFunc("POST /api/tools/custom/test", s.pgTestCustomTool)
+	mux.HandleFunc("PUT /api/tools/custom/{key}", s.pgUpdateCustomTool)
+	mux.HandleFunc("DELETE /api/tools/custom/{key}", s.pgDeleteCustomTool)
+	mux.HandleFunc("POST /api/settings/python/detect", s.pgDetectPython)
+	mux.HandleFunc("POST /api/tools/{key}/reset", s.pgResetTool)
+}
+
+// registerMCPRoutes registers the MCP server endpoints.
+func (s *Server) registerMCPRoutes(mux *http.ServeMux) {
+	// MCP CRUD
+	mux.HandleFunc("GET /api/mcp", s.pgListMCP)
+	mux.HandleFunc("POST /api/mcp", s.pgSaveMCP)
+	mux.HandleFunc("DELETE /api/mcp/{id}", s.pgDeleteMCP)
+	mux.HandleFunc("GET /api/mcp/{id}/tools", s.pgMCPTools)
+	mux.HandleFunc("POST /api/mcp/{id}/refresh", s.pgRefreshMCP)
+}

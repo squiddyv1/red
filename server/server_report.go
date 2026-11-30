@@ -44,3 +44,14 @@ func (s *Server) getAudit(w http.ResponseWriter, r *http.Request) {
 func (s *Server) gc(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"removed": 0})
 }
+
+// registerOpsRoutes registers the audit and garbage-collection endpoints.
+func (s *Server) registerOpsRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/audit", s.getAudit)
+	mux.HandleFunc("POST /api/gc", s.gc)
+}
+
+// registerReportRoutes registers the report endpoint.
+func (s *Server) registerReportRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/report", s.getReport)
+}

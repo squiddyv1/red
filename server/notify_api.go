@@ -539,3 +539,18 @@ func notifyChannelLookupErr(w http.ResponseWriter, err error) {
 	}
 	writeErr(w, 500, err.Error())
 }
+
+// registerNotifyRoutes registers the notification channel endpoints.
+func (s *Server) registerNotifyRoutes(mux *http.ServeMux) {
+	// Vulnerability IM push. Channels are "multi-instance + per-instance filter rules" resources, so they get their own group of
+	// REST endpoints instead of being stuffed into the flat /api/settings key-value store.
+	mux.HandleFunc("GET /api/notify/meta", s.notifyMeta)
+	mux.HandleFunc("GET /api/notify/channels", s.notifyListChannels)
+	mux.HandleFunc("POST /api/notify/channels", s.notifyCreateChannel)
+	mux.HandleFunc("PATCH /api/notify/channels/{id}", s.notifyUpdateChannel)
+	mux.HandleFunc("DELETE /api/notify/channels/{id}", s.notifyDeleteChannel)
+	mux.HandleFunc("POST /api/notify/channels/{id}/test", s.notifyTestChannel)
+	mux.HandleFunc("GET /api/notify/deliveries", s.notifyListDeliveries)
+	mux.HandleFunc("POST /api/notify/deliveries/{id}/retry", s.notifyRetryDelivery)
+	mux.HandleFunc("POST /api/settings/web-search/test", s.testWebSearch)
+}

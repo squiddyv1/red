@@ -104,3 +104,12 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, out)
 }
+
+// registerSystemRoutes registers health, stats and the backend log endpoints.
+func (s *Server) registerSystemRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/health", s.health)
+	mux.HandleFunc("GET /api/stats", s.stats)
+	mux.HandleFunc("GET /api/logs", s.getLogs)
+	mux.HandleFunc("GET /api/logs/history", s.getLogsHistory)
+	mux.HandleFunc("GET /api/logs/stream", s.streamLogs)
+}

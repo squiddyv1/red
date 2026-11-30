@@ -188,3 +188,15 @@ func (s *Server) getTrafficBlob(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[traffic] blob %s download interrupted: %v", hash, err)
 	}
 }
+
+// registerTrafficRoutes registers the recorded-traffic endpoints.
+func (s *Server) registerTrafficRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/traffic", s.getTraffic)
+	mux.HandleFunc("GET /api/traffic/hosts", s.getTrafficHosts)
+	mux.HandleFunc("DELETE /api/traffic", s.deleteTraffic)
+	mux.HandleFunc("DELETE /api/traffic/hosts", s.deleteTrafficHosts)
+	mux.HandleFunc("DELETE /api/traffic/all", s.deleteAllTraffic)
+	mux.HandleFunc("GET /api/traffic/exchange", s.getTrafficExchange)
+	mux.HandleFunc("GET /api/traffic/blob", s.getTrafficBlob)
+	mux.HandleFunc("POST /api/traffic/ingest", s.ingestTraffic)
+}

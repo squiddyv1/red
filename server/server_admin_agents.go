@@ -535,3 +535,28 @@ func (s *Server) pgSetAgentVisibility(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
+
+// registerAgentRoutes registers the agent CRUD, prompt and wrap-up endpoints.
+func (s *Server) registerAgentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/agents", s.pgListAgents)
+	mux.HandleFunc("POST /api/agents", s.pgCreateAgent)
+	mux.HandleFunc("GET /api/agents/{key}", s.pgGetAgent)
+	mux.HandleFunc("PATCH /api/agents/{key}", s.pgUpdateAgent)
+	mux.HandleFunc("DELETE /api/agents/{key}", s.pgDeleteAgent)
+	mux.HandleFunc("PUT /api/agents/{key}/config", s.pgSaveAgentConfig)
+	mux.HandleFunc("PUT /api/agents/{key}/prompt", s.pgSavePrompt)
+	mux.HandleFunc("POST /api/agents/{key}/prompt/reset", s.pgResetPrompt)
+	mux.HandleFunc("PUT /api/agents/{key}/wrapup", s.pgSaveWrapup)
+	mux.HandleFunc("POST /api/agents/{key}/wrapup/reset", s.pgResetWrapup)
+	mux.HandleFunc("PUT /api/agents/{key}/wrapup/task-timeout", s.pgSaveTaskTimeoutWrapup)
+	mux.HandleFunc("POST /api/agents/{key}/wrapup/task-timeout/reset", s.pgResetTaskTimeoutWrapup)
+	mux.HandleFunc("GET /api/agents/{key}/triggers", s.pgListTriggers)
+	mux.HandleFunc("POST /api/agents/{key}/triggers", s.pgCreateTrigger)
+	mux.HandleFunc("PATCH /api/triggers/{id}", s.pgUpdateTrigger)
+	mux.HandleFunc("DELETE /api/triggers/{id}", s.pgDeleteTrigger)
+	mux.HandleFunc("GET /api/agents/{key}/prompts", s.pgListPromptVersions)
+	mux.HandleFunc("GET /api/agents/{key}/variables", s.pgPromptVars)
+	mux.HandleFunc("POST /api/agents/{key}/prompt/preview", s.pgPreviewPrompt)
+	mux.HandleFunc("GET /api/agents/{key}/visibility", s.pgGetAgentVisibility)
+	mux.HandleFunc("PUT /api/agents/{key}/visibility", s.pgSetAgentVisibility)
+}

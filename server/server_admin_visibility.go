@@ -75,3 +75,13 @@ func (s *Server) pgToggleVisibility(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
+
+// registerVisibilityRoutes registers the skill and MCP resource visibility endpoints.
+func (s *Server) registerVisibilityRoutes(mux *http.ServeMux) {
+	// MCP resource-side visibility (more specific skill routes match first)
+	mux.HandleFunc("GET /api/visibility/{kind}/{id}", s.pgResourceVisibility)
+	mux.HandleFunc("POST /api/visibility/toggle", s.pgToggleVisibility)
+	// Skill visibility (by name, more specific, takes priority over the wildcard routes above)
+	mux.HandleFunc("GET /api/visibility/skill/{name}", s.pgSkillVisibility)
+	mux.HandleFunc("POST /api/visibility/skill/toggle", s.pgToggleSkillVisibility)
+}

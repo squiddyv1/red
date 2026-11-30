@@ -236,3 +236,12 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 		return fmt.Sprintf("(rule mode, no LLM configured) Current situation: assets %d, open intents %d, confirmed findings %d.\nAvailable commands: \"intent ...\" injects an intent, \"hint ...\" leaves the planner a hint.", assets, len(fr), len(fnd))
 	}
 }
+
+// registerChatRoutes registers the chat and task-chat endpoints.
+func (s *Server) registerChatRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/chat/mentions", s.searchChatMentions)
+	mux.HandleFunc("POST /api/chat", s.chat)
+	mux.HandleFunc("POST /api/chat/upload", s.chatUpload) // upload method 1: files land in uploads/ under the conversation/task work dir
+	mux.HandleFunc("GET /api/tasks/{id}/chat/status", s.taskChatStatus)
+	mux.HandleFunc("POST /api/tasks/{id}/chat/stop", s.stopChat)
+}

@@ -288,3 +288,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, s.settingsPayload())
 }
+
+// registerSettingsRoutes registers the runtime settings endpoints.
+func (s *Server) registerSettingsRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/settings", s.putSettings)
+}

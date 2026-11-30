@@ -548,3 +548,23 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"results": results, "errors": errs})
 }
+
+// registerAssetRoutes registers the asset inventory endpoints.
+func (s *Server) registerAssetRoutes(mux *http.ServeMux) {
+	// asset system
+	mux.HandleFunc("GET /api/assets", s.listAssets)
+	mux.HandleFunc("GET /api/assets/counts", s.assetCounts)
+	mux.HandleFunc("POST /api/assets", s.insertAssets)
+	mux.HandleFunc("DELETE /api/assets", s.deleteAssets)
+}
+
+// registerCompanyRoutes registers the company endpoints.
+func (s *Server) registerCompanyRoutes(mux *http.ServeMux) {
+	// company system
+	mux.HandleFunc("GET /api/companies", s.listCompanies)
+	mux.HandleFunc("POST /api/companies", s.createCompany)
+	mux.HandleFunc("GET /api/companies/{id}", s.getCompany)
+	mux.HandleFunc("DELETE /api/companies/{id}", s.deleteCompany)
+	mux.HandleFunc("POST /api/companies/{id}/scope", s.addCompanyScope)
+	mux.HandleFunc("POST /api/companies/reattribute", s.reattribute)
+}

@@ -628,3 +628,21 @@ func (s *Server) fsDeletePath(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"deleted": file})
 }
+
+// registerSkillRoutes registers the skill CRUD and file browser endpoints.
+func (s *Server) registerSkillRoutes(mux *http.ServeMux) {
+	// Skill CRUD (filesystem)
+	mux.HandleFunc("GET /api/skills", s.fsListSkills)
+	mux.HandleFunc("POST /api/skills", s.fsCreateSkill)
+	mux.HandleFunc("POST /api/skills/upload", s.fsUploadSkill)
+	mux.HandleFunc("DELETE /api/skills/{name}", s.fsDeleteSkill)
+	mux.HandleFunc("GET /api/skills/missing", s.fsMissingSkills)   // names of skills that were invoked but do not exist
+	mux.HandleFunc("GET /api/skills/{name}/usage", s.fsSkillUsage) // recent invocations of one skill
+	mux.HandleFunc("PUT /api/skills/{name}/meta", s.fsUpdateSkillMeta)
+	mux.HandleFunc("POST /api/skills/{name}/dirs", s.fsCreateDir)
+	mux.HandleFunc("GET /api/skills/{name}/files", s.fsListFiles)
+	// {file...} captures path segments including slashes (e.g. scripts/extract.py)
+	mux.HandleFunc("GET /api/skills/{name}/files/{file...}", s.fsReadFile)
+	mux.HandleFunc("PUT /api/skills/{name}/files/{file...}", s.fsWriteFile)
+	mux.HandleFunc("DELETE /api/skills/{name}/files/{file...}", s.fsDeletePath)
+}

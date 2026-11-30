@@ -314,3 +314,10 @@ func (s *Server) testWebSearch(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": true, "count": len(results), "backend": backend})
 }
+
+// registerLLMRoutes registers the global LLM config endpoints.
+func (s *Server) registerLLMRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/llm", s.getLLM)
+	mux.HandleFunc("POST /api/llm", s.setLLM)
+	mux.HandleFunc("POST /api/llm/test", s.testLLM)
+}

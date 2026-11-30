@@ -219,3 +219,16 @@ func (s *Server) pgLLMPoolReset(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, s.llmPoolStatus())
 }
+
+// registerProfileRoutes registers the LLM profile, retry-policy and pool endpoints.
+func (s *Server) registerProfileRoutes(mux *http.ServeMux) {
+	// LLM multi-profile
+	mux.HandleFunc("GET /api/llm/profiles", s.pgListProfiles)
+	mux.HandleFunc("POST /api/llm/profiles", s.pgSaveProfile)
+	mux.HandleFunc("DELETE /api/llm/profiles/{id}", s.pgDeleteProfile)
+	mux.HandleFunc("POST /api/llm/profiles/active", s.pgActivateProfile)
+	mux.HandleFunc("GET /api/llm/retry-policy", s.pgGetLLMRetryPolicy)
+	mux.HandleFunc("POST /api/llm/retry-policy", s.pgSaveLLMRetryPolicy)
+	mux.HandleFunc("GET /api/llm/pool", s.pgLLMPoolStatus)
+	mux.HandleFunc("POST /api/llm/pool/reset", s.pgLLMPoolReset)
+}

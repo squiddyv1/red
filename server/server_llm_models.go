@@ -178,3 +178,8 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, map[string]any{"ok": false, "error": lastErr})
 }
+
+// registerLLMModelRoutes registers the model listing endpoint.
+func (s *Server) registerLLMModelRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST /api/llm/models", s.pgListModels)
+}

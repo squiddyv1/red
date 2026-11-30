@@ -511,3 +511,13 @@ func queryInt(r *http.Request, key string, def int) int {
 	}
 	return def
 }
+
+// registerSyncRoutes registers the ScopeSentry asset sync endpoints.
+func (s *Server) registerSyncRoutes(mux *http.ServeMux) {
+	// asset sync — ScopeSentry data source
+	mux.HandleFunc("GET /api/sync/scopesentry/status", s.syncSSStatus)
+	mux.HandleFunc("POST /api/sync/scopesentry/datasource", s.syncSSDatasource)
+	mux.HandleFunc("GET /api/sync/scopesentry/projects", s.syncSSProjects)
+	mux.HandleFunc("GET /api/sync/scopesentry/tasks", s.syncSSTasks)
+	mux.HandleFunc("POST /api/sync/scopesentry/sync", s.syncSSRun)
+}
