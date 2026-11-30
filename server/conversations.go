@@ -213,11 +213,7 @@ func (s *Server) pgDeleteConversation(w http.ResponseWriter, r *http.Request) {
 
 const maxConversationDeleteBatch = 100
 
-type conversationDeleteItem struct {
-	ID    int64  `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-}
+type conversationDeleteItem = batchItemResult[int64]
 
 func (s *Server) cancelConversation(id int64) {
 	s.convRuns.cancel(s.convBusyKey(id), agent.AbortChatStoppedByUser)
@@ -267,15 +263,14 @@ func (s *Server) pgDeleteConversationsBatch(w http.ResponseWriter, r *http.Reque
 	for _, id := range deleted {
 		deletedSet[id] = struct{}{}
 	}
-	items := make([]conversationDeleteItem, 0, len(ids))
-	for _, id := range ids {
+	items := runBatch(ids, func(id int64) conversationDeleteItem {
 		_, ok := deletedSet[id]
 		item := conversationDeleteItem{ID: id, OK: ok}
 		if !ok {
 			item.Error = "conversation not found"
 		}
-		items = append(items, item)
-	}
+		return item
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 

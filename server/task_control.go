@@ -262,19 +262,16 @@ func (s *Server) controlTasksBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, fmt.Sprintf("task_ids count must be 1-%d", maxBatchControlIDs))
 		return
 	}
-	items := make([]batchControlItem, 0, len(taskIDs))
-	for _, parsed := range taskIDs {
+	items := runBatch(taskIDs, func(parsed parsedTaskID) batchControlItem {
 		item := batchControlItem{ID: parsed.id}
 		if !parsed.valid {
 			item.Error = "bad task id"
-			items = append(items, item)
-			continue
+			return item
 		}
 		t, ok := s.m.Task(parsed.id)
 		if !ok {
 			item.Error = "task not found"
-			items = append(items, item)
-			continue
+			return item
 		}
 		result, err := s.applyTaskControl(t, req.Action)
 		if err != nil {
@@ -282,7 +279,7 @@ func (s *Server) controlTasksBatch(w http.ResponseWriter, r *http.Request) {
 		} else {
 			item.OK, item.Status, item.Queued = true, result.Status, result.Queued
 		}
-		items = append(items, item)
-	}
+		return item
+	})
 	writeJSON(w, 200, map[string]any{"items": items})
 }
