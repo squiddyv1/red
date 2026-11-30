@@ -1718,19 +1718,6 @@ func (s *taskFileDeleteStage) rollback() error {
 	return errors.Join(errs...)
 }
 
-// deleteTaskFiles retains the standalone helper contract used by focused tests.
-func deleteTaskFiles(dataDir, taskID string, explorationID int64) (bool, error) {
-	stage, err := stageTaskFiles(dataDir, taskID, explorationID)
-	if err != nil {
-		return false, err
-	}
-	deleted := stage.deleted
-	if err := stage.commit(); err != nil {
-		return deleted, err
-	}
-	return deleted, nil
-}
-
 func (m *Manager) Task(id string) (*Task, bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
