@@ -55,15 +55,38 @@ func (t *Traffic) RecordExternal(e ExternalExchange) error {
 	reqB := t.spill([]byte(e.RequestBody), e.RequestHeaders["content-type"])
 	respB := t.spill([]byte(e.ResponseBody), respCT)
 
-	n := t.seq.Add(1)
-	now := time.Now()
-	id := fmt.Sprintf("%d-%04d", now.Unix(), n%10000)
+	id, ts := t.nextExchangeID()
 
-	if err := t.insertExchange(id, now.Unix(), host, method, db.TemplatePath(u.EscapedPath()), u.String(), status, respCT, len(e.RequestBody), len(e.ResponseBody), reqHead, reqB, respHead, respB); err != nil {
+	if err := t.insertExchange(id, ts, host, method, db.TemplatePath(u.EscapedPath()), u.String(), status, respCT, len(e.RequestBody), len(e.ResponseBody), reqHead, reqB, respHead, respB); err != nil {
 		log.Printf("[traffic] failed to ingest %s: %v", u.String(), err)
 		return err
 	}
 	return nil
+}
+
+// nextExchangeID allocates the next capture id and the wall-clock second stored
+// in ts. record() and RecordExternal call it at the same point in their own
+// pipelines, so each keeps its current timestamp source. The id scheme is shared
+// (its 10k/second collision is tracked separately as B1).
+func (t *Traffic) nextExchangeID() (id string, ts int64) {
+	n := t.seq.Add(1)
+	now := time.Now()
+	return fmt.Sprintf("%d-%04d", now.Unix(), n%10000), now.Unix()
+}
+
+// exchangeWriteError tags which insertExchange statement failed. Its Error text
+// is the usual "stage: cause"; record() unwraps the stage to keep its historical
+// "(stage): cause" log wording, while RecordExternal logs the wrapped form.
+type exchangeWriteError struct {
+	stage string
+	err   error
+}
+
+func (e *exchangeWriteError) Error() string { return e.stage + ": " + e.err.Error() }
+func (e *exchangeWriteError) Unwrap() error { return e.err }
+
+func exchangeWriteErr(stage string, err error) error {
+	return &exchangeWriteError{stage: stage, err: err}
 }
 
 // insertExchange writes the index row, the body row, blob references and the
@@ -72,7 +95,7 @@ func (t *Traffic) RecordExternal(e ExternalExchange) error {
 func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody) error {
 	tx, err := t.db.Begin()
 	if err != nil {
-		return fmt.Errorf("beginning transaction: %w", err)
+		return exchangeWriteErr("beginning transaction", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 
@@ -80,17 +103,17 @@ func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate,
 VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
 		id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen)
 	if err != nil {
-		return fmt.Errorf("writing index: %w", err)
+		return exchangeWriteErr("writing index", err)
 	}
 	rowid, err := res.LastInsertId()
 	if err != nil {
-		return fmt.Errorf("fetching rowid: %w", err)
+		return exchangeWriteErr("fetching rowid", err)
 	}
 
 	if _, err := tx.Exec(`INSERT OR REPLACE INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
 VALUES(?,?,?,?,?,?,?)`,
 		id, reqHead, reqB.inline, nullIfEmpty(reqB.hash), respHead, respB.inline, nullIfEmpty(respB.hash)); err != nil {
-		return fmt.Errorf("writing body: %w", err)
+		return exchangeWriteErr("writing body", err)
 	}
 
 	for _, h := range []string{reqB.hash, respB.hash} {
@@ -98,19 +121,19 @@ VALUES(?,?,?,?,?,?,?)`,
 			continue
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, h, id); err != nil {
-			return fmt.Errorf("registering blob reference: %w", err)
+			return exchangeWriteErr("registering blob reference", err)
 		}
 	}
 
 	if t.fts {
 		idx := strings.Join([]string{rawURL, reqHead, reqB.index, respHead, respB.index}, "\n")
 		if _, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, idx); err != nil {
-			return fmt.Errorf("writing full-text index: %w", err)
+			return exchangeWriteErr("writing full-text index", err)
 		}
 	}
 
 	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing: %w", err)
+		return exchangeWriteErr("committing", err)
 	}
 	return nil
 }
