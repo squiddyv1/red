@@ -33,3 +33,24 @@ func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, limit int6
 	}
 	return false
 }
+
+// pathID parses the named path value as an int64 and writes 400 with msg when it
+// is not numeric. Like pathInt it does not reject zero or negative values.
+func pathID(w http.ResponseWriter, r *http.Request, name, msg string) (int64, bool) {
+	n, ok := pathInt(r, name)
+	if !ok {
+		writeErr(w, http.StatusBadRequest, msg)
+		return 0, false
+	}
+	return n, true
+}
+
+// pathIDPositive is pathID for the sites that additionally require a positive id.
+func pathIDPositive(w http.ResponseWriter, r *http.Request, name, msg string) (int64, bool) {
+	n, ok := pathInt(r, name)
+	if !ok || n <= 0 {
+		writeErr(w, http.StatusBadRequest, msg)
+		return 0, false
+	}
+	return n, true
+}

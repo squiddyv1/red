@@ -142,9 +142,8 @@ func (s *Server) convByID(w http.ResponseWriter, r *http.Request) (*db.DB, *db.C
 	if pg == nil {
 		return nil, nil, false
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad conversation id")
 	if !ok {
-		writeErr(w, 400, "bad conversation id")
 		return nil, nil, false
 	}
 	c, err := pg.GetConversation(id)
@@ -338,9 +337,8 @@ func (s *Server) pgConversationMsgDetail(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	seq, ok := pathInt(r, "seq")
+	seq, ok := pathID(w, r, "seq", "bad seq")
 	if !ok {
-		writeErr(w, 400, "bad seq")
 		return
 	}
 	detail, err := pg.ConvActivityDetail(c.ID, seq)

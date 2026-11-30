@@ -268,9 +268,8 @@ func (s *Server) notifyUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "invalid channel id")
 	if !ok {
-		writeErr(w, 400, "invalid channel id")
 		return
 	}
 	current, err := pg.NotificationChannelByID(r.Context(), id)
@@ -397,9 +396,8 @@ func (s *Server) notifyDeleteChannel(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "invalid channel id")
 	if !ok {
-		writeErr(w, 400, "invalid channel id")
 		return
 	}
 	if err := pg.DeleteNotificationChannel(r.Context(), id); err != nil {
@@ -423,9 +421,8 @@ func (s *Server) notifyTestChannel(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "invalid channel id")
 	if !ok {
-		writeErr(w, 400, "invalid channel id")
 		return
 	}
 	ch, err := pg.NotificationChannelByID(r.Context(), id)
@@ -518,9 +515,8 @@ func (s *Server) notifyRetryDelivery(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "invalid delivery id")
 	if !ok {
-		writeErr(w, 400, "invalid delivery id")
 		return
 	}
 	if err := pg.RetryNotificationDelivery(r.Context(), id); err != nil {

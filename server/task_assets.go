@@ -66,9 +66,8 @@ func (s *Server) detachTaskAsset(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
 	}
-	assetID, ok := pathInt(r, "assetID")
+	assetID, ok := pathID(w, r, "assetID", "bad asset id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad asset id")
 		return
 	}
 	taskID, _ := parseTaskID(task.ID)

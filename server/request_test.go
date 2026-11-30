@@ -188,3 +188,72 @@ func TestDecodeJSONLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestPathID(t *testing.T) {
+	cases := []struct {
+		name     string
+		value    string
+		msg      string
+		wantID   int64
+		wantOK   bool
+		wantCode int
+		wantBody string
+	}{
+		{name: "valid", value: "42", msg: "bad rule id", wantID: 42, wantOK: true},
+		{name: "bad", value: "abc", msg: "bad rule id", wantCode: 400, wantBody: `{"error":"bad rule id"}`},
+		{name: "zero passes through", value: "0", msg: "bad rule id", wantOK: true},
+		{name: "negative passes through", value: "-5", msg: "bad rule id", wantID: -5, wantOK: true},
+		{name: "other message", value: "abc", msg: "invalid archive id", wantCode: 400,
+			wantBody: `{"error":"invalid archive id"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/x", nil)
+			r.SetPathValue("id", tc.value)
+			rec := httptest.NewRecorder()
+			got, ok := pathID(rec, r, "id", tc.msg)
+			if ok != tc.wantOK || (ok && got != tc.wantID) {
+				t.Fatalf("pathID = (%d, %v), want (%d, %v)", got, ok, tc.wantID, tc.wantOK)
+			}
+			want := tc.wantBody
+			if want != "" {
+				want += "\n"
+			}
+			if rec.Body.String() != want || (tc.wantCode != 0 && rec.Code != tc.wantCode) {
+				t.Fatalf("response = %d %q, want %d %q", rec.Code, rec.Body.String(), tc.wantCode, want)
+			}
+		})
+	}
+}
+
+func TestPathIDPositive(t *testing.T) {
+	cases := []struct {
+		value    string
+		wantOK   bool
+		wantCode int
+		wantBody string
+	}{
+		{value: "42", wantOK: true},
+		{value: "0", wantCode: 400, wantBody: `{"error":"bad finding id"}`},
+		{value: "-5", wantCode: 400, wantBody: `{"error":"bad finding id"}`},
+		{value: "abc", wantCode: 400, wantBody: `{"error":"bad finding id"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.value, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/x", nil)
+			r.SetPathValue("id", tc.value)
+			rec := httptest.NewRecorder()
+			_, ok := pathIDPositive(rec, r, "id", "bad finding id")
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			want := tc.wantBody
+			if want != "" {
+				want += "\n"
+			}
+			if rec.Body.String() != want || (tc.wantCode != 0 && rec.Code != tc.wantCode) {
+				t.Fatalf("response = %d %q, want %d %q", rec.Code, rec.Body.String(), tc.wantCode, want)
+			}
+		})
+	}
+}

@@ -78,9 +78,8 @@ func (s *Server) pgCreateTaskCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pgRenameTaskCategory(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task category id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task category id")
 		return
 	}
 	request, ok := decodeTaskCategoryRequest(w, r)
@@ -96,9 +95,8 @@ func (s *Server) pgRenameTaskCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pgDeleteTaskCategory(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task category id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task category id")
 		return
 	}
 	deleted, err := s.m.DeleteTaskCategory(id)

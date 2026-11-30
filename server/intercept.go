@@ -138,9 +138,8 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad rule id")
 	if !ok {
-		writeErr(w, 400, "bad rule id")
 		return
 	}
 	var req interceptRuleReq
@@ -165,9 +164,8 @@ func (s *Server) interceptDeleteRule(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad rule id")
 	if !ok {
-		writeErr(w, 400, "bad rule id")
 		return
 	}
 	if err := pg.DeleteInterceptRule(id); err != nil {
@@ -183,9 +181,8 @@ func (s *Server) interceptToggleRule(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad rule id")
 	if !ok {
-		writeErr(w, 400, "bad rule id")
 		return
 	}
 	var req struct {
@@ -225,9 +222,8 @@ func (s *Server) interceptGetOne(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad pending id")
 	if !ok {
-		writeErr(w, 400, "bad pending id")
 		return
 	}
 	p, err := pg.GetInterceptPending(id)
@@ -348,9 +344,8 @@ func interceptPageParams(q url.Values) (int, int) {
 }
 
 func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad pending id")
 	if !ok {
-		writeErr(w, 400, "bad pending id")
 		return
 	}
 	var req struct {
@@ -507,9 +502,8 @@ func (s *Server) interceptDetail(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
-	if !ok || id <= 0 {
-		writeErr(w, 400, "bad approval id")
+	id, ok := pathIDPositive(w, r, "id", "bad approval id")
+	if !ok {
 		return
 	}
 	detail, err := pg.GetInterceptDetail(id)
@@ -530,9 +524,8 @@ func (s *Server) interceptExecution(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
-	if !ok || id <= 0 {
-		writeErr(w, 400, "bad approval id")
+	id, ok := pathIDPositive(w, r, "id", "bad approval id")
+	if !ok {
 		return
 	}
 	target, err := pg.GetInterceptExecution(id)

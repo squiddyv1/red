@@ -144,9 +144,8 @@ func (s *Server) pgUpdateTaskTemplate(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task template id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task template id")
 		return
 	}
 	var req taskTemplateRequest
@@ -191,9 +190,8 @@ func (s *Server) pgDeleteTaskTemplate(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task template id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task template id")
 		return
 	}
 	deleted, err := pg.DeleteTaskTemplate(id)
