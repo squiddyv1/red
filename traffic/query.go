@@ -179,6 +179,22 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	return rows, total, rs.Err()
 }
 
+// legacyExchangePath resolves a DB-stored legacy path (the pre-SQLite
+// host/method/id tree) to a directory under the traffic root. Absolute paths and
+// any ".." element are rejected, so a corrupt or hostile index row can never
+// make a reader escape t.dir. Valid legacy paths resolve exactly as before.
+func (t *Traffic) legacyExchangePath(rel string) (string, bool) {
+	rel = strings.TrimSpace(rel)
+	if rel == "" || !filepath.IsLocal(rel) {
+		return "", false
+	}
+	dir := filepath.Join(t.dir, rel)
+	if !pathWithin(t.dir, dir) {
+		return "", false
+	}
+	return dir, true
+}
+
 // Get returns the full request/response text of one exchange. Bodies come from
 // the database; rows recorded before bodies moved into SQLite carry a non-empty
 // path and are read from the legacy on-disk tree instead, so history stays
@@ -205,8 +221,14 @@ FROM exchange_bodies b JOIN exchanges e ON e.id=b.id WHERE b.id=?`, id).
 	if strings.TrimSpace(rel) == "" {
 		return "", "", fmt.Errorf("exchange %s has no body record", id)
 	}
-	rb, _ := os.ReadFile(filepath.Join(t.dir, rel, "request.http"))
-	pb, _ := os.ReadFile(filepath.Join(t.dir, rel, "response.http"))
+	legacyDir, ok := t.legacyExchangePath(rel)
+	if !ok {
+		// An absolute or ..-escaping path is treated like a legacy file that is no
+		// longer on disk: the body is unavailable, but the row itself still reads.
+		return "", "", nil
+	}
+	rb, _ := os.ReadFile(filepath.Join(legacyDir, "request.http"))
+	pb, _ := os.ReadFile(filepath.Join(legacyDir, "response.http"))
 	return string(rb), string(pb), nil
 }
 
