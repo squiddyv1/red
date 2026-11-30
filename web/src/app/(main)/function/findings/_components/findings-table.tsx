@@ -10,6 +10,7 @@ import {
   FileTextIcon,
   FlaskConicalIcon,
   RotateCcwIcon,
+  SearchIcon,
   ShieldAlertIcon,
   Trash2Icon,
 } from "lucide-react";
@@ -142,7 +143,7 @@ export function FindingsTable({
 
   return (
     /* Fixed column widths keep expanded content from stretching the table; narrow screens scroll horizontally inside the table only. */
-    <Table className="min-w-[60rem] table-fixed">
+    <Table className="min-w-[44rem] table-fixed md:min-w-[60rem]">
       <TableHeader>
         <TableRow>
           <TableHead className="w-8">
@@ -155,10 +156,10 @@ export function FindingsTable({
           <TableHead className="w-8" />
           <TableHead className="w-20">Severity</TableHead>
           <TableHead>Vulnerability</TableHead>
-          <TableHead className="w-44">Asset</TableHead>
+          <TableHead className="hidden w-44 md:table-cell">Asset</TableHead>
           <TableHead className="w-28">Status</TableHead>
-          <TableHead className="w-32">Task</TableHead>
-          <TableHead className="w-24">Time</TableHead>
+          <TableHead className="hidden w-32 md:table-cell">Task</TableHead>
+          <TableHead className="hidden w-24 md:table-cell">Time</TableHead>
           <TableHead className="w-48">Actions</TableHead>
         </TableRow>
       </TableHeader>
@@ -213,10 +214,12 @@ export function FindingsTable({
                       <span className="truncate font-medium">{f.name || f.vulnclass || "Uncategorized"}</span>
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
-                    <Badge variant="outline">Traffic evidence: {f.traffic_count ?? 0}</Badge>
+                    <Badge variant="outline" className="text-[11px] text-muted-foreground">
+                      Traffic evidence: {f.traffic_count ?? 0}
+                    </Badge>
                   </div>
                 </TableCell>
-                <TableCell>
+                <TableCell className="hidden md:table-cell">
                   {f.assets && f.assets.length > 0 ? (
                     <div className="flex flex-wrap gap-1">
                       {f.assets.slice(0, 3).map((a) => (
@@ -254,7 +257,7 @@ export function FindingsTable({
                     <StatusBadge domain="finding" value={f.status} dot />
                   )}
                 </TableCell>
-                <TableCell>
+                <TableCell className="hidden md:table-cell">
                   {f.task_id ? (
                     <Link
                       href={`/function/tasks/detail?id=${f.task_id}`}
@@ -269,7 +272,9 @@ export function FindingsTable({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </TableCell>
-                <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(f.ts)}</TableCell>
+                <TableCell className="hidden text-xs text-muted-foreground tabular-nums md:table-cell">
+                  {fmtTime(f.ts)}
+                </TableCell>
                 <TableCell onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-1">
                     {retest ? (
@@ -281,7 +286,12 @@ export function FindingsTable({
                       </Button>
                     ) : null}
                     {!retest && f.finding_id && !f.inherited ? (
-                      <Button size="sm" variant="ghost" onClick={() => onRetest(f)} title="Retest this vulnerability in a separate conversation">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onRetest(f)}
+                        title="Retest this vulnerability in a separate conversation"
+                      >
                         <RotateCcwIcon data-icon="inline-start" />
                         Retest
                       </Button>
@@ -312,7 +322,8 @@ export function FindingsTable({
                               <span className="break-all">
                                 {f.name || f.vulnclass || f.summary || `#${f.finding_id}`}
                               </span>
-                              " will be permanently deleted and removed from the findings list, the task findings tab, and the exploration graph. This action cannot be undone.
+                              " will be permanently deleted and removed from the findings list, the task findings tab,
+                              and the exploration graph. This action cannot be undone.
                             </AlertDialogDescription>
                           </AlertDialogHeader>
                           <AlertDialogFooter>
@@ -443,8 +454,11 @@ export function FindingsTable({
         })}
         {items.length === 0 && (
           <TableRow>
-            <TableCell colSpan={COLUMN_COUNT} className="py-12 text-center text-sm text-muted-foreground">
-              No matching findings.
+            <TableCell colSpan={COLUMN_COUNT} className="py-10 text-center">
+              <div className="flex flex-col items-center gap-2 text-muted-foreground">
+                <SearchIcon className="size-4" aria-hidden="true" />
+                <span className="text-sm">No matching findings.</span>
+              </div>
             </TableCell>
           </TableRow>
         )}

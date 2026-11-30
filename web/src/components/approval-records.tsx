@@ -16,6 +16,7 @@ import {
 import { toast } from "sonner";
 
 import { TablePagination } from "@/components/table-pagination";
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -778,18 +779,26 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
   const title = taskId ? "Interception approval" : "Approval records";
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <ClipboardListIcon className="size-5 text-muted-foreground" />
-          <h1 className="font-semibold text-xl">{title}</h1>
-          {pending.length ? <Badge variant="secondary">{pending.length} pending</Badge> : null}
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={loading || refreshing}>
-          <RefreshCwIcon data-icon="inline-start" className={cn(refreshing && "animate-spin")} />
-          Refresh
-        </Button>
-      </div>
-      <p className="text-muted-foreground text-sm">Expand a record to view the tool request and approval decision, along with the context and execution result at the time.</p>
+      <PageHeader
+        headingLevel={taskId ? 2 : 1}
+        size={taskId ? "compact" : "default"}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <ClipboardListIcon className="size-6 text-muted-foreground" />
+            {title}
+          </span>
+        }
+        description="Expand a record to view the tool request and approval decision, along with the context and execution result at the time."
+        actions={
+          <>
+            {pending.length ? <Badge variant="secondary">{pending.length} pending</Badge> : null}
+            <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={loading || refreshing}>
+              <RefreshCwIcon data-icon="inline-start" className={cn(refreshing && "animate-spin")} />
+              Refresh
+            </Button>
+          </>
+        }
+      />
       <FieldGroup className="flex-row flex-wrap items-end gap-3" aria-label="Approval record filters">
         <Field className="w-full sm:w-40">
           <FieldLabel htmlFor={`${filterID}-status`}>Approval status</FieldLabel>

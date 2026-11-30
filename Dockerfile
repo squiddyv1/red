@@ -89,6 +89,21 @@ RUN set -eux; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
     ffuf -V >/dev/null; dalfox --version >/dev/null 2>&1 || true; sqlmap --version >/dev/null
 
+# Preinstall Playwright MCP and CLI (globally) so no npx network download is needed at runtime.
+# @playwright/mcp: browser MCP runs directly via `npx @playwright/mcp` (installed globally, no -y/@latest needed).
+# @playwright/cli: provides playwright-cli, verified with --help right after install.
+# Then install playwright (browser management) and preinstall chromium plus its system
+# dependencies via --with-deps, so MCP/CLI work on first start inside the container
+# without downloading browsers over the network.
+# This must run BEFORE bbot: bbot's gowitness setup downloads an x86_64 Chrome that cannot
+# run in this arm64 image, then falls back to `which chromium`; the symlink below gives it
+# the bundled arm64 Chromium so its dry-run passes.
+RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
+    && playwright-cli --help \
+    && playwright install --with-deps chromium \
+    && ln -sf /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome /usr/local/bin/chromium \
+    && rm -rf /var/lib/apt/lists/*
+
 # bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
 # (same license as ARTEX; standalone CLI dependency, not linked code). Pinned
 # version, own venv to isolate from the image python. Module dependencies are
@@ -105,17 +120,6 @@ RUN set -eux; \
     bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness --no-color >/tmp/bbot-dry.log 2>&1 || true; \
     ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
 
-
-# Preinstall Playwright MCP and CLI (globally) so no npx network download is needed at runtime.
-# @playwright/mcp: browser MCP runs directly via `npx @playwright/mcp` (installed globally, no -y/@latest needed).
-# @playwright/cli: provides playwright-cli, verified with --help right after install.
-# Then install playwright (browser management) and preinstall chromium plus its system
-# dependencies via --with-deps, so MCP/CLI work on first start inside the container
-# without downloading browsers over the network.
-RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
-    && playwright-cli --help \
-    && playwright install --with-deps chromium \
-    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 # Binary compiled from source in the build stage above.
 COPY --from=build /out/artex /app/artex

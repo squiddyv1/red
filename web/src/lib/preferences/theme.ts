@@ -28,6 +28,14 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
+    label: "Red Modern",
+    value: "scandinavian",
+    primary: {
+      light: "#b93832",
+      dark: "#ff9a91",
+    },
+  },
+  {
     label: "Soft Pop",
     value: "soft-pop",
     primary: {

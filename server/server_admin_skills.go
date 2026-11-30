@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
@@ -284,6 +286,19 @@ func (s *Server) fsUpdateSkillMeta(w http.ResponseWriter, r *http.Request) {
 // skillNameFromFrontmatter extracts the `name:` value from a SKILL.md's YAML
 // frontmatter (the block between the first two `---` lines). "" if absent.
 func skillNameFromFrontmatter(md []byte) string {
+	return skillFrontmatterValue(md, "name")
+}
+
+// skillDescriptionFromFrontmatter extracts the `description:` value from a SKILL.md's
+// YAML frontmatter. "" if absent.
+func skillDescriptionFromFrontmatter(md []byte) string {
+	return skillFrontmatterValue(md, "description")
+}
+
+// skillFrontmatterValue returns the first value of key in the YAML frontmatter
+// (the block between the first two `---` lines), with surrounding quotes trimmed.
+func skillFrontmatterValue(md []byte, key string) string {
+	prefix := key + ":"
 	lines := strings.Split(string(md), "\n")
 	inFM := false
 	for _, ln := range lines {
@@ -295,20 +310,132 @@ func skillNameFromFrontmatter(md []byte) string {
 			}
 			break // end of frontmatter
 		}
-		if inFM && strings.HasPrefix(t, "name:") {
-			v := strings.TrimSpace(strings.TrimPrefix(t, "name:"))
+		if inFM && strings.HasPrefix(t, prefix) {
+			v := strings.TrimSpace(strings.TrimPrefix(t, prefix))
 			return strings.Trim(v, `"'`) // a quoted Chinese name is accepted too
 		}
 	}
 	return ""
 }
 
-// fsUploadSkill installs a skill from an uploaded .zip. The archive must contain a
-// SKILL.md (at the root or under a single top-level dir); the skill name is taken
-// from that file's `name:` frontmatter (falling back to the top dir / zip name).
-// Zip-slip is defeated by validating every entry path with skillRelPath, and a set
-// of size/count caps guard against zip bombs. POST ?overwrite=true replaces an
-// existing skill of the same name.
+// isSingleSkillMarkdownFilename reports whether an upload should be installed as a
+// standalone SKILL.md instead of a zip: filename extension .md/.markdown (any case),
+// or a text/markdown part content type (charset and other parameters ignored).
+func isSingleSkillMarkdownFilename(filename, contentType string) bool {
+	base := path.Base(strings.ReplaceAll(filename, `\`, "/"))
+	switch strings.ToLower(path.Ext(base)) {
+	case ".md", ".markdown":
+		return true
+	}
+	mt := contentType
+	if i := strings.IndexByte(mt, ';'); i >= 0 {
+		mt = mt[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(mt), "text/markdown")
+}
+
+// uploadFilename returns the original filename from the part's Content-Disposition.
+// net/http's multipart parser already applies filepath.Base to FileHeader.Filename,
+// so the raw header is the only place a ".." traversal attempt is still visible.
+func uploadFilename(hdr *multipart.FileHeader) string {
+	if cd := hdr.Header.Get("Content-Disposition"); cd != "" {
+		if _, params, err := mime.ParseMediaType(cd); err == nil && params["filename"] != "" {
+			return params["filename"]
+		}
+	}
+	return hdr.Filename
+}
+
+// skillMDBaseName strips any directory components from an uploaded markdown filename.
+// A name carrying ".." components is refused outright rather than silently rebased.
+func skillMDBaseName(filename string) (string, string) {
+	slashed := strings.ReplaceAll(filename, `\`, "/")
+	for _, part := range strings.Split(slashed, "/") {
+		if part == ".." {
+			return "", "invalid upload filename: path traversal is not allowed"
+		}
+	}
+	base := path.Base(slashed)
+	if base == "" || base == "." || base == "/" {
+		return "", "invalid upload filename"
+	}
+	return base, ""
+}
+
+// installSingleSkillMD installs a single markdown upload as skills/<name>/SKILL.md.
+// The name comes from the frontmatter `name:`, else the filename stem, and must pass
+// validSkillName (which refuses separators, dots, spaces and uppercase — the name is
+// never sanitised, only rejected). The directory is staged in a temp dir and renamed
+// into place so a failure never leaves a half-written skill.
+func (s *Server) installSingleSkillMD(w http.ResponseWriter, r *http.Request, md []byte, filename string) {
+	if len(md) > maxSkillMDBytes {
+		writeErr(w, 400, fmt.Sprintf("SKILL.md is too large (%d bytes); the limit for a single markdown upload is %d MiB", len(md), maxSkillMDBytes>>20))
+		return
+	}
+	base, msg := skillMDBaseName(filename)
+	if msg != "" {
+		writeErr(w, 400, msg)
+		return
+	}
+	name := skillNameFromFrontmatter(md)
+	if name == "" {
+		name = strings.TrimSuffix(base, path.Ext(base))
+	}
+	if !validSkillName(name) {
+		writeErr(w, 400, "invalid skill name (taken from the name field of SKILL.md or the uploaded filename): "+name+
+			" (max 64 chars, starts with a letter, only lowercase letters/digits/hyphens or non-ASCII letters such as Chinese, no spaces, dots, or path separators)")
+		return
+	}
+	description := skillDescriptionFromFrontmatter(md)
+
+	skillPath := filepath.Join(s.skillDir, name)
+	overwrite := r.URL.Query().Get("overwrite") == "true"
+	existed := false
+	if _, err := os.Stat(skillPath); err == nil {
+		existed = true
+		if !overwrite {
+			writeErr(w, 409, "skill already exists: "+name+" (retry after confirming if you want to overwrite)")
+			return
+		}
+	}
+
+	if err := os.MkdirAll(s.skillDir, 0o755); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	tmp, err := os.MkdirTemp(s.skillDir, ".upload-*")
+	if err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	defer os.RemoveAll(tmp) // no-op after a successful rename
+
+	if err := os.WriteFile(filepath.Join(tmp, "SKILL.md"), md, 0o644); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	if overwrite {
+		_ = os.RemoveAll(skillPath)
+	}
+	if err := os.Rename(tmp, skillPath); err != nil {
+		writeErr(w, 500, "installation failed: "+err.Error())
+		return
+	}
+	writeJSON(w, 200, map[string]any{
+		"name":        name,
+		"dir":         "skills/" + name,
+		"description": description,
+		"overwritten": existed,
+	})
+}
+
+// fsUploadSkill installs a skill from an uploaded .zip, or a single markdown file
+// (.md/.markdown or text/markdown) which becomes skills/<name>/SKILL.md. Archives
+// must contain a SKILL.md (at the root or under a single top-level dir); the skill
+// name is taken from that file's `name:` frontmatter (falling back to the top dir /
+// zip name). Zip-slip is defeated by validating every entry path with skillRelPath,
+// and a set of size/count caps guard against zip bombs. POST ?overwrite=true
+// replaces an existing skill of the same name.
 func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxSkillZipBytes)
 	file, hdr, err := r.FormFile("file")
@@ -320,6 +447,10 @@ func (s *Server) fsUploadSkill(w http.ResponseWriter, r *http.Request) {
 	buf, err := io.ReadAll(file)
 	if err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if isSingleSkillMarkdownFilename(hdr.Filename, hdr.Header.Get("Content-Type")) {
+		s.installSingleSkillMD(w, r, buf, uploadFilename(hdr))
 		return
 	}
 	zr, err := newSkillZipReader(buf)

@@ -43,6 +43,84 @@ ON CONFLICT (key) DO NOTHING`, key, desc, schema, agents)
 	return err
 }
 
+// RepairToolSchemas drops required keys the schema cannot satisfy: an empty name
+// or a name absent from properties. Such a key makes the provider reject every
+// call before the handler runs, and the tools row overrides the code default, so
+// a malformed row seeded by an older build keeps breaking the tool until healed.
+// Idempotent; returns the number of rows changed.
+func (d *DB) RepairToolSchemas() (int, error) {
+	rows, err := d.Query(`SELECT key, schema FROM tools WHERE jsonb_typeof(schema->'required') = 'array'`)
+	if err != nil {
+		return 0, err
+	}
+	type fix struct {
+		key    string
+		schema json.RawMessage
+	}
+	var fixes []fix
+	for rows.Next() {
+		var key string
+		var raw json.RawMessage
+		if err := rows.Scan(&key, &raw); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		if fixed, changed := sanitizeToolSchema(raw); changed {
+			fixes = append(fixes, fix{key: key, schema: fixed})
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	for _, f := range fixes {
+		if _, err := d.Exec(`UPDATE tools SET schema=$2 WHERE key=$1`, f.key, f.schema); err != nil {
+			return 0, err
+		}
+	}
+	return len(fixes), nil
+}
+
+// sanitizeToolSchema removes required entries that name no declared property (and
+// the empty string a required-arg builder can leave behind). It reports whether
+// the schema changed; an empty required list is dropped entirely.
+func sanitizeToolSchema(raw json.RawMessage) (json.RawMessage, bool) {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return raw, false
+	}
+	req, ok := m["required"].([]any)
+	if !ok || len(req) == 0 {
+		return raw, false
+	}
+	props, _ := m["properties"].(map[string]any)
+	kept := make([]any, 0, len(req))
+	for _, v := range req {
+		name, ok := v.(string)
+		if !ok || name == "" {
+			continue
+		}
+		if _, declared := props[name]; !declared {
+			continue
+		}
+		kept = append(kept, name)
+	}
+	if len(kept) == len(req) {
+		return raw, false
+	}
+	if len(kept) == 0 {
+		delete(m, "required")
+	} else {
+		m["required"] = kept
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return raw, false
+	}
+	return out, true
+}
+
 // AddAgentToToolBinding adds an agent key to the given tools' `agents` arrays if
 // not already present (idempotent). Used to give the built-in Auto agent its
 // default toolset on existing DBs.

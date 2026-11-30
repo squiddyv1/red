@@ -19,6 +19,7 @@ import { toast } from "sonner";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
+import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -66,11 +67,13 @@ function fmtBytes(n: number) {
   return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
 }
 
+// Light-mode tones use the 700 step and dark mode the 400 step: the 500 step
+// drops below 4.5:1 for 12px text on a white row background.
 function statusTone(status: number) {
-  if (status >= 500) return "text-red-500";
-  if (status >= 400) return "text-amber-500";
-  if (status >= 300) return "text-blue-500";
-  if (status >= 200) return "text-emerald-500";
+  if (status >= 500) return "text-red-700 dark:text-red-400";
+  if (status >= 400) return "text-amber-700 dark:text-amber-400";
+  if (status >= 300) return "text-blue-700 dark:text-blue-400";
+  if (status >= 200) return "text-emerald-800 dark:text-emerald-400";
   return "text-muted-foreground";
 }
 
@@ -338,30 +341,30 @@ export default function TrafficPage() {
   const rangeEnd = page * size + exchanges.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Traffic</h1>
-          <p className="text-muted-foreground text-sm">Global recording proxy · all HTTP traffic</p>
-        </div>
-        <div className="flex items-center gap-4 text-sm">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
-              traffic?.enabled
-                ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                : "border-transparent bg-muted text-muted-foreground",
-            )}
-          >
-            <RadioTowerIcon className="size-3.5" />
-            {traffic?.enabled ? "Recording" : "Disabled"}
-          </span>
-          {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
-          <span className="text-xs text-muted-foreground">
-            <span className="tabular-nums">{traffic?.count ?? 0}</span> records
-          </span>
-        </div>
-      </div>
+    <div className="flex h-[calc(100dvh-6rem)] w-full min-w-0 flex-col gap-4 md:h-[calc(100dvh-7rem)]">
+      <PageHeader
+        title="Traffic"
+        description="Global recording proxy · all HTTP traffic"
+        actions={
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
+                traffic?.enabled
+                  ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-800 dark:text-emerald-300"
+                  : "border-transparent bg-muted text-muted-foreground",
+              )}
+            >
+              <RadioTowerIcon className="size-3.5" />
+              {traffic?.enabled ? "Recording" : "Disabled"}
+            </span>
+            {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
+            <span className="text-xs text-muted-foreground">
+              <span className="tabular-nums">{traffic?.count ?? 0}</span> records
+            </span>
+          </div>
+        }
+      />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -396,7 +399,9 @@ export default function TrafficPage() {
                         {hostCountSortDirection === "desc" ? <ArrowDownWideNarrowIcon /> : <ArrowUpNarrowWideIcon />}
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>By packet count, {hostCountSortDirection === "desc" ? "descending" : "ascending"}</TooltipContent>
+                    <TooltipContent>
+                      By packet count, {hostCountSortDirection === "desc" ? "descending" : "ascending"}
+                    </TooltipContent>
                   </Tooltip>
                 )}
                 {hosts.length > 0 && (
@@ -514,7 +519,7 @@ export default function TrafficPage() {
           </SelectContent>
         </Select>
 
-        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+        <div data-testid="pagination" className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
           <span className="tabular-nums">
             {rangeStart}–{rangeEnd} / {total}
           </span>
@@ -543,7 +548,7 @@ export default function TrafficPage() {
       </div>
 
       {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 rounded-[12px] border border-border bg-muted/30 px-2 py-1.5">
         <span className="pl-1 text-xs font-medium text-muted-foreground">Advanced filters</span>
         <div className="relative w-56">
           <Input
@@ -614,9 +619,9 @@ export default function TrafficPage() {
         ) : null}
       </div>
       {/* History table */}
-      <div className="flex h-[calc(100vh-15rem)] min-h-0 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div data-testid="page-scroller" className="min-h-0 flex-1 overflow-auto">
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
@@ -784,17 +789,21 @@ export default function TrafficPage() {
             <AlertDialogDescription>
               {deleteMode === "all" && (
                 <>
-                  This will permanently delete all <span className="font-semibold tabular-nums">{traffic?.count ?? 0}</span>{" "}
-                  traffic records (including raw requests/responses), ignoring the current filters. This action cannot be undone. Traffic evidence already bound to findings lives in a separate evidence store and is unaffected.
+                  This will permanently delete all{" "}
+                  <span className="font-semibold tabular-nums">{traffic?.count ?? 0}</span> traffic records (including
+                  raw requests/responses), ignoring the current filters. This action cannot be undone. Traffic evidence
+                  already bound to findings lives in a separate evidence store and is unaffected.
                   <br />
                   <span className="text-muted-foreground">
-                    Purging also compacts storage, returning the index's disk space to the system; traffic recording pauses briefly during this time.
+                    Purging also compacts storage, returning the index's disk space to the system; traffic recording
+                    pauses briefly during this time.
                   </span>
                 </>
               )}
               {deleteMode === "selected" && (
                 <>
-                  This will permanently delete all traffic records for <span className="font-semibold tabular-nums">{selectedHosts.length}</span> targets (
+                  This will permanently delete all traffic records for{" "}
+                  <span className="font-semibold tabular-nums">{selectedHosts.length}</span> targets (
                   <span className="font-mono">
                     {selectedHosts.slice(0, 3).join(", ")}
                     {selectedHosts.length > 3 ? "…" : ""}
@@ -804,8 +813,9 @@ export default function TrafficPage() {
               )}
               {deleteMode === "filter" && (
                 <>
-                  This will permanently delete all traffic records for hosts containing <span className="font-mono font-semibold">{hostQ}</span>{" "}
-                  (including raw requests/responses). This action cannot be undone.
+                  This will permanently delete all traffic records for hosts containing{" "}
+                  <span className="font-mono font-semibold">{hostQ}</span> (including raw requests/responses). This
+                  action cannot be undone.
                 </>
               )}
             </AlertDialogDescription>

@@ -144,12 +144,13 @@ func rewriteSkillFrontmatter(content []byte, mcps *[]string, description, licens
 	return []byte(sb.String()), nil
 }
 
-// zip-upload safety caps (defeat zip bombs / runaway archives).
+// upload safety caps (defeat zip bombs / runaway archives).
 const (
 	maxSkillZipBytes   = 20 << 20  // 20MB compressed request body
 	maxSkillTotalBytes = 100 << 20 // 100MB total uncompressed
 	maxSkillFileBytes  = 20 << 20  // 20MB per extracted file
 	maxSkillEntries    = 4000      // max files in the archive
+	maxSkillMDBytes    = 2 << 20   // 2MB for a single uploaded SKILL.md
 )
 
 // skillPathBlocked lists the ASCII characters a skill-relative path may not contain.

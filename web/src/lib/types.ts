@@ -1,4 +1,4 @@
-// ARTEX domain model — types used across the UI.
+// Red domain model — types used across the UI.
 // Derived from the functional spec (section 7: key data shapes).
 
 export type TaskStatus = "created" | "queued" | "running" | "paused" | "done" | "failed" | "timeout";
@@ -510,6 +510,18 @@ export interface Finding {
   inherited?: boolean;
   assets?: FindingAsset[];
   ts: string;
+}
+
+// FindingDuplicateReview is one pending server-side duplicate review awaiting an
+// operator decision (consolidate the two findings, or keep both).
+export interface FindingDuplicateReview {
+  id: string;
+  task_id?: string;
+  score: number;
+  reason: string;
+  created_at: string;
+  primary: Finding;
+  duplicate: Finding;
 }
 
 // FindingsPage is the server-side paginated response of the findings list.

@@ -180,16 +180,12 @@ func (s *ExplorationStore) DigestMembers(digestID int64) ([]int64, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
+	ids, err := scanInt64IDs(rows)
+	if err != nil {
+		return nil, err
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids, rows.Err()
+	return ids, nil
 }
 
 // SupersedeDigests retires digest nodes (state→superseded) AND removes their

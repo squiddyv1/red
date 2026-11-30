@@ -96,7 +96,7 @@ function StatCard({
         <CardDescription className="flex items-center gap-1.5">
           <Icon className="size-3.5" /> {label}
         </CardDescription>
-        <CardTitle className="text-2xl tabular-nums">{value}</CardTitle>
+        <CardTitle className="text-2xl font-medium tabular-nums">{value}</CardTitle>
       </CardHeader>
       {sub && <CardContent className="text-xs text-muted-foreground">{sub}</CardContent>}
     </Card>
@@ -431,7 +431,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
   );
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-5">
       {/* Original task description and goal (as filled in at creation), pinned at the top for reference. */}
       <Card>
         <CardHeader>
@@ -487,7 +487,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <Button size="sm" variant="outline" disabled={goalBusy || !goalText.trim()} onClick={() => void addGoal()}>
               <PlusIcon className="size-3.5" /> Add
             </Button>
-            {goalErr && <span className="text-xs text-red-500">{goalErr}</span>}
+            {goalErr && <span className="text-xs text-destructive">{goalErr}</span>}
           </div>
           {/* Goal list */}
           {goals.length > 0 ? (
@@ -524,7 +524,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       disabled={goalBusy || !editText.trim()}
                       onClick={() => void saveEditGoal(g)}
                     >
-                      <CheckIcon className="size-3.5 text-emerald-500" />
+                      <CheckIcon className="size-3.5 text-sage-strong" />
                     </Button>
                     <Button
                       size="sm"
@@ -561,14 +561,16 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       disabled={goalBusy}
                       onClick={() => void removeGoal(g)}
                     >
-                      <Trash2Icon className="size-3.5 text-red-500" />
+                      <Trash2Icon className="size-3.5 text-destructive" />
                     </Button>
                   </div>
                 ),
               )}
             </div>
           ) : (
-            <p className="text-muted-foreground text-sm">No goals yet. Once added, the planner dispatches exploration intents from them and judges completion.</p>
+            <p className="text-muted-foreground text-sm">
+              No goals yet. Once added, the planner dispatches exploration intents from them and judges completion.
+            </p>
           )}
         </CardContent>
       </Card>
@@ -578,9 +580,10 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldAlertIcon className="size-4 text-amber-500" /> Operation constraints
+            <ShieldAlertIcon className="size-4 text-ochre-strong" /> Operation constraints
             <span className="text-muted-foreground text-xs font-normal">
-              (bounds planner/worker exploration, {constraints.length} in total; changes take effect at the next planning round)
+              (bounds planner/worker exploration, {constraints.length} in total; changes take effect at the next
+              planning round)
             </span>
           </CardTitle>
         </CardHeader>
@@ -613,7 +616,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> Add
             </Button>
-            {conErr && <span className="text-xs text-red-500">{conErr}</span>}
+            {conErr && <span className="text-xs text-destructive">{conErr}</span>}
           </div>
           {/* Constraint list */}
           {constraints.length > 0 ? (
@@ -647,7 +650,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       disabled={conBusy || !editConText.trim()}
                       onClick={() => void saveEditConstraint(c)}
                     >
-                      <CheckIcon className="size-3.5 text-emerald-500" />
+                      <CheckIcon className="size-3.5 text-sage-strong" />
                     </Button>
                     <Button
                       size="sm"
@@ -663,9 +666,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   <div key={c.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
                     <span
                       className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
-                        c.kind === "allow"
-                          ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                          : "bg-red-500/15 text-red-600 dark:text-red-400"
+                        c.kind === "allow" ? "bg-sage/12 text-sage-strong" : "bg-destructive/10 text-destructive"
                       }`}
                     >
                       {c.kind === "allow" ? "Allow" : "Deny"}
@@ -687,7 +688,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       disabled={conBusy}
                       onClick={() => void removeConstraint(c)}
                     >
-                      <Trash2Icon className="size-3.5 text-red-500" />
+                      <Trash2Icon className="size-3.5 text-destructive" />
                     </Button>
                   </div>
                 ),
@@ -695,7 +696,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             </div>
           ) : (
             <p className="text-muted-foreground text-sm">
-              No operation constraints yet. They are extracted automatically from the description/goal at task creation; you can also add, edit, or delete them here to bound which operations are allowed/denied.
+              No operation constraints yet. They are extracted automatically from the description/goal at task creation;
+              you can also add, edit, or delete them here to bound which operations are allowed/denied.
             </p>
           )}
         </CardContent>
@@ -705,13 +707,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <TargetIcon className="size-4 text-emerald-500" /> Asset test coverage
+              <TargetIcon className="size-4 text-sage-strong" /> Asset test coverage
               <span className="text-muted-foreground text-xs font-normal">(rough estimate, for reference only)</span>
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-3">
             <div className="flex items-baseline gap-3">
-              <span className="text-2xl font-semibold tabular-nums">
+              <span className="font-medium text-2xl tabular-nums">
                 {coverage.pct != null ? Math.round(coverage.pct * 100) + "%" : "—"}
               </span>
               <span className="text-muted-foreground text-sm">
@@ -738,7 +740,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <CoinsIcon className="size-4 text-amber-500" /> LLM token usage
+            <CoinsIcon className="size-4 text-ochre-strong" /> LLM token usage
             <span className="text-muted-foreground text-xs font-normal">
               (per model{tokenTotals.calls > 0 ? `, ${tokenTotals.calls} calls in total` : ""})
             </span>
@@ -763,7 +765,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                 </span>
                 <span className="tabular-nums">
                   <span className="text-muted-foreground">Cache hit rate </span>
-                  <span className="font-semibold text-emerald-500">
+                  <span className="font-semibold text-sage-strong">
                     {cacheHitRate(tokenTotals.cacheRead, tokenTotals.input)}
                   </span>
                 </span>
@@ -791,7 +793,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                         <td className="py-1.5 pr-3 text-right tabular-nums">{fmtTokens(m.input_tokens)}</td>
                         <td className="py-1.5 pr-3 text-right tabular-nums">{fmtTokens(m.output_tokens)}</td>
                         <td className="py-1.5 pr-3 text-right tabular-nums">{fmtTokens(m.cache_read_tokens)}</td>
-                        <td className="py-1.5 text-right tabular-nums text-emerald-500">
+                        <td className="py-1.5 text-right tabular-nums text-sage-strong">
                           {cacheHitRate(m.cache_read_tokens, m.input_tokens)}
                         </td>
                       </tr>
@@ -801,7 +803,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               </div>
             </>
           ) : (
-            <p className="text-muted-foreground text-sm">No LLM usage yet (the task has made no calls, or records are still being written).</p>
+            <p className="text-muted-foreground text-sm">
+              No LLM usage yet (the task has made no calls, or records are still being written).
+            </p>
           )}
         </CardContent>
       </Card>
@@ -809,7 +813,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ShieldCheckIcon className="size-4 text-emerald-500" /> Test scope
+            <ShieldCheckIcon className="size-4 text-sage-strong" /> Test scope
             <span className="text-muted-foreground text-xs font-normal">
               (coverage denominator + authorization boundary, {scope.length} in total)
             </span>
@@ -859,7 +863,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             >
               <PlusIcon className="size-3.5" /> Add
             </Button>
-            {scopeErr && <span className="text-xs text-red-500">{scopeErr}</span>}
+            {scopeErr && <span className="text-xs text-destructive">{scopeErr}</span>}
           </div>
           {/* Scope list */}
           {scope.length > 0 ? (
@@ -878,7 +882,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                       className="h-6 shrink-0 px-1.5"
                       onClick={() => void removeScope(row)}
                     >
-                      <Trash2Icon className="size-3.5 text-red-500" />
+                      <Trash2Icon className="size-3.5 text-destructive" />
                     </Button>
                   ) : (
                     <span className="text-muted-foreground shrink-0 text-xs">Inherited</span>
@@ -887,7 +891,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               ))}
             </div>
           ) : (
-            <p className="text-muted-foreground text-sm">No test scope yet; once added it serves as the asset coverage denominator.</p>
+            <p className="text-muted-foreground text-sm">
+              No test scope yet; once added it serves as the asset coverage denominator.
+            </p>
           )}
         </CardContent>
       </Card>
@@ -895,7 +901,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
-            <ActivityIcon className="size-4 text-blue-500" /> Heartbeat
+            <ActivityIcon className="size-4 text-steel-strong" /> Heartbeat
           </CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -910,7 +916,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </div>
           <div>
             <div className="text-xs text-muted-foreground">Running workers</div>
-            <div className="mt-1 text-lg font-semibold tabular-nums">{running.length}</div>
+            <div className="mt-1 text-2xl font-medium tabular-nums">{running.length}</div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">Last activity</div>
@@ -959,24 +965,24 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm">
-              <AlertTriangleIcon className="size-4 text-amber-500" /> Needs attention
+              <AlertTriangleIcon className="size-4 text-ochre-strong" /> Needs attention
             </CardTitle>
           </CardHeader>
           <CardContent className="grid grid-cols-2 gap-3 text-sm">
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-red-600">{taskFindings.length}</div>
+              <div className="text-2xl font-medium text-destructive tabular-nums">{taskFindings.length}</div>
               <div className="text-xs text-muted-foreground">Confirmed vulnerabilities</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-blue-600">{running.length}</div>
+              <div className="text-2xl font-medium text-steel-strong tabular-nums">{running.length}</div>
               <div className="text-xs text-muted-foreground">Running</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums">{open.length}</div>
+              <div className="text-2xl font-medium tabular-nums">{open.length}</div>
               <div className="text-xs text-muted-foreground">frontier open</div>
             </div>
             <div>
-              <div className="text-2xl font-semibold tabular-nums text-red-600">{blocked.length}</div>
+              <div className="text-2xl font-medium text-destructive tabular-nums">{blocked.length}</div>
               <div className="text-xs text-muted-foreground">Blocked intents</div>
             </div>
           </CardContent>
@@ -985,7 +991,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-sm">
-              <BugIcon className="size-4 text-red-500" /> Recent findings
+              <BugIcon className="size-4 text-destructive" /> Recent findings
             </CardTitle>
           </CardHeader>
           <CardContent className="flex flex-col gap-2">
@@ -1003,11 +1009,13 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       {/* Blocked intents — errored/blocked intents (e.g. LLM network issues) that can be re-run in one click: set back to open,
           a worker re-claims and re-runs from scratch (data already written to the graph is kept); a terminal/paused task is revived automatically. */}
       {blocked.length > 0 && (
-        <Card className="border-red-500/30">
+        <Card className="border-destructive/25">
           <CardHeader className="flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle className="flex items-center gap-2 text-sm">
-              <AlertTriangleIcon className="size-4 text-red-500" /> Blocked/errored intents
-              <span className="text-xs font-normal text-muted-foreground">({blocked.length} in total, re-runnable)</span>
+              <AlertTriangleIcon className="size-4 text-destructive" /> Blocked/errored intents
+              <span className="text-xs font-normal text-muted-foreground">
+                ({blocked.length} in total, re-runnable)
+              </span>
             </CardTitle>
             <Button size="sm" variant="outline" disabled={rerunning.has("__all__")} onClick={() => void rerunAll()}>
               <RefreshCwIcon className={`size-3.5 ${rerunning.has("__all__") ? "animate-spin" : ""}`} />
@@ -1044,7 +1052,12 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-3">
         <StatCard label="Open intents" value={open.length} icon={ShieldCheckIcon} sub="frontier open" />
         <StatCard label="Confirmed findings" value={taskFindings.length} icon={BugIcon} sub="this task" />
-        <StatCard label="Total intents" value={intents.length} icon={AlertTriangleIcon} sub="all intents of this task" />
+        <StatCard
+          label="Total intents"
+          value={intents.length}
+          icon={AlertTriangleIcon}
+          sub="all intents of this task"
+        />
       </div>
     </div>
   );
@@ -1168,7 +1181,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <ShieldCheckIcon className="size-4 text-sky-500" /> Task-level asset intercept / allow
+          <ShieldCheckIcon className="size-4 text-steel-strong" /> Task-level asset intercept / allow
           <span className="text-muted-foreground text-xs font-normal">
             (this task only, never global; block rules evaluate before allow rules, {rules.length} in total)
           </span>
@@ -1208,7 +1221,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           <Button size="sm" variant="outline" disabled={busy || !newPattern.trim()} onClick={() => void add()}>
             <PlusIcon className="size-3.5" /> Add
           </Button>
-          {err && <span className="text-xs text-red-500">{err}</span>}
+          {err && <span className="text-xs text-destructive">{err}</span>}
         </div>
         {/* Rule list */}
         {rules.length > 0 ? (
@@ -1260,7 +1273,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                     disabled={busy || !editPattern.trim()}
                     onClick={() => void saveEdit(r)}
                   >
-                    <CheckIcon className="size-3.5 text-emerald-500" />
+                    <CheckIcon className="size-3.5 text-sage-strong" />
                   </Button>
                   <Button
                     size="sm"
@@ -1276,9 +1289,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                 <div key={r.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
                   <span
                     className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
-                      r.action === "allow"
-                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                        : "bg-red-500/15 text-red-600 dark:text-red-400"
+                      r.action === "allow" ? "bg-sage/12 text-sage-strong" : "bg-destructive/10 text-destructive"
                     }`}
                   >
                     {r.action === "allow" ? "Allow" : "Block"}
@@ -1305,7 +1316,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                     disabled={busy}
                     onClick={() => void remove(r)}
                   >
-                    <Trash2Icon className="size-3.5 text-red-500" />
+                    <Trash2Icon className="size-3.5 text-destructive" />
                   </Button>
                 </div>
               ),
@@ -1313,7 +1324,8 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           </div>
         ) : (
           <p className="text-muted-foreground text-sm">
-            No task-level rules. A "Block" hit forbids testing; "Allow" is a whitelist — once configured, this task only permits assets that match an allow rule (no whitelist when unconfigured).
+            No task-level rules. A "Block" hit forbids testing; "Allow" is a whitelist — once configured, this task only
+            permits assets that match an allow rule (no whitelist when unconfigured).
           </p>
         )}
       </CardContent>

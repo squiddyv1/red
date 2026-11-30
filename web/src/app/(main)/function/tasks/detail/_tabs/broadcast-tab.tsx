@@ -45,50 +45,50 @@ const KIND_META: Record<string, KindMeta> = {
   begin: {
     label: "Start",
     icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    dot: "bg-steel",
+    chip: "bg-steel/10 text-steel-strong",
   },
   task: {
     label: "Root task",
     icon: FlagIcon,
-    dot: "bg-slate-500",
-    chip: "bg-slate-500/15 text-slate-600 dark:text-slate-300",
+    dot: "bg-steel",
+    chip: "bg-steel/10 text-steel-strong",
   },
   goal: {
     label: "Goal",
     icon: TargetIcon,
-    dot: "bg-emerald-500",
-    chip: "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400",
+    dot: "bg-sage",
+    chip: "bg-sage/12 text-sage-strong",
   },
   intent: {
     label: "Intent",
     icon: CompassIcon,
-    dot: "bg-blue-500",
-    chip: "bg-blue-500/15 text-blue-600 dark:text-blue-400",
+    dot: "bg-steel",
+    chip: "bg-steel/10 text-steel-strong",
   },
   fact: {
     label: "Fact",
     icon: FlaskConicalIcon,
-    dot: "bg-amber-500",
-    chip: "bg-amber-500/15 text-amber-600 dark:text-amber-400",
+    dot: "bg-ochre",
+    chip: "bg-ochre/12 text-ochre-strong",
   },
   finding: {
     label: "Vulnerability",
     icon: BugIcon,
-    dot: "bg-rose-500",
-    chip: "bg-rose-500/15 text-rose-600 dark:text-rose-400",
+    dot: "bg-destructive",
+    chip: "bg-destructive/10 text-destructive",
   },
   hint: {
     label: "Hint",
     icon: LightbulbIcon,
-    dot: "bg-violet-500",
-    chip: "bg-violet-500/15 text-violet-600 dark:text-violet-400",
+    dot: "bg-ochre",
+    chip: "bg-sand/25 text-ochre-strong",
   },
   digest: {
     label: "Digest",
     icon: LayersIcon,
-    dot: "bg-teal-500",
-    chip: "bg-teal-500/15 text-teal-600 dark:text-teal-400",
+    dot: "bg-sage",
+    chip: "bg-sage/12 text-sage-strong",
   },
 };
 
@@ -358,7 +358,7 @@ function BroadcastRow({
         <span className="absolute inset-y-0 w-px bg-border" />
         <span
           className={cn(
-            "relative mt-3.5 flex size-6 items-center justify-center rounded-full text-white ring-4 ring-background",
+            "relative mt-3.5 flex size-6 items-center justify-center rounded-full text-background ring-4 ring-background",
             meta.dot,
           )}
         >
@@ -620,7 +620,11 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
               setOrder((o) => (o === "desc" ? "asc" : "desc"));
               setPage(1);
             }}
-            aria-label={order === "desc" ? "Currently newest first; click to switch to oldest first" : "Currently oldest first; click to switch to newest first"}
+            aria-label={
+              order === "desc"
+                ? "Currently newest first; click to switch to oldest first"
+                : "Currently oldest first; click to switch to newest first"
+            }
           >
             {order === "desc" ? <ArrowDownIcon /> : <ArrowUpIcon />}
             {order === "desc" ? "Newest first" : "Oldest first"}
@@ -658,9 +662,16 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             ))}
           </div>
         ) : items.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">
-            {query || kinds.length > 0 ? "No broadcasts match the filters." : "This task has not produced any exploration nodes yet."}
-          </p>
+          <div className="flex flex-col items-center gap-2 py-10">
+            <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+              <CompassIcon className="size-4" />
+            </span>
+            <p className="text-center text-muted-foreground text-sm">
+              {query || kinds.length > 0
+                ? "No broadcasts match the filters."
+                : "This task has not produced any exploration nodes yet."}
+            </p>
+          </div>
         ) : (
           groups.map((group) => (
             <div key={group.day}>

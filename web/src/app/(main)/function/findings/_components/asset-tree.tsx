@@ -290,16 +290,16 @@ export function AssetTree({
         type="button"
         onClick={() => onSelect(null)}
         className={cn(
-          "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm",
-          selected === null ? "bg-accent font-medium" : "hover:bg-accent/50",
+          "flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs transition-colors",
+          selected === null ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:bg-muted/40",
         )}
       >
         <span>All assets</span>
-        <span className="text-xs tabular-nums text-muted-foreground">{findingTotal}</span>
+        <span className="text-[11px] tabular-nums text-muted-foreground">{findingTotal}</span>
       </button>
 
-      <div className="max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-2 lg:max-h-[calc(100vh-16rem)]">
-        <div className="flex flex-col">
+      <div className="max-h-[24rem] min-h-0 flex-1 overflow-y-auto pr-1 lg:max-h-[calc(100vh-16rem)]">
+        <div className="flex flex-col divide-y divide-border/60">
           {rows}
           {rows.length === 0 && <p className="px-2 py-8 text-center text-xs text-muted-foreground">{emptyHint}</p>}
         </div>
@@ -308,7 +308,8 @@ export function AssetTree({
       {truncated && (
         <p className="px-1 text-xs text-muted-foreground">
           Too many assets; the {(droppedKinds ?? []).map((k) => KIND_LABEL[k as FindingAssetKind] ?? k).join(" / ")}
-          levels are hidden (their counts still roll up into the parents). Narrow with the filters or the filter box to see the full hierarchy.
+          levels are hidden (their counts still roll up into the parents). Narrow with the filters or the filter box to
+          see the full hierarchy.
         </p>
       )}
     </div>
@@ -333,8 +334,8 @@ function AssetTreeRow({
   return (
     <div
       className={cn(
-        "group flex items-center gap-1 rounded-md pr-1 text-sm",
-        selected ? "bg-accent" : "hover:bg-accent/50",
+        "group flex items-center gap-1 pr-1 text-xs transition-colors",
+        selected ? "bg-muted" : "hover:bg-muted/40",
       )}
       style={{ paddingLeft: `${node.depth * 10}px` }}
     >
@@ -360,14 +361,14 @@ function AssetTreeRow({
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className={cn("min-w-0 truncate", selected && "font-medium")}>{node.display}</span>
       </button>
-      <span className="flex shrink-0 items-center gap-1 text-xs tabular-nums">
+      <span className="flex shrink-0 items-center gap-1.5 pr-1 text-[11px] tabular-nums">
         {node.critical > 0 && (
-          <span className="text-rose-600" title={`Critical ${node.critical}`}>
+          <span className="text-destructive" title={`Critical ${node.critical}`}>
             {node.critical}
           </span>
         )}
         {node.high > 0 && (
-          <span className="text-red-500" title={`High ${node.high}`}>
+          <span className="text-primary" title={`High ${node.high}`}>
             {node.high}
           </span>
         )}

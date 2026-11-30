@@ -8,8 +8,6 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
-
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -155,11 +153,6 @@ func normalizeTaskTemplatePatch(patch TaskTemplatePatch) (TaskTemplatePatch, *st
 	return patch, nkey, nil
 }
 
-func taskTemplateUniqueViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505"
-}
-
 // CreateTaskTemplate inserts one globally reusable preset.
 func (d *DB) CreateTaskTemplate(in TaskTemplateInput) (*TaskTemplate, error) {
 	in, nkey, err := normalizeTaskTemplateInput(in)
@@ -256,7 +249,7 @@ RETURNING `+taskTemplateCols,
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskTemplateNotFound
 	}
-	if taskTemplateUniqueViolation(err) {
+	if isUniqueViolation(err) {
 		return nil, ErrTaskTemplateNameConflict
 	}
 	if err != nil {

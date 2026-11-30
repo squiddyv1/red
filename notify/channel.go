@@ -3,6 +3,7 @@ package notify
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -133,6 +134,19 @@ func cfgString(cfg map[string]any, key string) string {
 		return ""
 	}
 	return strings.TrimSpace(s)
+}
+
+// validateWebhookAddress checks the "webhook" field shared by the DingTalk and
+// WeCom bots, which use the same field name and error text.
+func validateWebhookAddress(cfg map[string]any) error {
+	hook := cfgString(cfg, "webhook")
+	if hook == "" {
+		return errors.New("missing Webhook address")
+	}
+	if err := validateHTTPURL(hook); err != nil {
+		return fmt.Errorf("invalid Webhook address: %w", err)
+	}
+	return nil
 }
 
 // cfgInt reads an integer config item, accepting both float64 (the JSON default)

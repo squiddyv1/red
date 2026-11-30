@@ -233,6 +233,14 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 			log.Printf("[tools] seed %s failed: %v", s.Key, err)
 		}
 	}
+	// Heal stored schemas whose required list names a property the schema does not
+	// declare (older builds could seed one); the row overrides the code default, so
+	// without this the provider rejects every call to that tool.
+	if n, err := pg.RepairToolSchemas(); err != nil {
+		log.Printf("[tools] schema repair failed: %v", err)
+	} else if n > 0 {
+		log.Printf("[tools] repaired %d stored tool schema(s) with unsatisfiable required keys", n)
+	}
 	// Seed the traffic host tools so they're bindable per-agent like built-ins.
 	// Default binding = worker (preserves prior behavior). Their runtime availability
 	// is still gated by the global capture switch (hostTools() returns them only when
@@ -283,20 +291,14 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 		// and therefore never includes ToolSet-backed domain tools. Per-task instances
 		// in the base always win: inList is built from the original incoming list so a
 		// worker's own upsert_asset is never shadowed by the server-level registry copy.
+		// Task runs never receive a task-less instance of an exploration-graph tool —
+		// see resolveDomainInjections.
 		if len(domainReg) > 0 {
-			inList := make(map[string]bool, len(tools))
-			for _, t := range tools {
-				inList[t.Name()] = true
-			}
-			for _, row := range rows {
-				if row.Kind == "shell" || !row.Enabled || !contains(row.Agents, agentKey) || inList[row.Key] {
-					continue
-				}
-				inst, ok := domainReg[row.Key]
-				if !ok {
-					continue // not a domain tool; custom/host tools are injected via hostTools()
-				}
-				out = append(out, resolve(inst, row))
+			for _, row := range resolveDomainInjections(rows, agentKey, tools, runInfo, func(key string) bool {
+				_, ok := domainReg[key]
+				return ok
+			}) {
+				out = append(out, resolve(domainReg[row.Key], row))
 			}
 		}
 		// shell hints: user-defined kind="shell" tools are not callable — they are
@@ -336,6 +338,45 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	}
 }
 
+// resolveDomainInjections selects the DB tool rows whose task-less registry
+// instance may be appended to this run's tool list. It is pure (no DB, no I/O) so
+// the stale-binding regression test can exercise the exact rule without PostgreSQL.
+//
+// The registry behind it is built from agent.NewToolSet(nil, ""): nil
+// ExplorationStore, taskID=0. That is deliberate and only useful for agents that
+// never run inside a task (Auto, custom chat agents, reporter/pentest), whose base
+// is DefaultTools + host tools. A task run (worker/planner/mainagent) builds its
+// tools from the task's own ToolSet; if a task-requiring domain tool is DB-bound to
+// it but absent from its base, the role deliberately does not own it (or coverage
+// filtering dropped it) and the registry copy cannot stand in — it would fail every
+// call with "requires a task context". Those are skipped, so a stale binding
+// degrades to "tool not offered", never to "tool offered and guaranteed to fail".
+// Asset/company tools are not task-requiring and keep the old behaviour; task-less
+// agents still receive every bound domain tool they lack.
+func resolveDomainInjections(rows []*db.Tool, agentKey string, base []actool.CoreTool, runInfo agent.RunInfo, hasInstance func(string) bool) []*db.Tool {
+	if len(rows) == 0 || hasInstance == nil {
+		return nil
+	}
+	inBase := make(map[string]bool, len(base))
+	for _, t := range base {
+		inBase[t.Name()] = true
+	}
+	var out []*db.Tool
+	for _, row := range rows {
+		if row.Kind == "shell" || !row.Enabled || !contains(row.Agents, agentKey) || inBase[row.Key] {
+			continue
+		}
+		if !hasInstance(row.Key) {
+			continue // not a domain tool; custom/host tools are injected via hostTools()
+		}
+		if runInfo.TaskID > 0 && agent.RequiresTaskContext(row.Key) {
+			continue // task run: only its own per-task instance may serve this tool
+		}
+		out = append(out, row)
+	}
+	return out
+}
+
 func contains(ss []string, v string) bool {
 	for _, s := range ss {
 		if s == v {
@@ -354,7 +395,9 @@ func contains(ss []string, v string) bool {
 // construction — so every tool here must tolerate it. Asset/company tools do
 // (they only need the AssetStore); the exploration-graph tools refuse with a
 // clear message via ToolSet.needExploration. Binding one of them to a task-less
-// agent in the tools table is therefore a useless tool, not a crash.
+// agent in the tools table is therefore a useless tool, not a crash; a task-run
+// agent (worker/planner/mainagent) never receives this copy at all — see
+// resolveDomainInjections.
 func buildDomainReg(as *db.AssetStore) map[string]actool.CoreTool {
 	if as == nil {
 		return nil

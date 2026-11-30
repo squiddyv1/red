@@ -40,6 +40,7 @@ import type {
   Finding,
   FindingAssetTree,
   FindingDeepenResponse,
+  FindingDuplicateReview,
   FindingGroupsPage,
   FindingQuery,
   FindingRetest,
@@ -166,7 +167,7 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
 // Token is appended as ?token= because SSE can't carry cookies cross-origin.
 // mockReport returns a canned Markdown report for the demo.
 function mockReport(_task?: string): string {
-  return `# ARTEX Penetration Test Report — Acme Corp
+  return `# Red Penetration Test Report — Acme Corp
 
 ## Overview
 - Scope: acme.com (incl. www / admin / api / shop / vpn subdomains)
@@ -564,6 +565,15 @@ export const api = {
   findingAssetTree: (q: Omit<FindingQuery, "page" | "pageSize">) =>
     get<FindingAssetTree>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`),
   findingStats: () => get<FindingStats>("/exploration/findings/stats"),
+  findingDuplicateReviews: (task?: string) =>
+    get<{ items: FindingDuplicateReview[] }>(
+      `/exploration/findings/duplicates${task ? `?task_id=${encodeURIComponent(task)}` : ""}`,
+    ).then((r) => arr(r.items)),
+  resolveFindingDuplicateReview: (id: string, action: "consolidate" | "keep") =>
+    post<{ resolved: boolean; action: string; primary_finding_id?: string; removed_finding_id?: string }>(
+      `/exploration/findings/duplicates/${encodeURIComponent(id)}/resolve`,
+      { action },
+    ),
   // exportFindings triggers the findings page export and downloads the file. scope=selected
   // sends ids (a finding_id list); scope=filtered sends the current filters (the FindingQuery filter fields); scope=all ignores filters.
   exportFindings: async (opts: {
@@ -1158,10 +1168,19 @@ export const api = {
     mcps?: string[];
     instructions?: string;
   }) => post<{ name: string }>("/skills", s),
-  // uploadSkill installs a skill from a .zip (multipart). Surfaces the backend
-  // error text (e.g. already exists / missing SKILL.md) so the UI can show a precise message.
-  uploadSkill: async (file: File, overwrite = false): Promise<{ name: string; files: number }> => {
-    if (MOCK) return { name: file.name.replace(/\.zip$/i, ""), files: 1 };
+  // uploadSkill installs a skill from a .zip archive or a single markdown file (multipart).
+  // A zip answers { name, files }; a markdown file answers { name, dir, description, overwritten }.
+  // Surfaces the backend error text (e.g. already exists / missing SKILL.md) so the UI can show a precise message.
+  uploadSkill: async (
+    file: File,
+    overwrite = false,
+  ): Promise<{ name: string; files?: number; dir?: string; description?: string; overwritten?: boolean }> => {
+    if (MOCK) {
+      const stem = file.name.replace(/\.(md|markdown|zip)$/i, "");
+      return /\.(md|markdown)$/i.test(file.name)
+        ? { name: stem, dir: `skills/${stem}`, description: "", overwritten: overwrite }
+        : { name: stem, files: 1 };
+    }
     const fd = new FormData();
     fd.append("file", file);
     const token = getToken();

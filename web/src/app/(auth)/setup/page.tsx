@@ -61,38 +61,49 @@ export default function SetupPage() {
   if (checking) return null;
 
   return (
-    <div className="flex h-dvh">
+    <div className="flex min-h-dvh bg-background lg:p-5">
       {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-primary p-12 text-center lg:flex lg:w-1/3">
-        <div className="relative flex items-center justify-center">
-          <div className="absolute size-80 rounded-full border border-primary-foreground/10" />
-          <div className="absolute size-60 rounded-full border border-primary-foreground/15" />
-          <div className="absolute size-40 rounded-full border border-primary-foreground/20" />
+      <div className="hidden flex-col items-center justify-center rounded-l-[28px] border border-r-0 border-border bg-[var(--panel-ink)] lg:flex lg:w-[38%]">
+        <div className="flex flex-col items-center gap-6">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="ARTEX" width={160} height={160} className="relative brightness-0 invert" />
+          <img src="/logo.png" alt="Red" width={40} height={40} className="size-10 brightness-0 invert" />
+          <div className="flex flex-col items-center gap-2">
+            <span className="font-semibold text-[var(--panel-ink-foreground)] text-xl tracking-[-0.02em]">Red</span>
+            <span className="text-[var(--panel-ink-foreground)]/65 text-sm">Security testing workspace</span>
+          </div>
         </div>
       </div>
 
       {/* Right panel */}
-      <div className="flex w-full items-center justify-center bg-background p-8 lg:w-2/3">
-        <div className="w-full max-w-md space-y-10 py-24 lg:py-32">
-          <div className="space-y-4 text-center">
-            <h2 className="text-2xl font-medium tracking-tight">{unavailable ? "Cannot confirm initialization state" : "Set initial password"}</h2>
-            <p className="mx-auto max-w-xl text-muted-foreground">
+      <div className="flex w-full items-center justify-center bg-card px-6 py-10 sm:px-10 lg:w-[62%] lg:rounded-r-[28px] lg:border lg:border-border lg:px-12">
+        <div className="w-full max-w-sm space-y-8">
+          <div className="flex items-center gap-3 lg:hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="Red" width={36} height={36} className="size-9" />
+            <div>
+              <p className="font-semibold text-base">Red</p>
+              <p className="text-muted-foreground text-xs">Security testing workspace</p>
+            </div>
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-semibold text-[28px] tracking-[-0.03em]">
+              {unavailable ? "Cannot confirm initialization state" : "Set initial password"}
+            </h1>
+            <p className="text-muted-foreground text-sm leading-6">
               {unavailable
-                ? "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed — restore the service and try again."
-                : "First time using ARTEX? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)"}
+                ? "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed. Restore the service and try again."
+                : "First time using Red? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)."}
             </p>
           </div>
           {unavailable ? (
-            <div className="flex flex-col gap-4">
-              {error && <p className="text-center text-sm text-destructive">{error}</p>}
-              <Button type="button" className="w-full" onClick={() => window.location.reload()}>
+            <div className="space-y-4">
+              {error && <p className="text-[13px] text-destructive">{error}</p>}
+              <Button type="button" className="h-11 w-full" onClick={() => window.location.reload()}>
                 Retry
               </Button>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+            <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="setup-token">Setup token</Label>
                 <Input
@@ -126,10 +137,10 @@ export default function SetupPage() {
                   autoComplete="new-password"
                 />
               </div>
-              {error && <p className="text-sm text-destructive">{error}</p>}
+              {error && <p className="text-[13px] text-destructive">{error}</p>}
               <Button
                 type="submit"
-                className="w-full"
+                className="h-11 w-full"
                 disabled={loading || !setupToken.trim() || !password || !confirm}
               >
                 {loading ? "Saving..." : "Set password and sign in"}

@@ -3,7 +3,6 @@ package notify
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 )
 
@@ -34,14 +33,7 @@ func (weComChannel) SecretKeys() []string { return []string{"webhook"} }
 func (weComChannel) DestinationKeys() []string { return []string{"webhook"} }
 
 func (weComChannel) Validate(cfg map[string]any) error {
-	hook := cfgString(cfg, "webhook")
-	if hook == "" {
-		return errors.New("missing Webhook address")
-	}
-	if err := validateHTTPURL(hook); err != nil {
-		return fmt.Errorf("invalid Webhook address: %w", err)
-	}
-	return nil
+	return validateWebhookAddress(cfg)
 }
 
 func (c weComChannel) Send(ctx context.Context, cfg map[string]any, m Message) (int, error) {

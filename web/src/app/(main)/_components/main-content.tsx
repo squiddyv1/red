@@ -9,6 +9,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { useCurrentUser } from "@/hooks/use-current-user";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { type NavMainItem, sidebarItems } from "@/navigation/sidebar/sidebar-items";
 
 import { AccountSwitcher } from "./sidebar/account-switcher";
 import { LayoutControls } from "./sidebar/layout-controls";
@@ -30,6 +31,44 @@ function isFullBleed(pathname: string) {
   return normalized.startsWith("/function/tasks/");
 }
 
+// Resolves the sidebar entry that matches the current path so the top bar can
+// show where you are (group label + page title) instead of a bare trigger.
+function navEntries(item: NavMainItem): { title: string; url: string }[] {
+  if (item.subItems?.length) {
+    return item.subItems.map((sub) => ({ title: sub.title, url: sub.url }));
+  }
+  if ("url" in item) {
+    return [{ title: item.title, url: item.url }];
+  }
+  return [];
+}
+
+function findPageContext(pathname: string): { group: string | null; title: string } | null {
+  const decoded = (() => {
+    try {
+      return decodeURIComponent(pathname);
+    } catch {
+      return pathname;
+    }
+  })();
+  const path = decoded.replace(/\/+$/, "") || "/";
+
+  let match: { group: string | null; title: string; url: string } | null = null;
+  for (const group of sidebarItems) {
+    for (const item of group.items) {
+      for (const entry of navEntries(item)) {
+        const url = entry.url.replace(/\/+$/, "");
+        if (path !== url && !path.startsWith(`${url}/`)) continue;
+        if (!match || url.length > match.url.length) {
+          match = { group: group.label ?? null, title: entry.title, url };
+        }
+      }
+    }
+  }
+
+  return match ? { group: match.group, title: match.title } : null;
+}
+
 export function MainContent({ children }: { children: ReactNode }) {
   const currentUser = useCurrentUser();
   const pathname = usePathname();
@@ -46,26 +85,43 @@ export function MainContent({ children }: { children: ReactNode }) {
     return <>{children}</>;
   }
 
+  const context = findPageContext(pathname);
+
   return (
     <>
       <header
         className={cn(
-          "flex h-12 shrink-0 items-center gap-2 border-b transition-[width,height] ease-linear group-has-data-[collapsible=icon]/sidebar-wrapper:h-12",
-          "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:overflow-hidden [html[data-navbar-style=sticky]_&]:rounded-t-[inherit] [html[data-navbar-style=sticky]_&]:bg-background/50 [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
+          "flex h-16 shrink-0 items-center gap-2 border-border/80 border-b transition-[width,height] ease-linear",
+          "[html[data-navbar-style=sticky]_&]:sticky [html[data-navbar-style=sticky]_&]:top-0 [html[data-navbar-style=sticky]_&]:z-50 [html[data-navbar-style=sticky]_&]:bg-background/85 [html[data-navbar-style=sticky]_&]:backdrop-blur-md",
         )}
       >
-        <div className="flex w-full items-center justify-between px-4 lg:px-6">
-          <div className="flex items-center gap-1 lg:gap-2">
+        <div className="flex w-full items-center justify-between gap-3 px-4 lg:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-1">
             <SidebarTrigger className="-ml-1" />
             <Separator
               orientation="vertical"
-              className="mx-2 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center"
+              className="mx-2 hidden data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center sm:block"
             />
-            <SearchDialog />
+            {context && (
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                {context.group && <span className="hidden shrink-0 text-muted-foreground text-xs sm:inline">{context.group}</span>}
+                {context.group && (
+                  <span className="hidden shrink-0 text-muted-foreground/50 text-xs sm:inline" aria-hidden="true">
+                    /
+                  </span>
+                )}
+                <span data-slot="page-title" className="min-w-0 flex-1 truncate font-medium text-foreground text-sm">
+                  {context.title}
+                </span>
+              </div>
+            )}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <SearchDialog />
             {version && (
-              <span className="font-medium text-muted-foreground text-xs tabular-nums">Version · {version}</span>
+              <span className="mr-1 hidden font-medium text-[11px] text-muted-foreground tabular-nums sm:inline">
+                Version · {version}
+              </span>
             )}
             <LayoutControls />
             <ThemeSwitcher />

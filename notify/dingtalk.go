@@ -40,14 +40,7 @@ func (dingTalkChannel) SecretKeys() []string { return []string{"webhook", "secre
 func (dingTalkChannel) DestinationKeys() []string { return []string{"webhook"} }
 
 func (dingTalkChannel) Validate(cfg map[string]any) error {
-	hook := cfgString(cfg, "webhook")
-	if hook == "" {
-		return errors.New("missing Webhook address")
-	}
-	if err := validateHTTPURL(hook); err != nil {
-		return fmt.Errorf("invalid Webhook address: %w", err)
-	}
-	return nil
+	return validateWebhookAddress(cfg)
 }
 
 // Send delivers one message. With a backlink and a single item it uses

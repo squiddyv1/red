@@ -128,7 +128,9 @@ func htmlItem(it Item, full bool) string {
 // htmlEscape escapes HTML text content. Vulnerability titles and summaries come
 // from the tested target and model output — untrusted content. Not escaping them
 // amounts to allowing arbitrary HTML (including external images) to be injected
-// into the email.
+// into the email. The same three entities are the complete escape set for
+// Telegram's HTML parse mode, where existing entities must likewise be
+// double-escaped so the raw characters are displayed.
 func htmlEscape(s string) string {
 	s = strings.ReplaceAll(s, "&", "&amp;")
 	s = strings.ReplaceAll(s, "<", "&lt;")
