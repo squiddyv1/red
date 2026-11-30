@@ -62,6 +62,10 @@ type Client struct {
 	url     string
 	headers map[string]string
 	http    *http.Client
+	// postHTTP is the legacy SSE JSON-RPC POST client. The stream GET needs an
+	// unbounded client; its POSTs must keep the same per-request timeout as the
+	// Streamable HTTP transport, so they do not share c.http.
+	postHTTP *http.Client
 
 	mu        sync.Mutex
 	nextID    int
@@ -86,14 +90,21 @@ type Client struct {
 }
 
 // newHTTPClient builds the transport client. timeout == 0 leaves requests
-// unbounded: the legacy SSE stream needs that, and its JSON-RPC POSTs share the
-// same client (bug B8, deliberately unchanged here).
+// unbounded, which only the legacy SSE stream GET needs.
 func newHTTPClient(insecure bool, timeout time.Duration) *http.Client {
 	hc := &http.Client{Timeout: timeout}
 	if insecure {
 		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
 	}
 	return hc
+}
+
+// requestTimeout resolves a server's timeout_seconds: 0 means the 120s default.
+func requestTimeout(timeoutSeconds int) time.Duration {
+	if timeoutSeconds > 0 {
+		return time.Duration(timeoutSeconds) * time.Second
+	}
+	return 120 * time.Second
 }
 
 func normalizeHeaders(headers map[string]string) (map[string]string, error) {
@@ -120,10 +131,7 @@ func New(ctx context.Context, server, url string, headers map[string]string, ins
 	if err != nil {
 		return nil, err
 	}
-	timeout := 120 * time.Second
-	if timeoutSeconds > 0 {
-		timeout = time.Duration(timeoutSeconds) * time.Second
-	}
+	timeout := requestTimeout(timeoutSeconds)
 	hc := newHTTPClient(insecure, timeout)
 	c := &Client{
 		server:   server,
@@ -149,6 +157,7 @@ func NewSSE(ctx context.Context, server, sseURL string, headers map[string]strin
 		return nil, err
 	}
 	hc := newHTTPClient(insecure, 0) // the SSE stream is intentionally long-lived.
+	postHTTP := newHTTPClient(insecure, requestTimeout(timeoutSeconds))
 	streamCtx, cancel := context.WithCancel(context.Background())
 	req, err := http.NewRequestWithContext(streamCtx, http.MethodGet, sseURL, nil)
 	if err != nil {
@@ -181,6 +190,7 @@ func NewSSE(ctx context.Context, server, sseURL string, headers map[string]strin
 		url:          sseURL,
 		headers:      cleanHeaders,
 		http:         hc,
+		postHTTP:     postHTTP,
 		legacySSE:    true,
 		messageURL:   endpoint,
 		streamBody:   resp.Body,
@@ -561,6 +571,8 @@ func (c *Client) roundTrip(ctx context.Context, body rpcRequest, expectResp bool
 
 // legacyRoundTrip posts to the endpoint announced by GET /sse. The HTTP POST
 // only acknowledges receipt; the JSON-RPC response arrives on the SSE stream.
+// postHTTP carries the per-request timeout, so a server that never answers the
+// POST cannot block the call past it.
 func (c *Client) legacyRoundTrip(ctx context.Context, body rpcRequest, expectResp bool) (*rpcResponse, error) {
 	// Serializing calls keeps the first implementation deterministic while the
 	// shared SSE reader still handles asynchronous delivery.
@@ -585,7 +597,7 @@ func (c *Client) legacyRoundTrip(ctx context.Context, body rpcRequest, expectRes
 	}
 	req.Header.Set("Accept", "application/json")
 	c.applyHeaders(req)
-	resp, err := c.http.Do(req)
+	resp, err := c.postHTTP.Do(req)
 	if err != nil {
 		return nil, err
 	}
