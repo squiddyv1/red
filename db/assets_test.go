@@ -3,6 +3,9 @@ package db
 import (
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"slices"
 	"strings"
 	"testing"
@@ -1125,4 +1128,80 @@ func TestQueryDSLInScopeMembership(t *testing.T) {
 	if !sawOut {
 		t.Fatalf("taskID<=0 should fall back to global and include out-of-scope asset %d", outIDs[0])
 	}
+}
+
+// TestAssetSelectColsMatchScanArity guards the wide asset SELECT: assetSelectCols
+// and the rows.Scan destination list in scanAssets must stay in lockstep, or a
+// column added to only one of them shifts every following value into the wrong
+// struct field without an error.
+func TestAssetSelectColsMatchScanArity(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "assets_query.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse assets_query.go: %v", err)
+	}
+	var columns, destinations int
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch n := n.(type) {
+		case *ast.ValueSpec:
+			for i, name := range n.Names {
+				if name.Name != "assetSelectCols" || i >= len(n.Values) {
+					continue
+				}
+				lit, ok := n.Values[i].(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					t.Fatalf("assetSelectCols is not a string literal")
+				}
+				columns = countSelectColumns(strings.Trim(lit.Value, "`"))
+			}
+		case *ast.FuncDecl:
+			if n.Name.Name != "scanAssets" || n.Body == nil {
+				return true
+			}
+			ast.Inspect(n.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				sel, ok := call.Fun.(*ast.SelectorExpr)
+				if ok && sel.Sel.Name == "Scan" {
+					destinations = len(call.Args)
+					return false
+				}
+				return true
+			})
+			return false
+		}
+		return true
+	})
+	if columns == 0 || destinations == 0 {
+		t.Fatalf("failed to inspect assetSelectCols (%d cols) / scanAssets (%d destinations)", columns, destinations)
+	}
+	if columns != destinations {
+		t.Fatalf("assetSelectCols selects %d columns but scanAssets scans %d destinations", columns, destinations)
+	}
+}
+
+// countSelectColumns counts the top-level comma-separated expressions in a SQL
+// SELECT column list, ignoring commas inside function calls or string literals.
+func countSelectColumns(sql string) int {
+	s := strings.TrimPrefix(sql, "SELECT ")
+	if i := strings.Index(s, "FROM "); i >= 0 {
+		s = s[:i]
+	}
+	n, depth := 1, 0
+	inString := false
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\'':
+			inString = !inString
+		case inString:
+		case c == '(':
+			depth++
+		case c == ')':
+			depth--
+		case c == ',' && depth == 0:
+			n++
+		}
+	}
+	return n
 }

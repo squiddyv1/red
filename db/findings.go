@@ -484,15 +484,13 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 	var q string
 	var args []any
 	if len(ids) > 0 {
-		ph := make([]string, len(ids))
-		for i, id := range ids {
-			ph[i] = fmt.Sprintf("$%d", i+1)
+		for _, id := range ids {
 			args = append(args, id)
 		}
 		q = `SELECT ` + cols + `
 			FROM findings f
 			LEFT JOIN tasks t ON f.task_id = t.id
-			WHERE f.id IN (` + strings.Join(ph, ",") + `)
+			WHERE f.id IN (` + inPlaceholders(1, len(ids)) + `)
 			` + order
 	} else {
 		scoped, err := d.applyAssetScope(f)

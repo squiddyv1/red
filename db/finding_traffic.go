@@ -429,19 +429,17 @@ func (d *DB) FindingIDByNodeID(nodeID int64) (id int64, err error) {
 func (s *ExplorationStore) PopulateFindingTrafficIDs(nodes []*Node) error {
 	byID := map[int64]*Node{}
 	var args []any
-	var placeholders []string
 	for _, n := range nodes {
 		if n == nil || n.Kind != KindFinding || byID[n.ID] != nil {
 			continue
 		}
 		byID[n.ID] = n
 		args = append(args, n.ID)
-		placeholders = append(placeholders, fmt.Sprintf("$%d", len(args)))
 	}
 	if len(args) == 0 {
 		return nil
 	}
-	rows, err := s.db.Query(`SELECT f.id,f.node_id,(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id) FROM findings f WHERE f.node_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+	rows, err := s.db.Query(`SELECT f.id,f.node_id,(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=f.id) FROM findings f WHERE f.node_id IN (`+inPlaceholders(1, len(args))+`)`, args...)
 	if err != nil {
 		return err
 	}

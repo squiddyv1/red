@@ -199,13 +199,11 @@ func (s *AssetStore) DeleteByIDs(ids []int64) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	placeholders := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+1)
 		args[i] = id
 	}
-	res, err := s.db.Exec("DELETE FROM assets WHERE id IN ("+strings.Join(placeholders, ",")+")", args...)
+	res, err := s.db.Exec("DELETE FROM assets WHERE id IN ("+inPlaceholders(1, len(ids))+")", args...)
 	if err != nil {
 		return 0, err
 	}

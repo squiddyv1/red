@@ -180,12 +180,11 @@ func (s *ExplorationStore) NodesPage(f NodeFilter, page, size int) ([]*Node, int
 		if len(values) == 0 {
 			return
 		}
-		marks := make([]string, 0, len(values))
+		marks := inPlaceholders(len(args)+1, len(values))
 		for _, v := range values {
 			args = append(args, v)
-			marks = append(marks, "$"+fmt.Sprint(len(args)))
 		}
-		conds = append(conds, column+" IN ("+strings.Join(marks, ",")+")")
+		conds = append(conds, column+" IN ("+marks+")")
 	}
 	addIn("kind", f.Kinds)
 	addIn("state", f.States)
@@ -237,13 +236,11 @@ func (s *ExplorationStore) NodesByIDs(ids []int64) ([]*Node, error) {
 	}
 	args := make([]any, 0, len(ids)+1)
 	args = append(args, s.expID)
-	marks := make([]string, 0, len(ids))
 	for _, id := range ids {
 		args = append(args, id)
-		marks = append(marks, "$"+fmt.Sprint(len(args)))
 	}
 	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
-WHERE exploration_id=$1 AND id IN (`+strings.Join(marks, ",")+`) ORDER BY id`, args...)
+WHERE exploration_id=$1 AND id IN (`+inPlaceholders(2, len(ids))+`) ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -259,12 +256,10 @@ func (s *ExplorationStore) EdgesTouching(ids []int64) ([]Edge, error) {
 	}
 	args := make([]any, 0, len(ids)+1)
 	args = append(args, s.expID)
-	marks := make([]string, 0, len(ids))
 	for _, id := range ids {
 		args = append(args, id)
-		marks = append(marks, "$"+fmt.Sprint(len(args)))
 	}
-	list := strings.Join(marks, ",")
+	list := inPlaceholders(2, len(ids))
 	rows, err := s.db.Query(`SELECT src_id, rel, dst_id FROM exploration_edges
 WHERE exploration_id=$1 AND (src_id IN (`+list+`) OR dst_id IN (`+list+`))`, args...)
 	if err != nil {

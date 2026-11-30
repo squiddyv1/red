@@ -613,13 +613,11 @@ func (s *AssetStore) GetByIDsInScope(taskID int64, ids []int64) ([]*Asset, error
 	}
 	args := make([]any, 0, len(ids)+1)
 	args = append(args, taskID) // $1 reserved for scopeTargetCTE
-	placeholders := make([]string, len(ids))
-	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+2)
+	for _, id := range ids {
 		args = append(args, id)
 	}
 	q := `WITH ` + scopeTargetCTE + ` ` + assetSelectCols +
-		" WHERE id IN (" + strings.Join(placeholders, ",") + ")" +
+		" WHERE id IN (" + inPlaceholders(2, len(ids)) + ")" +
 		" AND id IN (SELECT id FROM target) ORDER BY last_seen DESC, id DESC"
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
