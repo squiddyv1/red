@@ -130,8 +130,11 @@ func (s *Server) notifyMeta(w http.ResponseWriter, r *http.Request) {
 			"secret_keys":          ch.SecretKeys(),
 		})
 	}
-	baseURL, _, _ := pg.GetSetting(settingNotifyPublicBaseURL)
-	digest, _, _ := pg.GetSetting(settingNotifyDigestMinutes)
+	baseURL := notifyBaseURL(pg, false)
+	// Raw string on purpose: /api/notify/meta echoes the stored value, while
+	// /api/settings parses the same setting into an int. The endpoints have always
+	// disagreed on the JSON type of digest_interval_min; see ticket 07 / S10.
+	digest := readNotifySetting(pg, settingNotifyDigestMinutes).value
 	stats, err := pg.NotificationStatsSnapshot(r.Context())
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -181,6 +184,67 @@ type notifyChannelRequest struct {
 	RatePerMin *int           `json:"rate_per_min"`
 }
 
+// The validation blocks below are shared by notifyCreateChannel and
+// notifyUpdateChannel. They are separate helpers rather than one combined call
+// because the two handlers do not run the blocks in the same order: create checks
+// the name before the config, update validates the (merged) config before the
+// name. Keeping the blocks callable individually lets each handler preserve its
+// historical order — which decides which error a request with several problems
+// receives. Messages and status codes are part of the API contract; see ticket 07
+// and server/notify_channel_validation_test.go.
+
+// validateNotifyChannelKind reports the error for an unknown channel type.
+func validateNotifyChannelKind(kind string) error {
+	if notify.ValidKind(kind) {
+		return nil
+	}
+	return fmt.Errorf("invalid channel type, available: %s", strings.Join(notify.Kinds(), " / "))
+}
+
+// notifyChannelName trims and validates a submitted name. emptyMsg is a parameter
+// because create has always said "is required" and update "must not be empty".
+func notifyChannelName(raw, emptyMsg string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if name == "" {
+		return "", errors.New(emptyMsg)
+	}
+	return name, nil
+}
+
+// applyChannelDeliverySettings validates and applies mode, rate_per_min and filter,
+// in that order. Both handlers run exactly these three blocks after their own
+// kind/name/config handling, so they share one helper.
+//
+// rate_per_min 0 means "no rate limit" and is stored as 0; only a missing field
+// falls back to the channel default, and that decision is the caller's because
+// only the request body can tell the two apart. The db layer must not treat 0 as
+// unspecified, or the no-rate-limit configuration would be unreachable.
+func applyChannelDeliverySettings(ch *db.NotificationChannel, mode *string, ratePerMin *int, filter *notify.Filter) error {
+	if mode != nil {
+		if !db.ValidNotifyMode(*mode) {
+			return errors.New("invalid delivery mode, available: realtime / digest")
+		}
+		ch.Mode = *mode
+	}
+	if ratePerMin != nil {
+		if *ratePerMin < 0 {
+			return errors.New("rate limit must not be negative")
+		}
+		ch.RatePerMin = *ratePerMin
+	}
+	if filter != nil {
+		// Validate restricted-value filter fields (e.g. min_severity) on write. See
+		// notify.Filter.Validate: a typo in the threshold would silently disable the
+		// filter into delivering everything, so it must be blocked at the entry point.
+		if err := filter.Validate(); err != nil {
+			return err
+		}
+		raw, _ := json.Marshal(filter)
+		ch.Filter = raw
+	}
+	return nil
+}
+
 func (s *Server) notifyCreateChannel(w http.ResponseWriter, r *http.Request) {
 	pg := s.pg(w)
 	if pg == nil {
@@ -191,66 +255,38 @@ func (s *Server) notifyCreateChannel(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "request body is not valid JSON: "+err.Error())
 		return
 	}
-	if req.Kind == nil || !notify.ValidKind(*req.Kind) {
-		writeErr(w, 400, fmt.Sprintf("invalid channel type, available: %s", strings.Join(notify.Kinds(), " / ")))
+	kind := ""
+	if req.Kind != nil {
+		kind = *req.Kind
+	}
+	if err := validateNotifyChannelKind(kind); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	name := ""
 	if req.Name != nil {
-		name = strings.TrimSpace(*req.Name)
+		name = *req.Name
 	}
-	if name == "" {
-		writeErr(w, 400, "channel name is required")
+	name, err := notifyChannelName(name, "channel name is required")
+	if err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
-	channel, _ := notify.Get(*req.Kind)
+	channel, _ := notify.Get(kind)
 	if err := channel.Validate(req.Config); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
 	ch := &db.NotificationChannel{
 		Name:       name,
-		Kind:       *req.Kind,
+		Kind:       kind,
 		Enabled:    req.Enabled,
 		Mode:       db.NotifyModeRealtime,
 		RatePerMin: channel.DefaultRatePerMin(),
 	}
-	if req.Mode != nil {
-		if !db.ValidNotifyMode(*req.Mode) {
-			writeErr(w, 400, "invalid delivery mode, available: realtime / digest")
-			return
-		}
-		ch.Mode = *req.Mode
-	}
-	if req.RatePerMin != nil {
-		// Use the explicitly given value as-is — including 0, which means
-		// "no rate limit" and is a valid configuration.
-		if *req.RatePerMin < 0 {
-			writeErr(w, 400, "rate limit must not be negative")
-			return
-		}
-		ch.RatePerMin = *req.RatePerMin
-	}
-	// Only apply the channel default when the field is absent. The default must be
-	// decided here rather than in the db layer: only the request body can
-	// distinguish "this field was not sent" from "explicitly sent 0", and the two
-	// mean entirely different things (former = use default, latter = no rate
-	// limit). If the db layer also treated 0 as unspecified, the no-rate-limit
-	// configuration would be unreachable.
-	if req.RatePerMin == nil {
-		ch.RatePerMin = channel.DefaultRatePerMin()
-	}
-	if req.Filter != nil {
-		// Validate restricted-value filter fields (e.g. min_severity) on write. See
-		// notify.Filter.Validate for details: a typo in the threshold would
-		// silently disable the filter into delivering everything, so it must be
-		// blocked at the entry point.
-		if err := req.Filter.Validate(); err != nil {
-			writeErr(w, 400, err.Error())
-			return
-		}
-		raw, _ := json.Marshal(req.Filter)
-		ch.Filter = raw
+	if err := applyChannelDeliverySettings(ch, req.Mode, req.RatePerMin, req.Filter); err != nil {
+		writeErr(w, 400, err.Error())
+		return
 	}
 	rawCfg, _ := json.Marshal(req.Config)
 	ch.Config = rawCfg
@@ -287,8 +323,8 @@ func (s *Server) notifyUpdateChannel(w http.ResponseWriter, r *http.Request) {
 	// fields is replaced and cannot be merged with the old config.
 	kind := current.Kind
 	if req.Kind != nil {
-		if !notify.ValidKind(*req.Kind) {
-			writeErr(w, 400, fmt.Sprintf("invalid channel type, available: %s", strings.Join(notify.Kinds(), " / ")))
+		if err := validateNotifyChannelKind(*req.Kind); err != nil {
+			writeErr(w, 400, err.Error())
 			return
 		}
 		kind = *req.Kind
@@ -330,35 +366,19 @@ func (s *Server) notifyUpdateChannel(w http.ResponseWriter, r *http.Request) {
 		RatePerMin: current.RatePerMin,
 	}
 	if req.Name != nil {
-		if ch.Name = strings.TrimSpace(*req.Name); ch.Name == "" {
-			writeErr(w, 400, "channel name must not be empty")
+		name, err := notifyChannelName(*req.Name, "channel name must not be empty")
+		if err != nil {
+			writeErr(w, 400, err.Error())
 			return
 		}
+		ch.Name = name
 	}
 	if req.Enabled != nil {
 		ch.Enabled = req.Enabled
 	}
-	if req.Mode != nil {
-		if !db.ValidNotifyMode(*req.Mode) {
-			writeErr(w, 400, "invalid delivery mode, available: realtime / digest")
-			return
-		}
-		ch.Mode = *req.Mode
-	}
-	if req.RatePerMin != nil {
-		if *req.RatePerMin < 0 {
-			writeErr(w, 400, "rate limit must not be negative")
-			return
-		}
-		ch.RatePerMin = *req.RatePerMin
-	}
-	if req.Filter != nil {
-		if err := req.Filter.Validate(); err != nil {
-			writeErr(w, 400, err.Error())
-			return
-		}
-		raw, _ := json.Marshal(req.Filter)
-		ch.Filter = raw
+	if err := applyChannelDeliverySettings(ch, req.Mode, req.RatePerMin, req.Filter); err != nil {
+		writeErr(w, 400, err.Error())
+		return
 	}
 
 	// Going through SetNotificationChannelEnabled instead of the plain
@@ -478,10 +498,10 @@ func notifyTestMessage(baseURL string) notify.Message {
 	}
 }
 
-// notifierBaseURL reads the external address used for back-links.
+// notifierBaseURL reads the external address used for back-links, without
+// trailing slashes.
 func (s *Server) notifierBaseURL(pg *db.DB) string {
-	v, _, _ := pg.GetSetting(settingNotifyPublicBaseURL)
-	return trimTrailingSlash(v)
+	return notifyBaseURL(pg, true)
 }
 
 func (s *Server) notifyListDeliveries(w http.ResponseWriter, r *http.Request) {

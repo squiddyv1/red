@@ -54,24 +54,17 @@ func (s *Server) settingsPayload() map[string]any {
 	}
 }
 
-// notifyPublicBaseURL reads the external address used in push backlinks.
+// notifyPublicBaseURL reads the external address used in push backlinks. The raw
+// stored value is echoed untouched, trailing slash included; see notifyBaseURL.
 func notifyPublicBaseURL(pg *db.DB) string {
-	v, _, _ := pg.GetSetting(settingNotifyPublicBaseURL)
-	return v
+	return notifyBaseURL(pg, false)
 }
 
 // notifyDigestIntervalMin reads the digest interval (minutes), falling back to the default when invalid or unset.
 // Echo the default instead of an empty string so the UI can fill the effective value into the input.
+// Parsing is strict here (the whole value must be an integer), see notifyDigestMinutes.
 func notifyDigestIntervalMin(pg *db.DB) int {
-	v, ok, _ := pg.GetSetting(settingNotifyDigestMinutes)
-	if !ok {
-		return notifyDefaultDigestMinutes
-	}
-	n, err := strconv.Atoi(strings.TrimSpace(v))
-	if err != nil || n <= 0 {
-		return notifyDefaultDigestMinutes
-	}
-	return n
+	return notifyDigestMinutes(pg, true)
 }
 
 // pgDetectPython re-runs interpreter detection, stores + returns it.
