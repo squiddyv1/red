@@ -10,6 +10,8 @@ import (
 
 const findingIDGuidance = "\n\n**Finding ID conventions**: finding_id is the standalone vulnerability record ID; finding_node_id is the exploration node ID. The id returned by list_findings / list_task_findings / node_detail / get_task_node_detail remains the exploration node ID; read the standalone ID from the finding_id in the same response. get_finding_traffic / bind_finding_traffic use the standalone finding_id. The legacy update_finding_report's finding_id parameter still takes finding_node_id. Do not feed the number on the first line of report_finding to the evidence tools, and do not guess other numbers after an ID error."
 
+const findingDuplicateGuidance = "\nIf the result contains `duplicate_review`, the server flagged a likely duplicate for operator review; do not create another copy or re-report it. Continue the evidence/report work and leave the decision to the operator."
+
 // The server supplies the persisted setting. A missing setting/host is off.
 // Consulted at assembly and again on writes so an already-running session
 // cannot keep binding after the user switches the feature off.
@@ -39,7 +41,11 @@ func findingWorkflowTools(agentKey string, tools []actool.CoreTool) ([]actool.Co
 				var schema map[string]any
 				if json.Unmarshal(raw, &schema) == nil {
 					stripTrafficParameters(schema)
-					tool = DecorateTool(tool, tool.Description(), schema)
+					description := tool.Description()
+					if tool.Name() == "report_finding" {
+						description += findingDuplicateGuidance
+					}
+					tool = DecorateTool(tool, description, schema)
 				}
 			}
 			out = append(out, tool)
@@ -53,7 +59,7 @@ func findingWorkflowTools(agentKey string, tools []actool.CoreTool) ([]actool.Co
 		note := ""
 		switch tool.Name() {
 		case "report_finding":
-			note = "\nThe report agent checks the evidence after the finding is stored; keep verification commands, key output, and real traffic IDs with their purpose in the evidence. Optional immediate binding: traffic_refs / evidence_hint_id (invalid values fail the whole report). For TCP/no-capture, omit them."
+			note = "\nThe report agent checks the evidence after the finding is stored; keep verification commands, key output, and real traffic IDs with their purpose in the evidence. Optional immediate binding: traffic_refs / evidence_hint_id (invalid values fail the whole report). For TCP/no-capture, omit them." + findingDuplicateGuidance
 		case "add_hint", "add_task_hint":
 			note = "\nWhen handing off a confirmed vulnerability, carry its verified traffic IDs, purpose, and order in traffic_refs; never pass unverified candidates as evidence."
 		case "get_finding_traffic", "bind_finding_traffic":

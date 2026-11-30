@@ -2,8 +2,9 @@
 
 import * as React from "react";
 
-import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon, TerminalIcon } from "lucide-react";
+import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon } from "lucide-react";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -125,15 +126,17 @@ export default function CommandsPage() {
   const rangeEnd = page * size + commands.length;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <TerminalIcon className="h-5 w-5 text-muted-foreground" />
-          <h1 className="text-xl font-semibold tracking-tight">Tool executions</h1>
-          <Badge variant="secondary">{total}</Badge>
-        </div>
-      </div>
+    <div className="flex h-[calc(100dvh-6rem)] w-full min-w-0 flex-col gap-4 md:h-[calc(100dvh-7rem)]">
+      <PageHeader
+        title={
+          <span className="flex min-w-0 flex-wrap items-center gap-2">
+            Tool executions
+            <Badge variant="secondary" className="font-normal tabular-nums">
+              {total}
+            </Badge>
+          </span>
+        }
+      />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -170,7 +173,7 @@ export default function CommandsPage() {
           Stats
         </Button>
 
-        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+        <div data-testid="pagination" className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
           <span className="tabular-nums">
             {rangeStart}–{rangeEnd} / {total}
           </span>
@@ -199,9 +202,9 @@ export default function CommandsPage() {
       </div>
 
       {/* History table */}
-      <div className="flex h-[calc(100vh-13rem)] min-h-0 flex-col">
+      <div className="flex min-h-0 flex-1 flex-col">
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div data-testid="page-scroller" className="min-h-0 flex-1 overflow-auto">
             <Table>
               <TableHeader className="sticky top-0 z-10 bg-card">
                 <TableRow>
@@ -309,7 +312,9 @@ export default function CommandsPage() {
                     <div className="flex items-center gap-2">
                       <span className="truncate font-mono text-xs font-medium">{s.tool}</span>
                       {s.errors > 0 && (
-                        <span className="text-[11px] tabular-nums text-red-600 dark:text-red-400">Failed {s.errors}</span>
+                        <span className="text-[11px] tabular-nums text-red-600 dark:text-red-400">
+                          Failed {s.errors}
+                        </span>
                       )}
                     </div>
                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">

@@ -5,6 +5,7 @@ import * as React from "react";
 import { AlertCircleIcon, CheckCircle2Icon, DownloadIcon, PlugZapIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,11 +36,8 @@ const ASSET_TYPES: { key: string; label: string }[] = [
 
 export default function AssetSyncPage() {
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-4">
-        <h1 className="font-semibold text-xl">Asset sync</h1>
-        <p className="text-muted-foreground text-sm">Sync assets into the store from external data sources</p>
-      </div>
+    <div className="flex w-full min-w-0 flex-col gap-4 md:gap-6">
+      <PageHeader title="Asset sync" description="Sync assets into the store from external data sources" />
       <Tabs defaultValue="scopesentry">
         <TabsList>
           <TabsTrigger value="scopesentry">ScopeSentry</TabsTrigger>
@@ -163,7 +161,9 @@ function DataSourceCard({
               </p>
             )}
             {status.configured && !status.enabled && (
-              <p className="text-amber-600 text-sm dark:text-amber-500">The data source is configured but not enabled; it will be enabled automatically on save.</p>
+              <p className="text-amber-600 text-sm dark:text-amber-500">
+                The data source is configured but not enabled; it will be enabled automatically on save.
+              </p>
             )}
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1.5">
@@ -403,7 +403,7 @@ function SyncWorkbench() {
         </div>
 
         {/* List */}
-        <div className="rounded-md border">
+        <div className="overflow-hidden rounded-[18px] border border-border bg-card">
           <Table>
             <TableHeader>
               <TableRow>
@@ -455,7 +455,7 @@ function SyncResult({ result }: { result: Awaited<ReturnType<typeof api.ssSync>>
   const synced = result.synced ?? {};
   const labels: Record<string, string> = { subdomain: "Subdomain", service: "Service", app: "App", ip: "IP" };
   return (
-    <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
+    <div className="space-y-2 rounded-[12px] border border-border bg-muted/40 p-3 text-sm">
       <div className="flex flex-wrap gap-3">
         {Object.entries(synced).map(([k, v]) => (
           <Badge key={k} variant="secondary">

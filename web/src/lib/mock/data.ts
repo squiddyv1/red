@@ -726,7 +726,7 @@ export const findings: Finding[] = [
   {
     id: "f-12",
     assets: [assetRef(4)],
-    vulnclass: "Deserialization RCE",
+    vulnclass: "Remote Code Execution",
     name: "Fastjson deserialization remote command execution on the shop mall",
     severity: "critical",
     status: "confirmed",
@@ -770,7 +770,8 @@ export const findings: Finding[] = [
   {
     id: "f-15",
     assets: [assetRef(26)],
-    vulnclass: "Unauthenticated RCE",
+    vulnclass: "Remote Code Execution",
+    name: "Unauthenticated command execution on the internal Jenkins Script Console",
     severity: "high",
     status: "pending",
     summary: "Unauthenticated Script Console remote command execution on the internal Jenkins",

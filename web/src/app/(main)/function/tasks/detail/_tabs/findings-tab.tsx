@@ -7,6 +7,7 @@ import Link from "next/link";
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpRightIcon, ChevronRightIcon, ShieldCheckIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { FindingDuplicateReviews } from "@/components/finding-duplicate-reviews";
 import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -52,16 +53,16 @@ function Row({
   const [open, setOpen] = React.useState(false);
   return (
     <div className="border-b last:border-b-0">
-      <div className="flex w-full items-center gap-3 px-4 py-3 text-sm hover:bg-accent/40">
+      <div className="flex w-full min-w-0 items-center gap-2 px-4 py-3 text-sm hover:bg-accent/40 sm:gap-3">
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          className="flex min-w-0 flex-1 items-center gap-2 text-left sm:gap-3"
         >
           <ChevronRightIcon
             className={cn("size-4 shrink-0 text-muted-foreground transition-transform", open && "rotate-90")}
           />
-          <StatusBadge domain="severity" value={f.severity} dot />
+          <StatusBadge domain="severity" value={f.severity} dot className="shrink-0" />
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate font-medium">{findingLabel(f)}</span>
@@ -74,7 +75,9 @@ function Row({
             <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
           </div>
         </button>
-        <Badge variant="outline">Traffic evidence {f.traffic_count ?? 0}</Badge>
+        <Badge variant="outline" className="hidden sm:inline-flex">
+          Traffic evidence {f.traffic_count ?? 0}
+        </Badge>
         {f.assets && f.assets.length > 0 && (
           <div className="hidden shrink-0 flex-wrap justify-end gap-1 sm:flex">
             {f.assets.slice(0, 2).map((a) => (
@@ -119,15 +122,19 @@ function Row({
             }
             className="text-muted-foreground hover:text-primary inline-flex shrink-0 items-center gap-0.5 text-xs"
             title="View vulnerability details"
+            aria-label="View vulnerability details"
           >
-            Details
+            <span className="hidden sm:inline">Details</span>
             <ArrowUpRightIcon className="size-3" />
           </Link>
         )}
       </div>
       {open && (
         <div className="bg-muted/30 px-4 pb-4 pl-11">
-          <div className="mb-1 text-xs font-medium text-muted-foreground">Evidence / PoC</div>
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 text-xs font-medium text-muted-foreground">
+            <span>Evidence / PoC</span>
+            <span className="font-normal sm:hidden">Traffic evidence {f.traffic_count ?? 0}</span>
+          </div>
           <pre className="overflow-auto rounded-md border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
             {f.evidence}
           </pre>
@@ -139,6 +146,9 @@ function Row({
 
 export function FindingsTab({ taskId }: { taskId: string }) {
   const [findings, setFindings] = React.useState<Finding[]>([]);
+  const requestSeq = React.useRef(0);
+  const currentTaskRef = React.useRef(taskId);
+  currentTaskRef.current = taskId;
   const [sortPreference, setSortPreference] = useStoredSortPreference(
     FINDING_SORT_PREFERENCE_KEY,
     FINDING_SORT_FIELDS,
@@ -146,25 +156,26 @@ export function FindingsTab({ taskId }: { taskId: string }) {
     "desc",
   );
 
+  const loadFindings = React.useCallback(async () => {
+    const request = ++requestSeq.current;
+    const requestedTask = taskId;
+    try {
+      const rows = await api.findings(requestedTask);
+      if (request !== requestSeq.current || requestedTask !== currentTaskRef.current) return;
+      setFindings(rows);
+    } catch {
+      // Keep the last successful snapshot during transient refresh failures.
+    }
+  }, [taskId]);
+
   React.useEffect(() => {
-    let active = true;
-    const load = () => {
-      api
-        .findings(taskId)
-        .then((fs) => {
-          if (active) setFindings(fs);
-        })
-        .catch(() => {
-          // Keep the last successful snapshot during transient refresh failures.
-        });
-    };
-    load();
-    const t = setInterval(load, 3000);
+    void loadFindings();
+    const t = setInterval(() => void loadFindings(), 3000);
     return () => {
-      active = false;
+      requestSeq.current++;
       clearInterval(t);
     };
-  }, [taskId]);
+  }, [loadFindings]);
 
   const onStatus = React.useCallback(async (f: Finding, next: FindingStatus) => {
     if (f.inherited || !f.finding_id || next === f.status) return;
@@ -188,43 +199,46 @@ export function FindingsTab({ taskId }: { taskId: string }) {
     });
 
   return (
-    <Card className="overflow-hidden py-0">
-      <CardContent className="px-0">
-        <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1">Vulnerabilities</span>
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 outline-none focus-visible:underline"
-            aria-label={`Discovery time currently ${sortPreference.direction === "asc" ? "ascending" : "descending"}, click to toggle sort direction`}
-            onClick={() =>
-              setSortPreference((current) => ({
-                field: "time",
-                direction: current.direction === "asc" ? "desc" : "asc",
-              }))
-            }
-          >
-            <span>Discovery time</span>
-            {sortPreference.direction === "asc" ? (
-              <ArrowUpIcon className="size-3.5" />
-            ) : (
-              <ArrowDownIcon className="size-3.5" />
-            )}
-          </button>
-        </div>
-        {items.map((f) => (
-          <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
-        ))}
-        {items.length === 0 && (
-          <div className="flex flex-col items-center gap-2 px-4 py-10">
-            <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
-              <ShieldCheckIcon className="size-4" />
-            </span>
-            <p className="text-center text-muted-foreground text-sm">
-              No confirmed findings yet for this task or its directly linked tasks.
-            </p>
+    <div className="flex flex-col gap-3">
+      <FindingDuplicateReviews taskId={taskId} onResolved={loadFindings} />
+      <Card className="overflow-hidden py-0">
+        <CardContent className="px-0">
+          <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1">Vulnerabilities</span>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 outline-none focus-visible:underline"
+              aria-label={`Discovery time currently ${sortPreference.direction === "asc" ? "ascending" : "descending"}, click to toggle sort direction`}
+              onClick={() =>
+                setSortPreference((current) => ({
+                  field: "time",
+                  direction: current.direction === "asc" ? "desc" : "asc",
+                }))
+              }
+            >
+              <span>Discovery time</span>
+              {sortPreference.direction === "asc" ? (
+                <ArrowUpIcon className="size-3.5" />
+              ) : (
+                <ArrowDownIcon className="size-3.5" />
+              )}
+            </button>
           </div>
-        )}
-      </CardContent>
-    </Card>
+          {items.map((f) => (
+            <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
+          ))}
+          {items.length === 0 && (
+            <div className="flex flex-col items-center gap-2 px-4 py-10">
+              <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+                <ShieldCheckIcon className="size-4" />
+              </span>
+              <p className="text-center text-muted-foreground text-sm">
+                No confirmed findings yet for this task or its directly linked tasks.
+              </p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }

@@ -361,7 +361,7 @@ function TaskDetailInner() {
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
       {/* Top fixed area */}
       <header className="sticky top-0 z-10 bg-background">
-        <div className="flex h-14 items-center gap-2 border-b px-4 lg:px-6">
+        <div className="flex min-h-14 flex-wrap items-center gap-x-2 gap-y-1.5 border-b px-4 py-2 lg:px-6">
           <SidebarTrigger className="-ml-1 text-muted-foreground" />
           <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground">
             <Link href="/function/tasks">
@@ -370,7 +370,7 @@ function TaskDetailInner() {
           </Button>
           <div className="flex min-w-0 flex-1 flex-col justify-center">
             <div className="flex min-w-0 items-baseline gap-2">
-              <h1 className="min-w-0 truncate text-sm font-medium" title={task.name || task.description}>
+              <h1 className="min-w-0 truncate text-base font-semibold tracking-[-0.02em] sm:text-lg" title={task.name || task.description}>
                 {task.name || task.description}
               </h1>
               <code className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">{task.id}</code>
@@ -378,7 +378,7 @@ function TaskDetailInner() {
             <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
           </div>
           <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex w-full flex-wrap items-center justify-end gap-1.5 sm:ml-auto sm:w-auto sm:shrink-0">
             <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
             <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
             {canArchive ? (

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -1011,46 +1012,50 @@ export default function SkillsPage() {
   const selectedSkill = selected ? (skills.find((s) => s.name === selected.skill) ?? null) : null;
 
   return (
-    <div data-content-padding="false" className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex items-center gap-3 border-border border-b px-5 py-4 lg:px-6">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="label-caps">System</span>
-          <h1 className="font-medium text-xl leading-tight tracking-tight">Skill</h1>
-          <p className="text-muted-foreground text-xs">
-            Skill library · agentskills.io spec · visibility granted per agent
-          </p>
-        </div>
+    <div data-content-padding="false" className="flex w-full min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="border-border border-b px-5 py-4 lg:px-6">
+        <span className="label-caps">System</span>
         {/* Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add. */}
-        {missing.length > 0 && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button size="sm" variant="outline" className="ml-auto shrink-0">
-                <AlertTriangleIcon className="size-3.5 text-ochre-strong" />
-                {missing.length} missed calls
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80">
-              <p className="mb-2 text-muted-foreground text-xs">
-                Skills agents invoke by name that do not exist in the library. Sorted by invocation count.
-              </p>
-              <div className="space-y-1">
-                {missing.map((m) => (
-                  <div key={m.skill} className="flex items-center gap-2 text-sm">
-                    <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
-                      {m.skill}
-                    </code>
-                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{m.calls} calls</span>
-                    <span className="shrink-0 text-muted-foreground text-xs">{fmtTime(m.last_used)}</span>
+        <PageHeader
+          className="mt-1.5"
+          title="Skill"
+          description="Skill library · agentskills.io spec · visibility granted per agent"
+          actions={
+            missing.length > 0 && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button size="sm" variant="outline" className="shrink-0">
+                    <AlertTriangleIcon className="size-3.5 text-ochre-strong" />
+                    {missing.length} missed calls
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-80">
+                  <p className="mb-2 text-muted-foreground text-xs">
+                    Skills agents invoke by name that do not exist in the library. Sorted by invocation count.
+                  </p>
+                  <div className="space-y-1">
+                    {missing.map((m) => (
+                      <div key={m.skill} className="flex items-center gap-2 text-sm">
+                        <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
+                          {m.skill}
+                        </code>
+                        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{m.calls} calls</span>
+                        <span className="shrink-0 text-muted-foreground text-xs">{fmtTime(m.last_used)}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-        )}
+                </PopoverContent>
+              </Popover>
+            )
+          }
+        />
       </div>
-      <div className="flex flex-1 gap-5 overflow-hidden px-5 py-4">
+      <div
+        data-testid="skills-layout"
+        className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 lg:flex-row lg:gap-5 lg:overflow-hidden lg:px-5"
+      >
         {/* ── left file tree ── */}
-        <div className="flex w-64 shrink-0 flex-col overflow-hidden rounded-[12px] border border-border bg-card">
+        <div data-testid="skills-tree" className="flex max-h-[40vh] w-full shrink-0 flex-col overflow-hidden rounded-[12px] border border-border bg-card lg:h-auto lg:max-h-none lg:w-64">
           <div className="flex flex-col gap-2 border-border border-b p-3">
             <Button size="sm" variant="outline" className="w-full" onClick={() => setNewOpen(true)}>
               <PlusIcon className="size-3.5" />
@@ -1196,7 +1201,10 @@ export default function SkillsPage() {
         </div>
 
         {/* ── right panel ── */}
-        <div className="flex flex-1 flex-col overflow-auto rounded-[12px] border border-border bg-card p-5">
+        <div
+          data-testid="skills-detail"
+          className="flex min-w-0 flex-col overflow-hidden rounded-[12px] border border-border bg-card p-4 lg:min-h-0 lg:flex-1 lg:overflow-auto lg:p-5"
+        >
           {!selected && (
             <SkillsOverview
               skills={skills}
@@ -1340,7 +1348,7 @@ export default function SkillsPage() {
           )}
 
           {selected && selected.path !== null && (
-            <div className="flex h-full flex-col gap-3">
+            <div className="flex h-full min-h-[22rem] flex-col gap-3 lg:min-h-0">
               <div className="flex items-center gap-2 border-border border-b pb-3 text-[11px] text-muted-foreground">
                 <span className="font-medium text-foreground">{selected.skill}</span>
                 <span>/</span>

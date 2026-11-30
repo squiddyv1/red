@@ -87,26 +87,34 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex h-dvh">
+    <div className="flex min-h-dvh bg-background lg:p-5">
       {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-[var(--panel-ink)] lg:flex lg:w-[38%]">
+      <div className="hidden flex-col items-center justify-center rounded-l-[28px] border border-r-0 border-border bg-[var(--panel-ink)] lg:flex lg:w-[38%]">
         <div className="flex flex-col items-center gap-6">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="Red" width={32} height={32} className="size-8 brightness-0 invert" />
-          <div className="flex flex-col items-center gap-1.5">
-            <span className="font-medium text-[var(--panel-ink-foreground)] text-lg tracking-tight">Red</span>
-            <span className="text-[var(--panel-ink-foreground)]/55 text-xs">Security testing workspace</span>
+          <img src="/logo.png" alt="Red" width={40} height={40} className="size-10 brightness-0 invert" />
+          <div className="flex flex-col items-center gap-2">
+            <span className="font-semibold text-[var(--panel-ink-foreground)] text-xl tracking-[-0.02em]">Red</span>
+            <span className="text-[var(--panel-ink-foreground)]/65 text-sm">Security testing workspace</span>
           </div>
         </div>
       </div>
 
       {/* Right panel */}
-      <div className="flex w-full items-center justify-center bg-background px-6 py-12 lg:w-[62%]">
+      <div className="flex w-full items-center justify-center bg-card px-6 py-10 sm:px-10 lg:w-[62%] lg:rounded-r-[28px] lg:border lg:border-border lg:px-12">
         <div className="w-full max-w-sm space-y-8">
-          <div className="space-y-1.5">
-            <h1 className="font-medium text-xl tracking-tight">Sign in</h1>
-            <p className="text-[13px] text-muted-foreground">
-              Welcome back — enter your password to continue using Red
+          <div className="flex items-center gap-3 lg:hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/logo.png" alt="Red" width={36} height={36} className="size-9" />
+            <div>
+              <p className="font-semibold text-base">Red</p>
+              <p className="text-muted-foreground text-xs">Security testing workspace</p>
+            </div>
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-semibold text-[28px] tracking-[-0.03em]">Sign in</h1>
+            <p className="text-muted-foreground text-sm leading-6">
+              Welcome back. Enter your password to continue using Red.
             </p>
           </div>
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -145,7 +153,7 @@ export default function LoginPage() {
               </Label>
             </div>
             {error && <p className="text-[13px] text-destructive">{error}</p>}
-            <Button type="submit" className="h-10 w-full" disabled={loading || !password || !agreed}>
+            <Button type="submit" className="h-11 w-full" disabled={loading || !password || !agreed}>
               {loading ? "Signing in..." : "Sign in"}
             </Button>
           </form>
@@ -153,7 +161,7 @@ export default function LoginPage() {
       </div>
 
       <Dialog open={termsOpen} onOpenChange={setTermsOpen}>
-        <DialogContent className="gap-0 overflow-hidden rounded-[12px] border border-border p-0 shadow-lg ring-0 sm:max-w-2xl">
+        <DialogContent className="gap-0 overflow-hidden rounded-[20px] border border-border p-0 shadow-lg ring-0 sm:max-w-2xl">
           <DialogHeader className="flex-row items-center gap-3 border-border border-b px-6 py-5">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
               <ShieldCheck className="size-4" />
@@ -332,7 +340,7 @@ export default function LoginPage() {
             </section>
           </div>
 
-          <DialogFooter className="mx-0 mb-0 flex-col items-stretch gap-2 rounded-b-[12px] border-border border-t bg-transparent px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <DialogFooter className="mx-0 mb-0 flex-col items-stretch gap-2 rounded-b-[20px] border-border border-t bg-transparent px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-muted-foreground text-xs">
               {readToEnd ? "You have read all the terms" : "Scroll the terms to the bottom to confirm"}
             </p>

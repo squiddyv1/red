@@ -17,6 +17,7 @@ import type {
   CompanyScopeRule,
   Conversation,
   EvidenceBodyPreview,
+  FindingDuplicateReview,
   FindingRetest,
   FindingTraffic,
   FindingTrafficBinding,
@@ -24,6 +25,9 @@ import type {
   ScopeRow,
   Task,
   TaskArchive,
+  NotificationChannel,
+  NotificationDelivery,
+  NotificationMeta,
   TaskAssetMutation,
   TaskAssetScopeMutation,
   TaskCategory,
@@ -48,8 +52,107 @@ const mockLLMRecords = structuredClone(D.llmRecords);
 const mockTaskTemplates = structuredClone(D.taskTemplates);
 const mockTaskCategories = structuredClone(D.taskCategories);
 const mockConversations = structuredClone(D.conversations);
+const mockConversationMessages: Record<number, Activity[]> = structuredClone(D.conversationMessages);
 const mockRetests: FindingRetest[] = [];
 const mockRetestMessages: Record<number, Activity[]> = {};
+
+const mockNotifyKinds: NotificationMeta["kinds"] = [
+  { kind: "dingtalk", default_rate_per_min: 20, secret_keys: ["webhook", "secret"] },
+  { kind: "feishu", default_rate_per_min: 100, secret_keys: ["webhook", "secret"] },
+  { kind: "wecom", default_rate_per_min: 20, secret_keys: ["webhook"] },
+  { kind: "webhook", default_rate_per_min: 0, secret_keys: ["url", "headers"] },
+  { kind: "telegram", default_rate_per_min: 20, secret_keys: ["bot_token"] },
+  { kind: "email", default_rate_per_min: 60, secret_keys: ["password"] },
+];
+const mockNotifyChannels: NotificationChannel[] = [
+  {
+    id: 1,
+    name: "Security operations",
+    kind: "telegram",
+    enabled: true,
+    mode: "realtime",
+    config: { bot_token: "__masked__:…demo", chat_id: "-1001234567890", base_url: "" },
+    filter: { min_severity: "high", on_status_change: true },
+    rate_per_min: 30,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    secret_keys: ["bot_token"],
+  },
+  {
+    id: 2,
+    name: "Daily findings digest",
+    kind: "webhook",
+    enabled: false,
+    mode: "digest",
+    config: { url: "https://hooks.example.test/findings", method: "POST", headers: {}, body_template: "" },
+    filter: {},
+    rate_per_min: 0,
+    created_at: new Date().toISOString(),
+    updated_at: new Date().toISOString(),
+    secret_keys: [],
+  },
+];
+const mockNotifyDeliveries: NotificationDelivery[] = [
+  {
+    id: 1,
+    finding_id: "f-2",
+    event_kind: "finding_created",
+    channel_id: 1,
+    channel_name: "Security operations",
+    channel_kind: "telegram",
+    state: "sent",
+    attempts: 1,
+    last_error: "",
+    created_at: new Date().toISOString(),
+    sent_at: new Date().toISOString(),
+    next_attempt_at: new Date().toISOString(),
+    title: "Weak JWT Authorization",
+    severity: "high",
+  },
+  {
+    id: 2,
+    finding_id: "f-1",
+    event_kind: "finding_created",
+    channel_id: 1,
+    channel_name: "Security operations",
+    channel_kind: "telegram",
+    state: "failed",
+    attempts: 1,
+    last_error: "Demo delivery failure, retry is available",
+    created_at: new Date().toISOString(),
+    next_attempt_at: new Date().toISOString(),
+    title: "Default Credentials",
+    severity: "high",
+  },
+];
+
+// Demo-only duplicate review: two same-task, same-class findings are shown as a
+// possible duplicate so the operator card can be inspected without a backend.
+function mockFindingSummary(finding: (typeof mockFindings)[number]) {
+  return {
+    ...finding,
+    report: undefined,
+    finding_id: finding.id,
+  };
+}
+
+const mockDuplicateReviews: FindingDuplicateReview[] = (() => {
+  const primary = mockFindings.find((finding) => finding.id === "f-12");
+  const duplicate = mockFindings.find((finding) => finding.id === "f-15");
+  if (!primary || !duplicate) return [];
+  return [
+    {
+      id: "dr-1",
+      task_id: primary.task_id,
+      score: 0.74,
+      reason:
+        "same task and Remote Code Execution classification; both yield command execution from different entry points",
+      created_at: new Date().toISOString(),
+      primary: mockFindingSummary(primary),
+      duplicate: mockFindingSummary(duplicate),
+    },
+  ];
+})();
 
 // ── related traffic evidence (finding traffic) ─────────────────────────────────────────────
 // The backend stores request/response snapshots in a separate evidence table; the frontend detail page renders them with FindingTrafficPanel.
@@ -1918,6 +2021,38 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       page_size: pageSize,
     };
   }
+  if (path === "/exploration/findings/duplicates" && m === "GET") {
+    const taskID = q.get("task_id");
+    const items = mockDuplicateReviews.filter((review) => !taskID || review.task_id === taskID);
+    return { items: structuredClone(items) };
+  }
+  if (
+    seg[0] === "exploration" &&
+    seg[1] === "findings" &&
+    seg[2] === "duplicates" &&
+    seg.length === 5 &&
+    seg[4] === "resolve" &&
+    m === "POST"
+  ) {
+    const index = mockDuplicateReviews.findIndex((review) => review.id === seg[3]);
+    if (index < 0) throw new Error("finding duplicate review does not exist");
+    const review = mockDuplicateReviews[index];
+    const action = String(b.action ?? "");
+    if (action === "consolidate") {
+      mockDuplicateReviews.splice(index, 1);
+      return {
+        resolved: true,
+        action: "consolidate",
+        primary_finding_id: review.primary.finding_id ?? review.primary.id,
+        removed_finding_id: review.duplicate.finding_id ?? review.duplicate.id,
+      };
+    }
+    if (action === "keep") {
+      mockDuplicateReviews.splice(index, 1);
+      return { resolved: true, action: "keep" };
+    }
+    throw new Error('action must be "consolidate" or "keep"');
+  }
   if (path === "/exploration/findings/retests/active" && m === "GET") {
     return {
       retests: mockRetests
@@ -2331,6 +2466,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     stopMockRetest(id);
     const index = mockConversations.findIndex((item) => item.id === id);
     if (index >= 0) mockConversations.splice(index, 1);
+    delete mockConversationMessages[id];
     for (const retest of mockRetests) if (retest.conversation_id === id) retest.conversation_id = null;
     return { deleted: id };
   }
@@ -2342,6 +2478,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       const index = mockConversations.findIndex((item) => item.id === id);
       if (index < 0) return { id, ok: false, error: "conversation not found" };
       mockConversations.splice(index, 1);
+      delete mockConversationMessages[id];
       stopMockRetest(id);
       for (const retest of mockRetests) if (retest.conversation_id === id) retest.conversation_id = null;
       return { id, ok: true };
@@ -2349,21 +2486,128 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     return { items };
   }
   if (seg[0] === "conversations" && seg[2] === "messages" && seg.length === 3 && m === "GET") {
-    const items = mockRetestMessages[Number(seg[1])] ?? D.conversationMessages[Number(seg[1])] ?? [];
+    const conversationID = Number(seg[1]);
+    const items = mockRetestMessages[conversationID] ?? mockConversationMessages[conversationID] ?? [];
     const running = mockRetests.some(
-      (item) => item.conversation_id === Number(seg[1]) && ["pending", "running"].includes(item.status),
+      (item) => item.conversation_id === conversationID && ["pending", "running"].includes(item.status),
     );
     return { items, cursor: items.length ? items[items.length - 1].seq : 0, running };
   }
   if (seg[0] === "conversations" && seg[2] === "messages" && seg.length === 4) {
-    const msgs = mockRetestMessages[Number(seg[1])] ?? D.conversationMessages[Number(seg[1])] ?? [];
+    const msgs = mockRetestMessages[Number(seg[1])] ?? mockConversationMessages[Number(seg[1])] ?? [];
     const a = msgs.find((x) => x.seq === Number(seg[3]));
     return { detail: a?.detail ?? a?.summary ?? "" };
   }
-  if (seg[0] === "conversations" && seg[2] === "messages" && m === "POST") return { status: "ok" };
+  if (seg[0] === "conversations" && seg[2] === "messages" && seg.length === 3 && m === "POST") {
+    const conversationID = Number(seg[1]);
+    const conversation = mockConversations.find((item) => item.id === conversationID);
+    const message = String(b.message ?? "").trim();
+    const attachments = Array.isArray(b.attachments) ? b.attachments : [];
+    if (!message && attachments.length === 0) throw new Error("Message cannot be empty");
+    const now = new Date().toISOString();
+    const items = (mockConversationMessages[conversationID] ??= []);
+    const seq = items.reduce((max, item) => Math.max(max, item.seq), 0) + 1;
+    const summary = message.split("\n")[0].slice(0, 200);
+    const detail =
+      attachments.length > 0
+        ? JSON.stringify({ text: message, attachments })
+        : message;
+    items.push({
+      seq,
+      worker: conversation?.agent_key ?? "user",
+      ts: now,
+      kind: "user",
+      summary: summary || "Message with attachments",
+      detail,
+    });
+    if (conversation) {
+      if (!conversation.title || conversation.title === "New conversation") {
+        conversation.title = summary.slice(0, 40) || "Message with attachments";
+      }
+      conversation.updated_at = now;
+      sortMockConversations();
+    }
+    return { status: "accepted" };
+  }
   if (seg[0] === "conversations" && seg[2] === "stop") {
     stopMockRetest(Number(seg[1]));
     return { status: "stopped" };
+  }
+
+  // ── notifications ──
+  if (path === "/notify/meta" && m === "GET") {
+    return {
+      kinds: mockNotifyKinds,
+      enabled: true,
+      public_base_url: "",
+      digest_interval_min: "30",
+      defaults: { digest_interval_min: 30 },
+      stats: {
+        channels: mockNotifyChannels.length,
+        channels_on: mockNotifyChannels.filter((channel) => channel.enabled).length,
+        pending: mockNotifyDeliveries.filter((delivery) => ["pending", "sending"].includes(delivery.state)).length,
+        failed: mockNotifyDeliveries.filter((delivery) => delivery.state === "failed").length,
+        sent_today: mockNotifyDeliveries.filter((delivery) => delivery.state === "sent").length,
+        backlog_age_ms: 0,
+      },
+    } satisfies NotificationMeta;
+  }
+  if (path === "/notify/channels" && m === "GET") return { channels: mockNotifyChannels };
+  if (path === "/notify/channels" && m === "POST") {
+    const id = mockNotifyChannels.reduce((max, channel) => Math.max(max, channel.id), 0) + 1;
+    const kind = String(b.kind ?? "webhook");
+    const now = new Date().toISOString();
+    mockNotifyChannels.push({
+      id,
+      name: String(b.name ?? "Notification channel"),
+      kind,
+      enabled: b.enabled !== false,
+      mode: b.mode === "digest" ? "digest" : "realtime",
+      config: b.config && typeof b.config === "object" ? (b.config as Record<string, unknown>) : {},
+      filter: b.filter && typeof b.filter === "object" ? b.filter : {},
+      rate_per_min: Number(b.rate_per_min ?? 0),
+      created_at: now,
+      updated_at: now,
+      secret_keys: mockNotifyKinds.find((item) => item.kind === kind)?.secret_keys ?? [],
+    });
+    return { id };
+  }
+  if (seg[0] === "notify" && seg[1] === "channels" && seg.length === 3 && m === "PATCH") {
+    const channel = mockNotifyChannels.find((item) => item.id === Number(seg[2]));
+    if (!channel) throw new Error("notification channel not found");
+    for (const key of ["name", "enabled", "mode", "config", "filter", "rate_per_min"] as const) {
+      if (b[key] !== undefined) Object.assign(channel, { [key]: b[key] });
+    }
+    channel.updated_at = new Date().toISOString();
+    return { id: channel.id };
+  }
+  if (seg[0] === "notify" && seg[1] === "channels" && seg.length === 3 && m === "DELETE") {
+    const index = mockNotifyChannels.findIndex((item) => item.id === Number(seg[2]));
+    if (index >= 0) mockNotifyChannels.splice(index, 1);
+    return { ok: true };
+  }
+  if (seg[0] === "notify" && seg[1] === "channels" && seg[3] === "test" && m === "POST") {
+    return { ok: true, latency_ms: 42 };
+  }
+  if (path === "/notify/deliveries" && m === "GET") {
+    const channelID = Number(q.get("channel_id")) || 0;
+    const state = q.get("state") ?? "";
+    const filtered = mockNotifyDeliveries.filter(
+      (delivery) => (!channelID || delivery.channel_id === channelID) && (!state || delivery.state === state),
+    );
+    const page = Math.max(1, Number(q.get("page")) || 1);
+    const pageSize = Math.min(100, Math.max(1, Number(q.get("page_size")) || 50));
+    const offset = (page - 1) * pageSize;
+    return { deliveries: filtered.slice(offset, offset + pageSize), total: filtered.length, page, page_size: pageSize };
+  }
+  if (seg[0] === "notify" && seg[1] === "deliveries" && seg[3] === "retry" && m === "POST") {
+    const delivery = mockNotifyDeliveries.find((item) => item.id === Number(seg[2]));
+    if (!delivery) throw new Error("notification delivery not found");
+    delivery.state = "pending";
+    delivery.attempts += 1;
+    delivery.last_error = "";
+    delivery.next_attempt_at = new Date().toISOString();
+    return { ok: true };
   }
 
   // ── tools ──

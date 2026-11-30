@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { PageHeader } from "@/components/page-header";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
 import {
   AlertDialog,
@@ -314,27 +315,24 @@ export default function AssetsPage() {
   );
 
   return (
-    <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-5">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="label-caps">Functions</span>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-xl font-medium tracking-tight">Assets</h1>
-            <span className="text-sm text-muted-foreground tabular-nums">{totalAssets} assets in total</span>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {selected.size > 0 && (
-            <Button variant="destructive" onClick={() => openDelete(Array.from(selected) as number[])}>
-              <Trash2Icon className="size-3.5" /> Delete selected ({selected.size})
+    <div className="flex h-[calc(100dvh-6rem)] w-full min-w-0 flex-col gap-4 md:h-[calc(100dvh-7rem)] md:gap-6">
+      <PageHeader
+        title="Assets"
+        description={<span className="tabular-nums">{totalAssets} assets in total</span>}
+        actions={
+          <>
+            {selected.size > 0 && (
+              <Button variant="destructive" onClick={() => openDelete(Array.from(selected) as number[])}>
+                <Trash2Icon className="size-3.5" /> Delete selected ({selected.size})
+              </Button>
+            )}
+            <Button variant="outline" onClick={refresh} disabled={loading}>
+              <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> Refresh
             </Button>
-          )}
-          <Button variant="outline" onClick={refresh} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> Refresh
-          </Button>
-          <CompanyDialog onSaved={refresh} />
-        </div>
-      </div>
+            <CompanyDialog onSaved={refresh} />
+          </>
+        }
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4">
         <div className="overflow-x-auto overflow-y-hidden">
@@ -781,7 +779,7 @@ export default function AssetsPage() {
                 </p>
                 <label
                   htmlFor="delete-assets-opt"
-                  className="flex cursor-pointer items-center gap-2.5 rounded-md border p-3 hover:bg-muted/50"
+                  className="flex cursor-pointer items-center gap-2.5 rounded-[12px] border border-border p-3 hover:bg-muted/50"
                 >
                   <Checkbox
                     id="delete-assets-opt"
@@ -853,7 +851,7 @@ function AssetCard({
 
   return (
     <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-      <div className="min-h-0 flex-1 overflow-auto scrollbar-thin scrollbar-track-transparent">
+      <div data-testid="page-scroller" className="min-h-0 flex-1 overflow-auto scrollbar-thin scrollbar-track-transparent">
         <Table>
           <TableHeader className="sticky top-0 z-10 bg-card">
             <TableRow>
@@ -885,7 +883,7 @@ function AssetCard({
         </Table>
       </div>
       {total > 0 && (
-        <div className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
+        <div data-testid="pagination" className="flex shrink-0 items-center gap-2 border-t px-3 py-1.5 text-xs text-muted-foreground">
           <Select value={String(size)} onValueChange={(v) => onSize(Number(v))}>
             <SelectTrigger size="sm" className="h-7 w-24">
               <SelectValue />

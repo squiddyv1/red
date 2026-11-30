@@ -10,7 +10,8 @@ export const toneClasses: Record<Tone, string> = {
   amber: "bg-ochre/12 text-ochre-strong border-ochre/30",
   red: "bg-destructive/10 text-destructive border-destructive/25",
   // rose is used for "Critical" — a solid high-emphasis fill clearly above the soft red outline of "High".
-  rose: "bg-destructive text-white border-destructive",
+  // The foreground token flips with the theme: dark mode danger fills are light red, so white text would drop to ~2.2:1.
+  rose: "bg-destructive text-destructive-foreground border-destructive",
   violet: "bg-sand/20 text-ochre-strong border-sand/40",
   slate: "bg-steel/16 text-steel-strong border-steel/50",
   brand: "bg-primary/10 text-primary border-primary/20",
@@ -22,7 +23,7 @@ export const toneDot: Record<Tone, string> = {
   green: "bg-sage",
   amber: "bg-ochre",
   red: "bg-destructive",
-  rose: "bg-white",
+  rose: "bg-destructive-foreground",
   violet: "bg-sand",
   slate: "bg-steel",
   brand: "bg-primary",

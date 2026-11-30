@@ -5,8 +5,8 @@ export function StatTile({ label, value, hint, tone }: { label: string; value: s
     <Card size="sm" className="gap-1">
       <CardContent>
         <p className="text-muted-foreground text-xs">{label}</p>
-        <p className={`text-lg font-semibold ${tone === "red" ? "text-rose-600" : ""}`}>{value}</p>
-        {hint && <p className={`text-xs ${tone === "red" ? "text-rose-600" : "text-muted-foreground"}`}>{hint}</p>}
+        <p className={`text-lg font-semibold ${tone === "red" ? "text-destructive" : ""}`}>{value}</p>
+        {hint && <p className={`text-xs ${tone === "red" ? "text-destructive" : "text-muted-foreground"}`}>{hint}</p>}
       </CardContent>
     </Card>
   );
@@ -14,7 +14,7 @@ export function StatTile({ label, value, hint, tone }: { label: string; value: s
 
 // formatBacklog renders backlog milliseconds as a human-readable magnitude.
 export function formatBacklog(ms: number): string {
-  if (!ms) return "—";
+  if (!ms) return "None";
   if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
   if (ms < 3_600_000) return `${Math.round(ms / 60_000)}min`;
   return `${(ms / 3_600_000).toFixed(1)}h`;

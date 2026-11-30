@@ -40,6 +40,7 @@ import type {
   Finding,
   FindingAssetTree,
   FindingDeepenResponse,
+  FindingDuplicateReview,
   FindingGroupsPage,
   FindingQuery,
   FindingRetest,
@@ -564,6 +565,15 @@ export const api = {
   findingAssetTree: (q: Omit<FindingQuery, "page" | "pageSize">) =>
     get<FindingAssetTree>(`/exploration/findings/asset-tree?${findingFilterParams(q).toString()}`),
   findingStats: () => get<FindingStats>("/exploration/findings/stats"),
+  findingDuplicateReviews: (task?: string) =>
+    get<{ items: FindingDuplicateReview[] }>(
+      `/exploration/findings/duplicates${task ? `?task_id=${encodeURIComponent(task)}` : ""}`,
+    ).then((r) => arr(r.items)),
+  resolveFindingDuplicateReview: (id: string, action: "consolidate" | "keep") =>
+    post<{ resolved: boolean; action: string; primary_finding_id?: string; removed_finding_id?: string }>(
+      `/exploration/findings/duplicates/${encodeURIComponent(id)}/resolve`,
+      { action },
+    ),
   // exportFindings triggers the findings page export and downloads the file. scope=selected
   // sends ids (a finding_id list); scope=filtered sends the current filters (the FindingQuery filter fields); scope=all ignores filters.
   exportFindings: async (opts: {
