@@ -137,7 +137,10 @@ func TestClipBodyMatchesReference(t *testing.T) {
 		strings.Repeat("x", 4095),
 		strings.Repeat("x", 4096),
 		strings.Repeat("x", 4097),
-		strings.Repeat("中", 2000),
+		// CJK/emoji multi-byte cases moved to TestClipBodyDoesNotSplitUTF8:
+		// ticket 38 changed raw byte cuts to rune-boundary cuts, so they no longer
+		// match the pre-C9 reference by design. The é case stays because byte 4096
+		// is already a rune boundary there (2-byte runes).
 		"  " + strings.Repeat("é", 3000) + "  ",
 	}
 	for _, in := range inputs {

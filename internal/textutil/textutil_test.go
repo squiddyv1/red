@@ -84,12 +84,48 @@ func TestCutBytes(t *testing.T) {
 		{"ascii over", "abc", 4, "abc", false},
 		{"cjk split", "αβγ", 3, "αβγ"[:3], true},
 		{"invalid bytes kept", "a\x80b", 2, "a\x80", true},
+		{"invalid stray continuation not over-cut", "a\x80b", 1, "a", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			got, cut := CutBytes(tc.in, tc.n)
 			if got != tc.want || cut != tc.cut {
 				t.Fatalf("CutBytes(%q, %d) = (%q, %v), want (%q, %v)", tc.in, tc.n, got, cut, tc.want, tc.cut)
+			}
+		})
+	}
+}
+
+func TestCutBytesRune(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		n    int
+		want string
+		cut  bool
+	}{
+		{"empty zero", "", 0, "", false},
+		{"empty one", "", 1, "", false},
+		{"ascii zero", "abc", 0, "", true},
+		{"ascii negative", "abc", -1, "", true},
+		{"ascii one", "abc", 1, "a", true},
+		{"ascii exact", "abc", 3, "abc", false},
+		{"ascii over", "abc", 4, "abc", false},
+		{"cjk boundary", "αβγ", 4, "αβ", true},
+		{"cjk split", "αβγ", 3, "α", true}, // β spans bytes 2..4, so 3 is inside it
+		{"cjk inside rune", "中文字", 4, "中", true},
+		{"emoji inside rune", "🔴🟠", 6, "🔴", true},
+		{"invalid bytes kept", "a\x80b", 2, "a\x80", true},
+		{"invalid stray continuation not over-cut", "a\x80b", 1, "a", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, cut := CutBytesRune(tc.in, tc.n)
+			if got != tc.want || cut != tc.cut {
+				t.Fatalf("CutBytesRune(%q, %d) = (%q, %v), want (%q, %v)", tc.in, tc.n, got, cut, tc.want, tc.cut)
+			}
+			if utf8.ValidString(tc.in) && !utf8.ValidString(got) {
+				t.Fatalf("CutBytesRune(%q, %d) emitted invalid UTF-8: %q", tc.in, tc.n, got)
 			}
 		})
 	}

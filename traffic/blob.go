@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+
+	"github.com/Autumn-27/artex/internal/textutil"
 )
 
 func sanitize(s string) string {
@@ -19,7 +21,7 @@ func sanitize(s string) string {
 		return "root"
 	}
 	if len(out) > 120 {
-		out = out[:120]
+		out, _ = textutil.CutBytesRune(out, 120)
 	}
 	return out
 }

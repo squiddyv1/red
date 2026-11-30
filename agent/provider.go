@@ -587,7 +587,7 @@ func clipBody(s string) string {
 		return "(empty)"
 	}
 	const max = 4096
-	if head, cut := textutil.CutBytes(s, max); cut {
+	if head, cut := textutil.CutBytesRune(s, max); cut {
 		return head + fmt.Sprintf("…(truncated, %d bytes total)", len(s))
 	}
 	return s
