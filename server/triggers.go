@@ -60,8 +60,7 @@ func (s *Server) pgCreateTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req triggerReq
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if req.IntervalSec < 0 {
@@ -96,8 +95,7 @@ func (s *Server) pgUpdateTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req triggerReq
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if req.IntervalSec < 0 {

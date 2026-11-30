@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -26,17 +25,7 @@ const (
 )
 
 func decodeConversationRequest(w http.ResponseWriter, r *http.Request, value any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxConversationRequestBytes)
-	if err := decode(r, value); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "Request body too large")
-		} else {
-			writeErr(w, http.StatusBadRequest, err.Error())
-		}
-		return false
-	}
-	return true
+	return decodeJSONLimit(w, r, value, maxConversationRequestBytes, "Request body too large")
 }
 
 // ---------- conversations (chat page) ----------
@@ -394,8 +383,7 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 		Message     string           `json:"message"`
 		Attachments []chatAttachment `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the conversation working dir)
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	msg := strings.TrimSpace(req.Message)

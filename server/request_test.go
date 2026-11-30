@@ -104,3 +104,87 @@ func TestRequestContractThroughHandlers(t *testing.T) {
 		})
 	}
 }
+
+type requestProbe struct {
+	Name string `json:"name"`
+}
+
+func TestDecodeJSON(t *testing.T) {
+	cases := []struct {
+		name     string
+		body     string
+		wantOK   bool
+		wantCode int
+		wantBody string
+	}{
+		{name: "valid", body: `{"name":"x"}`, wantOK: true},
+		{name: "malformed", body: `{"name":`, wantCode: 400, wantBody: `{"error":"unexpected EOF"}`},
+		{name: "empty", body: ``, wantCode: 400, wantBody: `{"error":"EOF"}`},
+		{name: "wrong type", body: `{"name":5}`, wantCode: 400,
+			wantBody: `{"error":"json: cannot unmarshal number into Go struct field requestProbe.name of type string"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			var dst requestProbe
+			ok := decodeJSON(rec, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(tc.body)), &dst)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			want := tc.wantBody
+			if want != "" {
+				want += "\n"
+			}
+			if got := rec.Body.String(); got != want {
+				t.Fatalf("body = %q, want %q", got, want)
+			}
+			if tc.wantCode != 0 && rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantCode)
+			}
+		})
+	}
+}
+
+func TestDecodeJSONLimit(t *testing.T) {
+	cases := []struct {
+		name     string
+		body     string
+		limit    int64
+		msg      string
+		wantOK   bool
+		wantCode int
+		wantBody string
+	}{
+		{name: "valid", body: `{"name":"x"}`, limit: 16 << 10, msg: "request body too large", wantOK: true},
+		{name: "malformed", body: `{"name":`, limit: 16 << 10, msg: "request body too large",
+			wantCode: 400, wantBody: `{"error":"unexpected EOF"}`},
+		{name: "empty", body: ``, limit: 16 << 10, msg: "request body too large",
+			wantCode: 400, wantBody: `{"error":"EOF"}`},
+		{name: "too large", body: strings.Repeat(" ", 16<<10+1) + `{"name":"x"}`,
+			limit: 16 << 10, msg: "request body too large",
+			wantCode: http.StatusRequestEntityTooLarge, wantBody: `{"error":"request body too large"}`},
+		{name: "too large per-site message", body: strings.Repeat(" ", 16<<10+1) + `{"name":"x"}`,
+			limit: 16 << 10, msg: "Request body too large",
+			wantCode: http.StatusRequestEntityTooLarge, wantBody: `{"error":"Request body too large"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			var dst requestProbe
+			ok := decodeJSONLimit(rec, httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(tc.body)), &dst, tc.limit, tc.msg)
+			if ok != tc.wantOK {
+				t.Fatalf("ok = %v, want %v", ok, tc.wantOK)
+			}
+			want := tc.wantBody
+			if want != "" {
+				want += "\n"
+			}
+			if got := rec.Body.String(); got != want {
+				t.Fatalf("body = %q, want %q", got, want)
+			}
+			if tc.wantCode != 0 && rec.Code != tc.wantCode {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.wantCode)
+			}
+		})
+	}
+}

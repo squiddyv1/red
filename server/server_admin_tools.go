@@ -64,8 +64,7 @@ func (s *Server) pgUpdateTool(w http.ResponseWriter, r *http.Request) {
 		Agents      []string        `json:"agents"`
 		Enabled     bool            `json:"enabled"`
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	agents, _ := json.Marshal(body.Agents)
@@ -137,8 +136,7 @@ func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var m db.MCPServer
-	if err := decode(r, &m); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &m) {
 		return
 	}
 	isNew := m.ID == 0
