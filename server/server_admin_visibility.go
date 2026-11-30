@@ -44,7 +44,10 @@ func (s *Server) pgResourceVisibility(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, _ := pathInt(r, "id")
+	id, ok := pathIDPositive(w, r, "id", "bad resource id")
+	if !ok {
+		return
+	}
 	agents, err := pg.ResourceAgents(r.PathValue("kind"), id)
 	if err != nil {
 		writeErr(w, 500, err.Error())

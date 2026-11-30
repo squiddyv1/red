@@ -118,7 +118,10 @@ func (s *Server) pgDeleteProfile(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, _ := pathInt(r, "id")
+	id, ok := pathIDPositive(w, r, "id", "bad profile id")
+	if !ok {
+		return
+	}
 	if err := pg.DeleteProfileContext(r.Context(), id); err != nil {
 		switch {
 		case errors.Is(err, db.ErrActiveLLMProfileDelete):
