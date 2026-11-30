@@ -97,15 +97,15 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 					return // caller stopped consuming (cancel / early exit)
 				}
 				if err != nil {
-					// Terminal, non-failover error: surface it without resetting the
-					// breaker. Complete does reset here; Stream deliberately keeps the
-					// member's accumulated failures — bug B3 / ticket 31.
-					p.settleHealth(m, false)
+					// Terminal, non-failover error: surface it as-is. Like Complete,
+					// this clears the breaker — a deterministic failure is not a
+					// transient health signal worth accumulating.
+					p.settleHealth(m)
 					return
 				}
 			}
 			if failed == nil {
-				p.settleHealth(m, true)
+				p.settleHealth(m)
 				return
 			}
 			lastErr = failed
@@ -130,14 +130,13 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 	for i, m := range order {
 		msg, sr, usage, err := m.Prov.Complete(ctx, req)
 		if err == nil {
-			p.settleHealth(m, true)
+			p.settleHealth(m)
 			return msg, sr, usage, nil
 		}
 		if !shouldFailover(ctx, err) {
 			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is.
-			// Complete resets the breaker here, unlike Stream's non-failover path —
-			// bug B3 / ticket 31, preserved deliberately.
-			p.settleHealth(m, true)
+			// Both transports clear the breaker here instead of banking a failure.
+			p.settleHealth(m)
 			return llm.Message{}, "", llm.Usage{}, err
 		}
 		lastErr = err
@@ -173,14 +172,11 @@ func (p *Pool) exhausted(order []*Member, lastErr error) error {
 	return fmt.Errorf("%w: %v", ErrExhausted, lastErr)
 }
 
-// settleHealth records the health outcome of an attempt that ends the request.
-// pass=false leaves the breaker untouched: the Stream non-failover error path
-// deliberately keeps accumulated failures, while Complete resets them. That
-// asymmetry is bug B3 (ticket 31) and is preserved here, not fixed.
-func (p *Pool) settleHealth(m *Member, pass bool) {
-	if pass {
-		p.health.Pass(m.ID)
-	}
+// settleHealth records an attempt that ends the request without a failover-
+// eligible failure — success, or a terminal non-failover error — as healthy, so
+// the breaker is cleared either way. Stream and Complete settle identically.
+func (p *Pool) settleHealth(m *Member) {
+	p.health.Pass(m.ID)
 }
 
 // order picks the members to try, in order: skip those in a cooling-off window

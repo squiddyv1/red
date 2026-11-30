@@ -114,11 +114,11 @@ func TestNoFailoverOnBadRequest(t *testing.T) {
 	}
 }
 
-// The deliberate Stream/Complete asymmetry (bug B3, ticket 31): after an earlier
-// transient failure, a terminal non-failover error resets the breaker in
-// Complete but leaves the accumulated failures in place in Stream. Pinned so the
-// refactor preserves it instead of "fixing" it.
-func TestNonFailoverBreakerAsymmetry(t *testing.T) {
+// Both transports reset the breaker on a terminal non-failover error: after an
+// earlier transient failure, a 400 clears the accumulated failure count in
+// Stream exactly as in Complete. The old Stream-only asymmetry was bug B3 /
+// ticket 31; the assertion that pinned it was updated with this fix.
+func TestNonFailoverBreakerReset(t *testing.T) {
 	// The scripted provider fails transiently on its first call, then with a
 	// non-failover 400 on the second.
 	quiet := func(name string) *fakeProv {
@@ -128,7 +128,7 @@ func TestNonFailoverBreakerAsymmetry(t *testing.T) {
 		}}
 	}
 
-	t.Run("stream keeps accumulated failures", func(t *testing.T) {
+	t.Run("stream resets on non-failover", func(t *testing.T) {
 		prov := quiet("a")
 		reg := NewRegistry(nil, nil)
 		p := New([]*Member{member(1, "a", 10, prov)}, reg)
@@ -144,8 +144,8 @@ func TestNonFailoverBreakerAsymmetry(t *testing.T) {
 		if len(errs) != 1 || !strings.Contains(errs[0].Error(), "status 400") {
 			t.Fatalf("second attempt errors = %v, want the 400 surfaced", errs)
 		}
-		if got := reg.Get(1).Fails; got != 1 {
-			t.Fatalf("Stream non-failover error reset the breaker: Fails = %d, want 1 (B3 asymmetry)", got)
+		if st := reg.Get(1); st.Fails != 0 || st.Trips != 0 {
+			t.Fatalf("Stream non-failover error did not reset the breaker: %+v, want clean", st)
 		}
 	})
 
