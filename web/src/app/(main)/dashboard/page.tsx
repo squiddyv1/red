@@ -590,7 +590,7 @@ export default function DashboardPage() {
       </div>
 
       {/* ── Row 2: LLM token usage ── */}
-      <Card className="[--card-spacing:--spacing(5)]">
+      <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
         {/* Header */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-sm font-medium">
@@ -842,7 +842,7 @@ export default function DashboardPage() {
       {/* ── Row 3: Activity feed | Findings ── */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Activity feed */}
-        <Card className="[--card-spacing:--spacing(5)]">
+        <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[13px] font-medium">
               <ActivityIcon className="size-3.5 text-muted-foreground" />
@@ -913,7 +913,7 @@ export default function DashboardPage() {
         </Card>
 
         {/* Findings */}
-        <Card className="[--card-spacing:--spacing(5)]">
+        <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
           <div className="mb-3 flex items-center justify-between">
             <div className="flex items-center gap-1.5 text-[13px] font-medium">
               <BugIcon className="size-3.5 text-muted-foreground" />
@@ -1050,7 +1050,7 @@ export default function DashboardPage() {
       {/* ── Row 5: Asset distribution | Traffic status codes | Interception & pending approvals ── */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
         {/* Asset distribution */}
-        <Card className="[--card-spacing:--spacing(5)]">
+        <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
           <SectionTitle icon={NetworkIcon} sub="By type">
             Asset distribution
           </SectionTitle>
@@ -1085,7 +1085,7 @@ export default function DashboardPage() {
         </Card>
 
         {/* Traffic status codes */}
-        <Card className="[--card-spacing:--spacing(5)]">
+        <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
           <SectionTitle icon={ActivityIcon} sub={`${traffic.length} requests`}>
             Traffic status codes
           </SectionTitle>
@@ -1140,7 +1140,7 @@ export default function DashboardPage() {
         </Card>
 
         {/* System status & pending approvals */}
-        <Card className="[--card-spacing:--spacing(5)]">
+        <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
           <SectionTitle icon={ShieldCheckIcon}>System status</SectionTitle>
 
           <div className="flex flex-col gap-2">
