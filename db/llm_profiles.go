@@ -89,25 +89,58 @@ type RetryOverride struct {
 	Stream  RetryRule `json:"stream"`
 }
 
-// profileCols is the read column list (hint variant, no api key) shared by the
-// list query; profileColsKey is the same with api_key for the single-row loads.
-const profileRetryCols = `COALESCE(retry_connect_attempts,0),COALESCE(retry_connect_interval_ms,0),COALESCE(retry_empty_attempts,0),COALESCE(retry_empty_interval_ms,0),COALESCE(retry_stream_attempts,0),COALESCE(retry_stream_interval_ms,0)`
+// profileColumnParts is the single source of the llm_profiles read column order.
+// profileCols (list reads) serves api_key_hint; profileColsKey (single-row loads)
+// swaps element profileAPIKeyCol for api_key. Everything else is shared, so a new
+// column is added here once, and TestProfileColsAlign keeps scanProfile's
+// destinations in step with this list.
+var profileColumnParts = []string{
+	"id", "name", "format", "COALESCE(base_url,'')", "COALESCE(proxy,'')", "model",
+	"COALESCE(api_key_hint,'')", // profileAPIKeyCol
+	"rate_per_second", "rate_per_minute", "context_window_k", "COALESCE(reasoning_effort,'')",
+	"is_default", "priority", "pool_exclude", "COALESCE(thinking_type,'')", "COALESCE(streaming,true)",
+	"COALESCE(max_tokens,0)", "COALESCE(max_tokens_field,'')", "COALESCE(session_header_key,'')",
+	"COALESCE(retry_connect_attempts,0)", "COALESCE(retry_connect_interval_ms,0)",
+	"COALESCE(retry_empty_attempts,0)", "COALESCE(retry_empty_interval_ms,0)",
+	"COALESCE(retry_stream_attempts,0)", "COALESCE(retry_stream_interval_ms,0)",
+	"COALESCE(price_input_per_m,0)", "COALESCE(price_output_per_m,0)",
+	"COALESCE(price_cache_read_per_m,0)", "COALESCE(price_cache_write_per_m,0)",
+	"COALESCE(user_agent,'')",
+}
 
-const profileCols = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key_hint,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols + `,COALESCE(price_input_per_m,0),COALESCE(price_output_per_m,0),COALESCE(price_cache_read_per_m,0),COALESCE(price_cache_write_per_m,0),COALESCE(user_agent,'')`
+// profileAPIKeyCol is the only position where profileCols and profileColsKey differ.
+const profileAPIKeyCol = 6
 
-const profileColsKey = `id,name,format,COALESCE(base_url,''),COALESCE(proxy,''),model,COALESCE(api_key,''),rate_per_second,rate_per_minute,context_window_k,COALESCE(reasoning_effort,''),is_default,priority,pool_exclude,COALESCE(thinking_type,''),COALESCE(streaming,true),COALESCE(max_tokens,0),COALESCE(max_tokens_field,''),COALESCE(session_header_key,''),` + profileRetryCols + `,COALESCE(price_input_per_m,0),COALESCE(price_output_per_m,0),COALESCE(price_cache_read_per_m,0),COALESCE(price_cache_write_per_m,0),COALESCE(user_agent,'')`
+func profileColsWithAPIKey(withKey bool) string {
+	if !withKey {
+		return strings.Join(profileColumnParts, ",")
+	}
+	parts := make([]string, len(profileColumnParts))
+	copy(parts, profileColumnParts)
+	parts[profileAPIKeyCol] = "COALESCE(api_key,'')"
+	return strings.Join(parts, ",")
+}
 
-// scanProfile reads one row in the profileCols / profileColsKey column order. The
-// 7th column lands in APIKeyHint or APIKey depending on which list the caller used.
-func scanProfile(sc interface{ Scan(...any) error }, into *string, p *LLMProfile) error {
-	return sc.Scan(&p.ID, &p.Name, &p.Format, &p.BaseURL, &p.Proxy, &p.Model, into,
+var (
+	profileCols    = profileColsWithAPIKey(false)
+	profileColsKey = profileColsWithAPIKey(true)
+)
+
+// profileScanDest returns the scan destinations for one row in profileColumnParts
+// order; into receives the api key or its hint depending on the column list used.
+func profileScanDest(into *string, p *LLMProfile) []any {
+	return []any{&p.ID, &p.Name, &p.Format, &p.BaseURL, &p.Proxy, &p.Model, into,
 		&p.RatePerSecond, &p.RatePerMinute, &p.ContextWindowK, &p.ReasoningEffort, &p.IsDefault, &p.Priority, &p.PoolExclude, &p.ThinkingType, &p.Streaming,
 		&p.MaxTokens, &p.MaxTokensField, &p.SessionHeaderKey,
 		&p.Retry.Connect.Attempts, &p.Retry.Connect.IntervalMS,
 		&p.Retry.Empty.Attempts, &p.Retry.Empty.IntervalMS,
 		&p.Retry.Stream.Attempts, &p.Retry.Stream.IntervalMS,
 		&p.PriceInputPerM, &p.PriceOutputPerM, &p.PriceCacheReadPerM, &p.PriceCacheWritePerM,
-		&p.UserAgent)
+		&p.UserAgent}
+}
+
+func scanProfile(sc interface{ Scan(...any) error }, into *string, p *LLMProfile) error {
+	return sc.Scan(profileScanDest(into, p)...)
 }
 
 func (d *DB) ListProfiles() ([]*LLMProfile, error) {
