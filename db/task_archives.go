@@ -263,6 +263,9 @@ LIMIT 1`, taskID).Scan(&dependent)
 		}
 		sources = append(sources, id)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	if err := rows.Close(); err != nil {
 		return nil, err
 	}
@@ -628,6 +631,9 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
 			return nil, err
 		}
 		sources = append(sources, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
