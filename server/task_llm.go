@@ -21,13 +21,10 @@ import (
 )
 
 type taskAgentBundle struct {
-	runtime        *taskLLMRuntime // goal decomposition runtime
-	plannerRuntime *taskLLMRuntime
-	workerRuntime  *taskLLMRuntime
-	mainRuntime    *taskLLMRuntime
-	pl             *agent.Planner
-	wk             *agent.Worker
-	main           *agent.MainAgent
+	runtime *taskLLMRuntime // goal decomposition runtime
+	pl      *agent.Planner
+	wk      *agent.Worker
+	main    *agent.MainAgent
 }
 
 type llmAuditProfile struct {
@@ -120,14 +117,6 @@ func noteLLMCallFailure(taskID string, profileID int64) bool {
 	return false
 }
 
-// resetLLMFailStreaksForTest clears every streak; test isolation only (the
-// escalation counter is package-global in-memory state).
-func resetLLMFailStreaksForTest() {
-	llmFailStreaks.Lock()
-	llmFailStreaks.m = map[string]int{}
-	llmFailStreaks.Unlock()
-}
-
 func resetLLMFailStreak(taskID string, profileID int64) {
 	llmFailStreaks.Lock()
 	defer llmFailStreaks.Unlock()
@@ -167,20 +156,18 @@ type taskLLMStreamHooks struct {
 	transition func(taskLLMSelection, db.TaskLLMTransition, error)
 }
 
-// current resolves the provider this role runs on, by precedence:
+// currentFor resolves the provider this role runs on, by precedence:
 // Agent binding → task LLM profile chain → global/environment configuration.
 // Binding wins over the task chain: a role explicitly assigned a model keeps running
 // on that model; only when the binding is missing or fails to build does it fall back
 // to the task chain, and to the global configuration when the chain is empty.
-// The returned profile id is non-zero only on the task-chain path — streamTaskLLM uses it to decide whether a quota error should advance the task's failover state (binding/global paths leave the chain state untouched, preserving existing semantics).
-func (r *taskLLMRuntime) current() (taskLLMSelection, error) {
-	return r.currentFor(context.Background())
-}
-
-// currentFor resolves like current, honoring a per-run profile pin set by the
-// engine for per-intent rotation (#85). A pin is only a dispatch preference:
-// the chain must still be in a ready state (an exhausted chain with no active
-// head stays exhausted) and the pinned id must belong to the task's chain.
+// The returned profile id is non-zero only on the task-chain path — streamTaskLLM
+// uses it to decide whether a quota error should advance the task's failover state
+// (binding/global paths leave the chain state untouched, preserving existing semantics).
+// A per-run profile pin set by the engine for per-intent rotation (#85) is honored:
+// a pin is only a dispatch preference; the chain must still be in a ready state
+// (an exhausted chain with no active head stays exhausted) and the pinned id must
+// belong to the task's chain.
 func (r *taskLLMRuntime) currentFor(ctx context.Context) (taskLLMSelection, error) {
 	taskNum, err := parseTaskID(r.taskID)
 	if err != nil {
@@ -228,7 +215,7 @@ func (r *taskLLMRuntime) currentFor(ctx context.Context) (taskLLMSelection, erro
 	return sel, nil
 }
 
-// activeCfg resolves the task's currently-active LLM config, mirroring current()'s
+// activeCfg resolves the task's currently-active LLM config, mirroring currentFor's
 // source precedence (agent binding → active chain profile → global). Read-only and
 // best-effort: ok=false when nothing resolves, leaving the per-setting fallback to
 // the caller. If failover switches profiles, the change takes effect on the next
@@ -576,7 +563,7 @@ func isRetryableStreamError(err error) bool {
 	return true
 }
 
-// CompactionWindow mirrors current()'s precedence so the context window always
+// CompactionWindow mirrors currentFor's precedence so the context window always
 // matches the provider the role will actually stream on.
 func (r *taskLLMRuntime) CompactionWindow() int {
 	if _, cfg, ok := r.s.agentBindingProvider(r.agentKey); ok {
@@ -641,9 +628,9 @@ func (s *Server) globalProvider() (llm.Provider, agent.Config, bool) {
 }
 
 // taskRuntimeAvailable reports whether every listed role can resolve a provider
-// under the runtime precedence in current(): the role's own binding first, then
+// under the runtime precedence in currentFor: the role's own binding first, then
 // the task chain, then global. An exhausted chain is a hard stop for unbound
-// roles rather than a silent fall through to global — same as current().
+// roles rather than a silent fall through to global — same as currentFor.
 func (s *Server) taskRuntimeAvailable(t *Task, agentKeys ...string) bool {
 	if t == nil || len(agentKeys) == 0 {
 		return false
@@ -724,8 +711,7 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	main.SetWebSearch(s.webSearchFor("mainagent"))
 	main.SetSteerWork(s.engine.SteerWork) // steer_work: real-time course correction on running work by a human
 	bundle := &taskAgentBundle{
-		runtime: goalRuntime, plannerRuntime: plannerRuntime, workerRuntime: workerRuntime,
-		mainRuntime: mainRuntime, pl: pl, wk: wk, main: main,
+		runtime: goalRuntime, pl: pl, wk: wk, main: main,
 	}
 	s.taskAgents[t.ID] = bundle
 	return bundle
