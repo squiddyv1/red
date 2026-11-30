@@ -281,7 +281,7 @@ func isHardFailure(err error) bool {
 // trimErr shortens an error for logs/UI — provider bodies can be long.
 func trimErr(err error) string {
 	s := strings.TrimSpace(strings.ReplaceAll(err.Error(), "\n", " "))
-	if head, cut := textutil.CutBytes(s, 300); cut {
+	if head, cut := textutil.CutBytesRune(s, 300); cut {
 		s = head + "…"
 	}
 	return s

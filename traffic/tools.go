@@ -145,7 +145,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 func SeedToolMetas() []actool.CoreTool { return (&Traffic{}).Tools() }
 
 func clip(s string, max int) string {
-	if head, cut := textutil.CutBytes(s, max); cut {
+	if head, cut := textutil.CutBytesRune(s, max); cut {
 		return head + fmt.Sprintf("\n... [truncated, %d bytes total; full content in the traffic file tree] ...", len(s))
 	}
 	return s

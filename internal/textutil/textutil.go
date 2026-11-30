@@ -52,6 +52,29 @@ func CutBytes(s string, n int) (string, bool) {
 	return s[:n], true
 }
 
+// CutBytesRune is CutBytes backed off to a rune boundary, so the cut never
+// splits a multi-byte UTF-8 character. It reports whether s was longer. Only a
+// cut that actually lands inside a rune moves: a cut on a rune start, and a cut
+// after an already-invalid byte, keep the raw CutBytes result.
+func CutBytesRune(s string, n int) (string, bool) {
+	if n <= 0 {
+		return "", len(s) > 0
+	}
+	if len(s) <= n {
+		return s, false
+	}
+	start := n
+	for start > 0 && !utf8.RuneStart(s[start]) {
+		start--
+	}
+	if start < n {
+		if r, size := utf8.DecodeRuneInString(s[start:]); (r != utf8.RuneError || size != 1) && start+size > n {
+			return s[:start], true
+		}
+	}
+	return s[:n], true
+}
+
 // TruncateBytes cuts s to at most max bytes on a rune boundary, counting the
 // ellipsis inside max. max <= 0 means unlimited. When max is smaller than the
 // ellipsis, the ellipsis is dropped so the result never exceeds max.

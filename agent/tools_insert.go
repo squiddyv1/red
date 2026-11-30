@@ -530,6 +530,10 @@ func (t *ToolSet) listUntestedAssets() actool.CoreTool {
 	)
 }
 
+// listAssetsIDsMax caps the ids branch of list_assets: fetching full asset rows
+// by id bypasses the DSL limit, so a large ids array must not return everything.
+const listAssetsIDsMax = 100
+
 // listAssets lets an agent query the asset table.
 func (t *ToolSet) listAssets() actool.CoreTool {
 	return readTool(
@@ -566,11 +570,19 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 
 			var assets []*db.Asset
 			var err error
+			var note string
 			switch {
 			case a.ID > 0:
 				assets, err = t.as.GetByIDsInScope(t.taskID, []int64{a.ID})
 			case len(a.IDs) > 0:
-				assets, err = t.as.GetByIDsInScope(t.taskID, a.IDs)
+				ids := a.IDs
+				if len(ids) > listAssetsIDsMax {
+					// Bound the tool result: a model asking for thousands of ids
+					// must not pull thousands of full asset rows into context.
+					note = fmt.Sprintf("showing %d of %d requested ids; request the rest in another call", listAssetsIDsMax, len(ids))
+					ids = ids[:listAssetsIDsMax]
+				}
+				assets, err = t.as.GetByIDsInScope(t.taskID, ids)
 			case a.DSL != "":
 				assets, err = t.as.QueryDSLInScope(a.DSL, a.Type, t.taskID, a.Limit, a.Offset)
 			default:
@@ -579,10 +591,14 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf("DSL error: " + err.Error()), nil
 			}
-			return jsonResult(map[string]any{
+			out := map[string]any{
 				"count":  len(assets),
 				"assets": assets,
-			})
+			}
+			if note != "" {
+				out["note"] = note
+			}
+			return jsonResult(out)
 		},
 	)
 }

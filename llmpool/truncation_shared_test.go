@@ -27,7 +27,9 @@ func TestTrimErrMatchesReference(t *testing.T) {
 		errors.New(strings.Repeat("x", 400)),
 		errors.New(strings.Repeat("中文错误", 100)),
 		errors.New(strings.Repeat("🔴", 100)),
-		errors.New("mixed éé\n" + strings.Repeat("内容", 120)),
+		// The mixed multi-byte input that used to land inside a rune moved to
+		// TestTrimErrDoesNotSplitUTF8: ticket 38 made the cut rune-safe, so it no
+		// longer matches this raw-byte reference by design.
 		errors.New("a\x80" + strings.Repeat("b", 400)),
 	}
 	for _, in := range inputs {
