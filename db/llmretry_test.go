@@ -14,20 +14,26 @@ func TestProfileRetryRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer d.Close()
+	// Close is registered first so it runs last (LIFO), after the row delete.
+	t.Cleanup(func() { d.Close() })
 
 	want := RetryOverride{
 		Connect: RetryRule{Attempts: 5, IntervalMS: 2000},
 		Empty:   RetryRule{Attempts: -1},
 		Stream:  RetryRule{IntervalMS: 250},
 	}
+	name := uniqueTestName(t, "t-retry-roundtrip")
 	id, err := d.SaveProfile(&LLMProfile{
-		Name: "t-retry-roundtrip", Format: "openai", Model: "m", APIKey: "k", Retry: want,
+		Name: name, Format: "openai", Model: "m", APIKey: "k", Retry: want,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
+	t.Cleanup(func() {
+		if _, err := d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id); err != nil {
+			t.Errorf("cleanup profile: %v", err)
+		}
+	})
 
 	got, err := d.ProfileByID(id)
 	if err != nil || got == nil {
@@ -71,16 +77,21 @@ func TestProfileRetryClampedOnSave(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer d.Close()
+	// Close is registered first so it runs last (LIFO), after the row delete.
+	t.Cleanup(func() { d.Close() })
 
 	id, err := d.SaveProfile(&LLMProfile{
-		Name: "t-retry-clamp", Format: "openai", Model: "m", APIKey: "k",
+		Name: uniqueTestName(t, "t-retry-clamp"), Format: "openai", Model: "m", APIKey: "k",
 		Retry: RetryOverride{Connect: RetryRule{Attempts: -99, IntervalMS: -5}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
+	t.Cleanup(func() {
+		if _, err := d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id); err != nil {
+			t.Errorf("cleanup profile: %v", err)
+		}
+	})
 	got, err := d.ProfileByID(id)
 	if err != nil || got == nil {
 		t.Fatalf("ProfileByID: %v", err)

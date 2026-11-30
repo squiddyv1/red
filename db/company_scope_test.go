@@ -331,19 +331,36 @@ func TestCompanyScopeAttribution(t *testing.T) {
 		d.Close()
 		t.Fatalf("startMax: %v", err)
 	}
+	// Everything this test creates is keyed off the run (not the asset-id
+	// watermark): on a reused database the previous run's company and its scope
+	// rules survive a failed cleanup and would otherwise claim this run's
+	// fixed-name assets. Close is registered first so it runs last (LIFO), after
+	// the row deletes.
+	t.Cleanup(func() { d.Close() })
+
+	stamp := time.Now().UnixNano()
+	a, b := (stamp>>16)%256, stamp%256
+	root := fmt.Sprintf("scopetest-%d.com", stamp)
+	sub := "api." + root
+	cidr := fmt.Sprintf("10.%d.%d.0/24", a, b)
+	ipIn := fmt.Sprintf("10.%d.%d.9", a, b)
+	ipOut := fmt.Sprintf("192.0.2.%d", stamp%256)
+	outDomain := fmt.Sprintf("other-%d.net", stamp)
+
+	var cid int64
 	t.Cleanup(func() {
-		_, _ = d.Exec(`DELETE FROM assets WHERE id > $1`, startMax)
-		d.Close()
+		if _, err := d.Exec(`DELETE FROM assets WHERE id > $1`, startMax); err != nil {
+			t.Errorf("cleanup assets: %v", err)
+			return
+		}
+		if cid != 0 {
+			if err := cs.DeleteCompany(cid); err != nil {
+				t.Errorf("cleanup company: %v", err)
+			}
+		}
 	})
 
-	uniq := startMax + 1
-	root := fmt.Sprintf("scopetest%d.com", uniq)
-	sub := "api." + root
-	ipIn := "198.51.100.9"
-	ipOut := "203.0.113.9"
-	outDomain := fmt.Sprintf("other%d.net", uniq)
-
-	cid, _, err := cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", uniq), "")
+	cid, _, err = cs.UpsertCompany(fmt.Sprintf("ScopeCo %d", stamp), "")
 	if err != nil {
 		t.Fatalf("UpsertCompany: %v", err)
 	}
@@ -359,7 +376,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 		t.Fatalf("pre-scope asset should be unattributed, got %v", *preCompanyID)
 	}
 
-	cs.AddScope(cid, []string{root, "198.51.100.0/24"}, "unit test")
+	cs.AddScope(cid, []string{root, cidr}, "unit test")
 
 	mustCid := func(id int64, want int64, label string) {
 		var cID *int64

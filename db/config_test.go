@@ -17,9 +17,13 @@ func TestPoolProfilesOrder(t *testing.T) {
 	if err != nil {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
-	defer d.Close()
+	// Register Close before the row deletes so it runs last (LIFO): a deferred
+	// Close would run before t.Cleanup and the deletes would silently hit a
+	// closed connection, leaking rows into the next run.
+	t.Cleanup(func() { d.Close() })
 
-	mk := func(name string, priority int, exclude bool, key string) int64 {
+	mk := func(base string, priority int, exclude bool, key string) (int64, string) {
+		name := uniqueTestName(t, base)
 		id, err := d.SaveProfile(&LLMProfile{
 			Name: name, Format: "openai", Model: "m", APIKey: key,
 			Priority: priority, PoolExclude: exclude,
@@ -27,13 +31,17 @@ func TestPoolProfilesOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id) })
-		return id
+		t.Cleanup(func() {
+			if _, err := d.Exec(`DELETE FROM llm_profiles WHERE id=$1`, id); err != nil {
+				t.Errorf("cleanup profile %s: %v", name, err)
+			}
+		})
+		return id, name
 	}
-	lo := mk("t-pool-lo", 1, false, "k1")
-	hi := mk("t-pool-hi", 9, false, "k2")
-	mk("t-pool-excluded", 99, true, "k3") // excluded despite the top priority
-	mk("t-pool-nokey", 50, false, "")     // no key → cannot serve anything
+	lo, loName := mk("t-pool-lo", 1, false, "k1")
+	hi, hiName := mk("t-pool-hi", 9, false, "k2")
+	_, excludedName := mk("t-pool-excluded", 99, true, "k3") // excluded despite the top priority
+	_, noKeyName := mk("t-pool-nokey", 50, false, "")        // no key → cannot serve anything
 
 	chain, err := d.PoolProfiles()
 	if err != nil {
@@ -42,11 +50,11 @@ func TestPoolProfilesOrder(t *testing.T) {
 	var got []int64
 	for _, p := range chain {
 		switch p.Name {
-		case "t-pool-lo", "t-pool-hi":
+		case loName, hiName:
 			got = append(got, p.ID)
-		case "t-pool-excluded":
+		case excludedName:
 			t.Fatal("pool_exclude profile entered the failover chain")
-		case "t-pool-nokey":
+		case noKeyName:
 			t.Fatal("keyless profile entered the failover chain")
 		}
 	}
