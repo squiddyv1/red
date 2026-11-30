@@ -129,6 +129,10 @@ type Interceptor struct {
 	enabledTools map[string]bool // nil means not loaded yet
 	pending      *pendingManager
 	reviewer     Reviewer // nil = LLM fallback judge not wired
+	// afterPendingRegistered, when set, runs after the pending row and its
+	// channel exist and just before HandleAsk blocks. Test hook only: nil in
+	// production.
+	afterPendingRegistered func(pendingID int64)
 }
 
 // SetReviewer installs the LLM fallback judge callback. Passing nil disables it.
@@ -601,6 +605,9 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 	if saved, err := i.db.GetInterceptDetail(pendingID); err == nil && saved != nil && saved.Status != "pending" {
 		return saved.Status == "allowed" || (saved.Audit != nil && saved.Audit.EffectiveAction == "allow")
 	}
+	if i.afterPendingRegistered != nil {
+		i.afterPendingRegistered(pendingID)
+	}
 
 	detail, _ := json.Marshal(map[string]any{
 		"pending_id": pendingID,
@@ -628,9 +635,7 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 		case allowed := <-ch:
 			return allowed
 		case <-ctx.Done():
-			_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny", "work cancelled")
-			_ = i.db.CompleteIntercept(pendingID, audit.RunID, audit.ToolUseID, "not_executed", "work cancelled before execution", false)
-			return false
+			return i.cancelPending(pendingID, audit)
 		}
 	}
 
@@ -654,15 +659,33 @@ func (i *Interceptor) HandleAsk(ctx context.Context, convID int64, dec Decision,
 			return false
 		}
 		if !resolved {
-			detail, err := i.db.GetInterceptDetail(pendingID)
-			return err == nil && detail != nil && (detail.Status == "allowed" || (detail.Audit != nil && detail.Audit.EffectiveAction == "allow"))
+			return i.decidedAllows(pendingID)
 		}
 		return allowed
 	case <-ctx.Done():
-		_, _ = i.db.ResolveIntercept(pendingID, "denied", "deny", "work cancelled")
-		_ = i.db.CompleteIntercept(pendingID, audit.RunID, audit.ToolUseID, "not_executed", "work cancelled before execution", false)
-		return false
+		return i.cancelPending(pendingID, audit)
 	}
+}
+
+// decidedAllows reports whether a request that was no longer pending when we
+// tried to settle it was decided as an approval. Timeout and cancellation both
+// yield to a decision that raced with them instead of overwriting it.
+func (i *Interceptor) decidedAllows(pendingID int64) bool {
+	detail, err := i.db.GetInterceptDetail(pendingID)
+	return err == nil && detail != nil && (detail.Status == "allowed" || (detail.Audit != nil && detail.Audit.EffectiveAction == "allow"))
+}
+
+// cancelPending settles a pending approval after the worker context was
+// cancelled. A decision committed concurrently wins, exactly as it does on the
+// timeout path: the row is read back and the approval is honored rather than
+// overwritten with "work cancelled".
+func (i *Interceptor) cancelPending(pendingID int64, audit *db.InterceptAudit) bool {
+	resolved, err := i.db.ResolveIntercept(pendingID, "denied", "deny", "work cancelled")
+	if err == nil && !resolved {
+		return i.decidedAllows(pendingID)
+	}
+	_ = i.db.CompleteIntercept(pendingID, audit.RunID, audit.ToolUseID, "not_executed", "work cancelled before execution", false)
+	return false
 }
 
 var ErrAlreadyDecided = errors.New("approval already decided or does not exist; please refresh the list")
