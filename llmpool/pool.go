@@ -96,29 +96,25 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 					return // caller stopped consuming (cancel / early exit)
 				}
 				if err != nil {
-					return // terminal error already handed to the caller
+					// Terminal, non-failover error: surface it without resetting the
+					// breaker. Complete does reset here; Stream deliberately keeps the
+					// member's accumulated failures — bug B3 / ticket 31.
+					p.settleHealth(m, false)
+					return
 				}
 			}
 			if failed == nil {
-				p.health.Pass(m.ID) // completed (or failed in a non-failover way)
+				p.settleHealth(m, true)
 				return
 			}
 			lastErr = failed
-			hard := isHardFailure(failed)
-			if p.health.Trip(m.ID, trimErr(failed), hard) {
-				log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, trimErr(failed))
-			}
+			var next *Member
 			if i+1 < len(order) {
-				n := order[i+1]
-				log.Printf("[llmpool] LLM failover: %q(%s) → %q(%s), reason: %s",
-					m.Name, m.Model, n.Name, n.Model, trimErr(failed))
+				next = order[i+1]
 			}
+			p.noteFailure(m, next, failed)
 		}
-		if lastErr == nil {
-			lastErr = ErrExhausted
-		}
-		log.Printf("[llmpool] failover chain exhausted (all %d profiles failed), last error: %s", len(order), trimErr(lastErr))
-		yield(llm.StreamEvent{}, fmt.Errorf("%w: %v", ErrExhausted, lastErr))
+		yield(llm.StreamEvent{}, p.exhausted(order, lastErr))
 	}
 }
 
@@ -133,31 +129,57 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 	for i, m := range order {
 		msg, sr, usage, err := m.Prov.Complete(ctx, req)
 		if err == nil {
-			p.health.Pass(m.ID)
+			p.settleHealth(m, true)
 			return msg, sr, usage, nil
 		}
 		if !shouldFailover(ctx, err) {
-			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is
-			// without tripping health, matching Stream's non-failover path.
-			p.health.Pass(m.ID)
+			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is.
+			// Complete resets the breaker here, unlike Stream's non-failover path —
+			// bug B3 / ticket 31, preserved deliberately.
+			p.settleHealth(m, true)
 			return llm.Message{}, "", llm.Usage{}, err
 		}
 		lastErr = err
-		hard := isHardFailure(err)
-		if p.health.Trip(m.ID, trimErr(err), hard) {
-			log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, trimErr(err))
-		}
+		var next *Member
 		if i+1 < len(order) {
-			n := order[i+1]
-			log.Printf("[llmpool] LLM failover: %q(%s) → %q(%s), reason: %s",
-				m.Name, m.Model, n.Name, n.Model, trimErr(err))
+			next = order[i+1]
 		}
+		p.noteFailure(m, next, err)
 	}
+	return llm.Message{}, "", llm.Usage{}, p.exhausted(order, lastErr)
+}
+
+// noteFailure records a failover-eligible failure on m: it trips the breaker and
+// logs both the trip and, when a member remains, the failover. next is nil at the
+// tail of the chain.
+func (p *Pool) noteFailure(m, next *Member, err error) {
+	hard := isHardFailure(err)
+	if p.health.Trip(m.ID, trimErr(err), hard) {
+		log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, trimErr(err))
+	}
+	if next != nil {
+		log.Printf("[llmpool] LLM failover: %q(%s) → %q(%s), reason: %s",
+			m.Name, m.Model, next.Name, next.Model, trimErr(err))
+	}
+}
+
+// exhausted builds the terminal ErrExhausted error and logs it once.
+func (p *Pool) exhausted(order []*Member, lastErr error) error {
 	if lastErr == nil {
 		lastErr = ErrExhausted
 	}
 	log.Printf("[llmpool] failover chain exhausted (all %d profiles failed), last error: %s", len(order), trimErr(lastErr))
-	return llm.Message{}, "", llm.Usage{}, fmt.Errorf("%w: %v", ErrExhausted, lastErr)
+	return fmt.Errorf("%w: %v", ErrExhausted, lastErr)
+}
+
+// settleHealth records the health outcome of an attempt that ends the request.
+// pass=false leaves the breaker untouched: the Stream non-failover error path
+// deliberately keeps accumulated failures, while Complete resets them. That
+// asymmetry is bug B3 (ticket 31) and is preserved here, not fixed.
+func (p *Pool) settleHealth(m *Member, pass bool) {
+	if pass {
+		p.health.Pass(m.ID)
+	}
 }
 
 // order picks the members to try, in order: skip those in a cooling-off window
