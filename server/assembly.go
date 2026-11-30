@@ -410,3 +410,19 @@ func buildDomainReg(as *db.AssetStore) map[string]actool.CoreTool {
 	}
 	return reg
 }
+
+func jsonStrSlice(raw json.RawMessage) []string {
+	var out []string
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return out
+}
+
+func jsonStrMap(raw json.RawMessage) map[string]string {
+	out := map[string]string{}
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &out)
+	}
+	return out
+}

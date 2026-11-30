@@ -47,7 +47,9 @@ type Engine struct {
 	jobs   chan job
 	cool   sync.Map // dedup/cooldown: "kind:id" -> time.Time (last run)
 	once   sync.Once
+	wg     sync.WaitGroup // one per worker; Close waits on it
 	closed chan struct{}
+	exec   func(job) // runs one job; nil = the real DNS/HTTP work (test seam)
 }
 
 const (
@@ -81,10 +83,16 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		jobs:   make(chan job, queueSize),
 		closed: make(chan struct{}),
 	}
+	e.start(workers)
+	return e
+}
+
+// start launches the worker pool.
+func (e *Engine) start(workers int) {
+	e.wg.Add(workers)
 	for i := 0; i < workers; i++ {
 		go e.worker()
 	}
-	return e
 }
 
 // buildClient returns an HTTP client that dials via the recording proxy (resolved
@@ -134,16 +142,26 @@ func (e *Engine) enqueue(j job) {
 
 func id0(id int64) bool { return id <= 0 }
 
-// Close stops the workers (idempotent).
+// Close stops the workers and waits for them to finish, so an in-flight
+// UpsertIP/UpsertHTTPService has completed before Close returns (idempotent).
+// Jobs still queued but not started are dropped; enqueueing after Close is a
+// no-op (the non-blocking send just fills the buffer).
 func (e *Engine) Close() {
 	if e == nil {
 		return
 	}
 	e.once.Do(func() { close(e.closed) })
+	e.wg.Wait()
 }
 
 func (e *Engine) worker() {
+	defer e.wg.Done()
 	for {
+		select {
+		case <-e.closed:
+			return
+		default:
+		}
 		select {
 		case <-e.closed:
 			return
@@ -151,13 +169,22 @@ func (e *Engine) worker() {
 			if e.onCooldown(j) {
 				continue
 			}
-			switch j.kind {
-			case jobDNS:
-				e.doDNS(j.id, j.arg)
-			case jobHTTP:
-				e.doHTTP(j.id, j.arg)
-			}
+			e.run(j)
 		}
+	}
+}
+
+// run executes one job (or the test hook, when set).
+func (e *Engine) run(j job) {
+	if e.exec != nil {
+		e.exec(j)
+		return
+	}
+	switch j.kind {
+	case jobDNS:
+		e.doDNS(j.id, j.arg)
+	case jobHTTP:
+		e.doHTTP(j.id, j.arg)
 	}
 }
 

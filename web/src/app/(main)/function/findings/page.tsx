@@ -17,8 +17,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { FindingDuplicateReviews } from "@/components/finding-duplicate-reviews";
-import { PageHeader } from "@/components/page-header";
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
@@ -807,17 +805,6 @@ export default function FindingsPage() {
     [assetScope, assetTree.nodes, view],
   );
 
-  const reloadAfterDuplicateResolution = React.useCallback(() => {
-    void loadFlat();
-    if (view === "asset") void loadAssetTree();
-    api
-      .findingStats()
-      .then(setStats)
-      .catch(() => {
-        // The review decision remains applied even if the aggregate refresh fails.
-      });
-  }, [loadAssetTree, loadFlat, view]);
-
   const rowProps = {
     selectedIds,
     onToggleSelected: toggleSelected,
@@ -865,23 +852,22 @@ export default function FindingsPage() {
   );
 
   return (
-    <div className="flex w-full min-w-0 flex-1 flex-col gap-6">
-      <PageHeader
-        title="Findings"
-        description="Cross-task vulnerability overview."
-        actions={
-          <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
-            <TabsList>
-              <TabsTrigger value="flat">All findings</TabsTrigger>
-              <TabsTrigger value="grouped">By task</TabsTrigger>
-              <TabsTrigger value="asset">By asset</TabsTrigger>
-            </TabsList>
-          </Tabs>
-        }
-      />
+    <div className="flex flex-1 flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <span className="label-caps">Functions</span>
+          <h1 className="text-xl font-medium tracking-tight">Findings</h1>
+          <p className="text-muted-foreground text-sm">Cross-task vulnerability overview</p>
+        </div>
+        <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
+          <TabsList>
+            <TabsTrigger value="flat">All findings</TabsTrigger>
+            <TabsTrigger value="grouped">By task</TabsTrigger>
+            <TabsTrigger value="asset">By asset</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
       <div className="flex flex-1 flex-col gap-5">
-        <FindingDuplicateReviews onResolved={reloadAfterDuplicateResolution} />
-
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {statCards.map((stat) => {
             const StatIcon = stat.icon;

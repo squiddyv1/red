@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/Autumn-27/artex/internal/textutil"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -96,29 +97,25 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 					return // caller stopped consuming (cancel / early exit)
 				}
 				if err != nil {
-					return // terminal error already handed to the caller
+					// Terminal, non-failover error: surface it as-is. Like Complete,
+					// this clears the breaker — a deterministic failure is not a
+					// transient health signal worth accumulating.
+					p.settleHealth(m)
+					return
 				}
 			}
 			if failed == nil {
-				p.health.Pass(m.ID) // completed (or failed in a non-failover way)
+				p.settleHealth(m)
 				return
 			}
 			lastErr = failed
-			hard := isHardFailure(failed)
-			if p.health.Trip(m.ID, trimErr(failed), hard) {
-				log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, trimErr(failed))
-			}
+			var next *Member
 			if i+1 < len(order) {
-				n := order[i+1]
-				log.Printf("[llmpool] LLM failover: %q(%s) → %q(%s), reason: %s",
-					m.Name, m.Model, n.Name, n.Model, trimErr(failed))
+				next = order[i+1]
 			}
+			p.noteFailure(m, next, failed)
 		}
-		if lastErr == nil {
-			lastErr = ErrExhausted
-		}
-		log.Printf("[llmpool] failover chain exhausted (all %d profiles failed), last error: %s", len(order), trimErr(lastErr))
-		yield(llm.StreamEvent{}, fmt.Errorf("%w: %v", ErrExhausted, lastErr))
+		yield(llm.StreamEvent{}, p.exhausted(order, lastErr))
 	}
 }
 
@@ -133,31 +130,53 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 	for i, m := range order {
 		msg, sr, usage, err := m.Prov.Complete(ctx, req)
 		if err == nil {
-			p.health.Pass(m.ID)
+			p.settleHealth(m)
 			return msg, sr, usage, nil
 		}
 		if !shouldFailover(ctx, err) {
-			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is
-			// without tripping health, matching Stream's non-failover path.
-			p.health.Pass(m.ID)
+			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is.
+			// Both transports clear the breaker here instead of banking a failure.
+			p.settleHealth(m)
 			return llm.Message{}, "", llm.Usage{}, err
 		}
 		lastErr = err
-		hard := isHardFailure(err)
-		if p.health.Trip(m.ID, trimErr(err), hard) {
-			log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, trimErr(err))
-		}
+		var next *Member
 		if i+1 < len(order) {
-			n := order[i+1]
-			log.Printf("[llmpool] LLM failover: %q(%s) → %q(%s), reason: %s",
-				m.Name, m.Model, n.Name, n.Model, trimErr(err))
+			next = order[i+1]
 		}
+		p.noteFailure(m, next, err)
 	}
+	return llm.Message{}, "", llm.Usage{}, p.exhausted(order, lastErr)
+}
+
+// noteFailure records a failover-eligible failure on m: it trips the breaker and
+// logs both the trip and, when a member remains, the failover. next is nil at the
+// tail of the chain.
+func (p *Pool) noteFailure(m, next *Member, err error) {
+	hard := isHardFailure(err)
+	if p.health.Trip(m.ID, trimErr(err), hard) {
+		log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, trimErr(err))
+	}
+	if next != nil {
+		log.Printf("[llmpool] LLM failover: %q(%s) → %q(%s), reason: %s",
+			m.Name, m.Model, next.Name, next.Model, trimErr(err))
+	}
+}
+
+// exhausted builds the terminal ErrExhausted error and logs it once.
+func (p *Pool) exhausted(order []*Member, lastErr error) error {
 	if lastErr == nil {
 		lastErr = ErrExhausted
 	}
 	log.Printf("[llmpool] failover chain exhausted (all %d profiles failed), last error: %s", len(order), trimErr(lastErr))
-	return llm.Message{}, "", llm.Usage{}, fmt.Errorf("%w: %v", ErrExhausted, lastErr)
+	return fmt.Errorf("%w: %v", ErrExhausted, lastErr)
+}
+
+// settleHealth records an attempt that ends the request without a failover-
+// eligible failure — success, or a terminal non-failover error — as healthy, so
+// the breaker is cleared either way. Stream and Complete settle identically.
+func (p *Pool) settleHealth(m *Member) {
+	p.health.Pass(m.ID)
 }
 
 // order picks the members to try, in order: skip those in a cooling-off window
@@ -262,8 +281,8 @@ func isHardFailure(err error) bool {
 // trimErr shortens an error for logs/UI — provider bodies can be long.
 func trimErr(err error) string {
 	s := strings.TrimSpace(strings.ReplaceAll(err.Error(), "\n", " "))
-	if len(s) > 300 {
-		s = s[:300] + "…"
+	if head, cut := textutil.CutBytesRune(s, 300); cut {
+		s = head + "…"
 	}
 	return s
 }

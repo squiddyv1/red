@@ -175,14 +175,6 @@ func (d *DB) GetTaskArchive(id int64) (*TaskArchive, error) {
 	return item, err
 }
 
-func (d *DB) GetTaskArchiveByTask(taskID int64) (*TaskArchive, error) {
-	item, err := scanTaskArchive(d.QueryRow(`SELECT `+taskArchiveCols+` FROM task_archives WHERE task_id=$1`, taskID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	return item, err
-}
-
 func (d *DB) ListTaskArchives(search, state string, page, size int) (TaskArchivePage, error) {
 	if page < 1 {
 		page = 1
@@ -192,15 +184,16 @@ func (d *DB) ListTaskArchives(search, state string, page, size int) (TaskArchive
 	}
 	search = strings.TrimSpace(search)
 	state = strings.TrimSpace(state)
-	where := `WHERE ($1='' OR task_id::text ILIKE '%'||$1||'%' OR task_name ILIKE '%'||$1||'%' OR task_description ILIKE '%'||$1||'%')
+	pattern := likeContains(search)
+	where := `WHERE ($1='' OR task_id::text ILIKE $3 ESCAPE '\' OR task_name ILIKE $3 ESCAPE '\' OR task_description ILIKE $3 ESCAPE '\')
 AND ($2='' OR state=$2)`
 	var out TaskArchivePage
 	out.Page, out.Size = page, size
-	if err := d.QueryRow(`SELECT count(*) FROM task_archives `+where, search, state).Scan(&out.Total); err != nil {
+	if err := d.QueryRow(`SELECT count(*) FROM task_archives `+where, search, state, pattern).Scan(&out.Total); err != nil {
 		return out, err
 	}
 	rows, err := d.Query(`SELECT `+taskArchiveCols+` FROM task_archives `+where+`
-ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $3 OFFSET $4`, search, state, size, (page-1)*size)
+ORDER BY COALESCE(archived_at, requested_at) DESC, id DESC LIMIT $4 OFFSET $5`, search, state, pattern, size, (page-1)*size)
 	if err != nil {
 		return out, err
 	}
@@ -270,6 +263,9 @@ LIMIT 1`, taskID).Scan(&dependent)
 			return nil, err
 		}
 		sources = append(sources, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err
@@ -636,6 +632,9 @@ func (d *DB) snapshotTaskArchive(taskID int64, llmRecords io.Writer) (*TaskArchi
 			return nil, err
 		}
 		sources = append(sources, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
 	}
 	if err := rows.Close(); err != nil {
 		return nil, err

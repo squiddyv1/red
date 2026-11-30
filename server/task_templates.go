@@ -32,7 +32,12 @@ func decodeTaskTemplateRequest(w http.ResponseWriter, r *http.Request, req *task
 	r.Body = http.MaxBytesReader(w, r.Body, maxTaskTemplateRequestBytes)
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
-		writeDecodeError(w, err)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "request body too large")
+		} else {
+			writeErr(w, http.StatusBadRequest, err.Error())
+		}
 		return nil, false
 	}
 	var raw map[string]json.RawMessage
@@ -139,9 +144,8 @@ func (s *Server) pgUpdateTaskTemplate(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task template id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task template id")
 		return
 	}
 	var req taskTemplateRequest
@@ -186,9 +190,8 @@ func (s *Server) pgDeleteTaskTemplate(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task template id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task template id")
 		return
 	}
 	deleted, err := pg.DeleteTaskTemplate(id)

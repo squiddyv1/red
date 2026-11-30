@@ -220,8 +220,7 @@ func (f FindingFilter) where() (string, []any) {
 		conds = append(conds, fmt.Sprintf("f.asset_ids @> ANY($%d::jsonb[])", len(args)))
 	}
 	if query := strings.TrimSpace(f.Query); query != "" {
-		escaped := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(query)
-		args = append(args, "%"+escaped+"%")
+		args = append(args, likeContains(query))
 		placeholder := fmt.Sprintf("$%d", len(args))
 		conds = append(conds, fmt.Sprintf(`(
 			COALESCE(f.name, '') ILIKE %s ESCAPE '\' OR
@@ -391,7 +390,7 @@ func (s *ExplorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int
 		JOIN exploration_nodes n ON n.id=f.node_id AND n.exploration_id=t.exploration_id
 		WHERE f.id=$1 AND f.node_id=$2 AND t.exploration_id=$3 AND n.kind='finding'
 		FOR SHARE OF f, t, n`, findingID, findingNodeID, s.expID).Scan(&liveNodeID)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return 0, Activity{}, ErrFindingOriginUnavailable
 	}
 	if err != nil {
@@ -456,15 +455,11 @@ func (s *ExplorationStore) AddFindingFollowUpIntent(findingID, findingNodeID int
 	if len(metadata) == 0 {
 		metadata = json.RawMessage(`{}`)
 	}
-	if err := tx.QueryRow(`
-INSERT INTO activity(exploration_id, node_id, worker, kind, tool, tool_use_id, is_error, summary, detail, metadata, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-VALUES ($1,$2,NULLIF($3,''),NULLIF($4,''),NULLIF($5,''),NULLIF($6,''),$7,NULLIF($8,''),NULLIF($9,''),$10,$11,$12,$13,$14)
-RETURNING id, created_at`, s.expID, audit.NodeID, utf8Clean(audit.Worker), utf8Clean(audit.Kind), utf8Clean(audit.Tool), utf8Clean(audit.ToolUseID), audit.IsError,
-		utf8Clean(audit.Summary), utf8Clean(audit.Detail), metadata, audit.InputTokens, audit.OutputTokens, audit.CacheReadTokens, audit.CacheWriteTokens).
-		Scan(&audit.ID, &audit.CreatedAt); err != nil {
+	audit.Metadata = metadata
+	audit.ID, audit.CreatedAt, err = insertActivityRow(tx, activityTable, activityScopeCol, s.expID, audit)
+	if err != nil {
 		return 0, Activity{}, err
 	}
-	audit.Metadata = metadata
 	if err := tx.Commit(); err != nil {
 		return 0, Activity{}, err
 	}
@@ -484,15 +479,13 @@ func (d *DB) ListFindingsForExport(f FindingFilter, ids []int64) ([]*DBFinding, 
 	var q string
 	var args []any
 	if len(ids) > 0 {
-		ph := make([]string, len(ids))
-		for i, id := range ids {
-			ph[i] = fmt.Sprintf("$%d", i+1)
+		for _, id := range ids {
 			args = append(args, id)
 		}
 		q = `SELECT ` + cols + `
 			FROM findings f
 			LEFT JOIN tasks t ON f.task_id = t.id
-			WHERE f.id IN (` + strings.Join(ph, ",") + `)
+			WHERE f.id IN (` + inPlaceholders(1, len(ids)) + `)
 			` + order
 	} else {
 		scoped, err := d.applyAssetScope(f)
@@ -650,7 +643,7 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 		&f.ID, &f.TaskID, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity,
 		&f.Summary, &f.Evidence, &f.Worker, &aidsJSON, &f.Status, &f.CreatedAt,
 		&f.TaskDescription, &f.EvidenceVersion, &f.ReportEvidenceVersion, &f.TrafficCount, &f.Report)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -731,7 +724,7 @@ func (d *DB) SetFindingReportByNodeID(nodeID int64, report string) (int64, error
 func (d *DB) setFindingCol(id int64, col, jsonKey, val string) (int64, error) {
 	var nodeID *int64
 	err := d.QueryRow(`UPDATE findings SET `+col+`=$1 WHERE id=$2 RETURNING node_id`, val, id).Scan(&nodeID)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
 	if err != nil {

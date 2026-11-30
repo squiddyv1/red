@@ -117,8 +117,7 @@ func (s *Server) interceptCreateRule(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req interceptRuleReq
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if err := validateInterceptRuleReq(req); err != nil {
@@ -139,14 +138,12 @@ func (s *Server) interceptUpdateRule(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad rule id")
 	if !ok {
-		writeErr(w, 400, "bad rule id")
 		return
 	}
 	var req interceptRuleReq
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if err := validateInterceptRuleReq(req); err != nil {
@@ -167,9 +164,8 @@ func (s *Server) interceptDeleteRule(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad rule id")
 	if !ok {
-		writeErr(w, 400, "bad rule id")
 		return
 	}
 	if err := pg.DeleteInterceptRule(id); err != nil {
@@ -185,16 +181,14 @@ func (s *Server) interceptToggleRule(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad rule id")
 	if !ok {
-		writeErr(w, 400, "bad rule id")
 		return
 	}
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if err := pg.ToggleInterceptRule(id, req.Enabled); err != nil {
@@ -228,9 +222,8 @@ func (s *Server) interceptGetOne(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad pending id")
 	if !ok {
-		writeErr(w, 400, "bad pending id")
 		return
 	}
 	p, err := pg.GetInterceptPending(id)
@@ -351,16 +344,14 @@ func interceptPageParams(q url.Values) (int, int) {
 }
 
 func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad pending id")
 	if !ok {
-		writeErr(w, 400, "bad pending id")
 		return
 	}
 	var req struct {
 		Decision string `json:"decision"` // "allowed" | "denied"
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if req.Decision != "allowed" && req.Decision != "denied" {
@@ -397,8 +388,7 @@ func (s *Server) interceptSetToolConfig(w http.ResponseWriter, r *http.Request) 
 	var req struct {
 		EnabledTools []string `json:"enabled_tools"`
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if req.EnabledTools == nil {
@@ -422,8 +412,7 @@ func (s *Server) interceptGetJudgeConfig(w http.ResponseWriter, r *http.Request)
 // interceptSetJudgeConfig persists the judge configuration.
 func (s *Server) interceptSetJudgeConfig(w http.ResponseWriter, r *http.Request) {
 	var req intercept.JudgeConfig
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	switch req.FailAction {
@@ -513,9 +502,8 @@ func (s *Server) interceptDetail(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
-	if !ok || id <= 0 {
-		writeErr(w, 400, "bad approval id")
+	id, ok := pathIDPositive(w, r, "id", "bad approval id")
+	if !ok {
 		return
 	}
 	detail, err := pg.GetInterceptDetail(id)
@@ -536,9 +524,8 @@ func (s *Server) interceptExecution(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
-	if !ok || id <= 0 {
-		writeErr(w, 400, "bad approval id")
+	id, ok := pathIDPositive(w, r, "id", "bad approval id")
+	if !ok {
 		return
 	}
 	target, err := pg.GetInterceptExecution(id)
@@ -573,4 +560,34 @@ func (s *Server) interceptExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"conversation_id": target.ConversationID, "task_id": target.TaskID, "session": target.Session, "seq": target.Seq, "items": activityDTOs(target.Items)})
+}
+
+// registerInterceptRoutes registers the global, asset and task interception rule endpoints.
+func (s *Server) registerInterceptRoutes(mux *http.ServeMux) {
+	// interception rule management
+	mux.HandleFunc("GET /api/intercept/rules", s.interceptListRules)
+	mux.HandleFunc("POST /api/intercept/rules", s.interceptCreateRule)
+	mux.HandleFunc("PUT /api/intercept/rules/{id}", s.interceptUpdateRule)
+	mux.HandleFunc("DELETE /api/intercept/rules/{id}", s.interceptDeleteRule)
+	mux.HandleFunc("POST /api/intercept/rules/{id}/toggle", s.interceptToggleRule)
+
+	// asset interception rule management (global blocklist: domains/IPs/URLs/CIDRs)
+	mux.HandleFunc("GET /api/asset-intercept/rules", s.assetInterceptListRules)
+	mux.HandleFunc("POST /api/asset-intercept/rules", s.assetInterceptCreateRule)
+	mux.HandleFunc("PUT /api/asset-intercept/rules/{id}", s.assetInterceptUpdateRule)
+	mux.HandleFunc("DELETE /api/asset-intercept/rules/{id}", s.assetInterceptDeleteRule)
+	mux.HandleFunc("POST /api/asset-intercept/rules/{id}/toggle", s.assetInterceptToggleRule)
+
+	mux.HandleFunc("GET /api/intercept/pending", s.interceptListPending)
+	mux.HandleFunc("GET /api/intercept/pending/{id}", s.interceptGetOne)
+	mux.HandleFunc("POST /api/intercept/pending/{id}/decide", s.interceptDecide)
+	mux.HandleFunc("GET /api/intercept/history", s.interceptHistory)
+	mux.HandleFunc("GET /api/intercept/history/{id}", s.interceptDetail)
+	mux.HandleFunc("GET /api/intercept/history/{id}/execution", s.interceptExecution)
+	mux.HandleFunc("GET /api/intercept/task/{taskID}", s.interceptListTaskItems)
+	mux.HandleFunc("GET /api/intercept/tool-config", s.interceptGetToolConfig)
+	mux.HandleFunc("PUT /api/intercept/tool-config", s.interceptSetToolConfig)
+	mux.HandleFunc("GET /api/intercept/judge", s.interceptGetJudgeConfig)
+	mux.HandleFunc("PUT /api/intercept/judge", s.interceptSetJudgeConfig)
+	mux.HandleFunc("GET /api/intercept/judge/usage", s.interceptJudgeUsage) // cumulative token usage of fallback approval
 }

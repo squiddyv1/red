@@ -116,7 +116,7 @@ ORDER BY enabled DESC, id`)
 func (d *DB) NotificationChannelByID(ctx context.Context, id int64) (*NotificationChannel, error) {
 	row := d.QueryRowContext(ctx, `SELECT `+notificationChannelCols+` FROM notification_channels WHERE id=$1`, id)
 	c, err := scanNotificationChannel(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotificationChannelNotFound
 	}
 	return c, err
@@ -365,13 +365,11 @@ WHERE NOT fanned_out ORDER BY id FOR UPDATE SKIP LOCKED LIMIT $1`, limit)
 	}
 
 	// Mark this round's events as dispatched. Events that hit no channel are marked too (see the function comment).
-	ids := make([]string, 0, len(events))
 	markArgs := make([]any, 0, len(events))
 	for _, ev := range events {
 		markArgs = append(markArgs, ev.ID)
-		ids = append(ids, fmt.Sprintf("$%d", len(markArgs)))
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE notification_events SET fanned_out=true WHERE id IN (`+strings.Join(ids, ",")+`)`, markArgs...); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE notification_events SET fanned_out=true WHERE id IN (`+inPlaceholders(1, len(markArgs))+`)`, markArgs...); err != nil {
 		return 0, 0, err
 	}
 	return len(events), len(toInsert), tx.Commit()
@@ -517,7 +515,7 @@ func SetFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string
 	scanErr := tx.QueryRowContext(ctx, `SELECT vulnclass, name, severity, summary, task_id, asset_ids, status
 FROM findings WHERE id=$1 FOR UPDATE`, id).
 		Scan(&vulnclass, &name, &severity, &summary, &taskID, &assetIDs, &from)
-	if scanErr == sql.ErrNoRows {
+	if errors.Is(scanErr, sql.ErrNoRows) {
 		return "", false, false, false, nil
 	}
 	if scanErr != nil {

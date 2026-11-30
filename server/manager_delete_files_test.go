@@ -278,3 +278,17 @@ func assertPathExists(t *testing.T, path string) {
 		t.Fatalf("expected %s to remain: %v", path, err)
 	}
 }
+
+// deleteTaskFiles retains the standalone helper contract used by the focused
+// tests above; production deletes go through stageTaskFiles and commit.
+func deleteTaskFiles(dataDir, taskID string, explorationID int64) (bool, error) {
+	stage, err := stageTaskFiles(dataDir, taskID, explorationID)
+	if err != nil {
+		return false, err
+	}
+	deleted := stage.deleted
+	if err := stage.commit(); err != nil {
+		return deleted, err
+	}
+	return deleted, nil
+}

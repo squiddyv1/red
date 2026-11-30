@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -471,23 +470,16 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 				Reason     string       `json:"reason"`
 			}
 			_ = json.Unmarshal(in, &a)
-			items := a.Entries
-			if len(items) == 0 {
-				items = []scopeEntry{a.scopeEntry}
-			}
-			var added []map[string]any
-			errs := map[string]string{}
-			for i, e := range items {
+			run := applyBatch(a.Entries, a.scopeEntry, func(e scopeEntry) (map[string]any, error) {
 				ts, err := t.as.AddAgentScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
 				if err != nil {
-					errs[strconv.Itoa(i)] = err.Error()
-					continue
+					return nil, err
 				}
-				added = append(added, map[string]any{"kind": ts.Kind, "domain": ts.Domain, "net": ts.Net, "value": ts.Value, "company_id": ts.CompanyID})
-			}
-			out := map[string]any{"added": added}
-			if len(errs) > 0 {
-				out["errors"] = errs
+				return map[string]any{"kind": ts.Kind, "domain": ts.Domain, "net": ts.Net, "value": ts.Value, "company_id": ts.CompanyID}, nil
+			})
+			out := map[string]any{"added": run.values()}
+			if len(run.errs) > 0 {
+				out["errors"] = run.errs
 			}
 			return jsonResult(out)
 		},
@@ -538,6 +530,10 @@ func (t *ToolSet) listUntestedAssets() actool.CoreTool {
 	)
 }
 
+// listAssetsIDsMax caps the ids branch of list_assets: fetching full asset rows
+// by id bypasses the DSL limit, so a large ids array must not return everything.
+const listAssetsIDsMax = 100
+
 // listAssets lets an agent query the asset table.
 func (t *ToolSet) listAssets() actool.CoreTool {
 	return readTool(
@@ -574,11 +570,19 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 
 			var assets []*db.Asset
 			var err error
+			var note string
 			switch {
 			case a.ID > 0:
 				assets, err = t.as.GetByIDsInScope(t.taskID, []int64{a.ID})
 			case len(a.IDs) > 0:
-				assets, err = t.as.GetByIDsInScope(t.taskID, a.IDs)
+				ids := a.IDs
+				if len(ids) > listAssetsIDsMax {
+					// Bound the tool result: a model asking for thousands of ids
+					// must not pull thousands of full asset rows into context.
+					note = fmt.Sprintf("showing %d of %d requested ids; request the rest in another call", listAssetsIDsMax, len(ids))
+					ids = ids[:listAssetsIDsMax]
+				}
+				assets, err = t.as.GetByIDsInScope(t.taskID, ids)
 			case a.DSL != "":
 				assets, err = t.as.QueryDSLInScope(a.DSL, a.Type, t.taskID, a.Limit, a.Offset)
 			default:
@@ -587,10 +591,14 @@ func (t *ToolSet) listAssets() actool.CoreTool {
 			if err != nil {
 				return actool.Errorf("DSL error: " + err.Error()), nil
 			}
-			return jsonResult(map[string]any{
+			out := map[string]any{
 				"count":  len(assets),
 				"assets": assets,
-			})
+			}
+			if note != "" {
+				out["note"] = note
+			}
+			return jsonResult(out)
 		},
 	)
 }

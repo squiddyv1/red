@@ -4,8 +4,6 @@ import * as React from "react";
 import { toast } from "sonner";
 import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 
-import { PageHeader } from "@/components/page-header";
-
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -378,7 +376,10 @@ export default function MCPPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <PageHeader title="MCP" description="External MCP tool servers and per-agent visibility." />
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight">MCP</h1>
+        <p className="text-muted-foreground text-sm">External MCP tool servers · visibility granted per agent</p>
+      </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <button
@@ -397,10 +398,10 @@ export default function MCPPage() {
             className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
           >
             <CardHeader>
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex items-center gap-2">
                 <ServerIcon className="text-muted-foreground size-4 shrink-0" />
-                <CardTitle className="min-w-0 truncate text-base">{s.name}</CardTitle>
-                <Badge variant="outline" className="shrink-0 uppercase">
+                <CardTitle className="truncate text-base">{s.name}</CardTitle>
+                <Badge variant="outline" className="uppercase">
                   {s.transport}
                 </Badge>
                 {s.last_connect_ok === false ? (
@@ -416,7 +417,7 @@ export default function MCPPage() {
                     not connected yet
                   </Badge>
                 )}
-                <div className="ml-auto flex shrink-0 items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
                   <Switch
                     checked={s.enabled}
                     onCheckedChange={() => toggleEnabled(s)}

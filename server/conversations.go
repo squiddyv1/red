@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -26,17 +25,7 @@ const (
 )
 
 func decodeConversationRequest(w http.ResponseWriter, r *http.Request, value any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxConversationRequestBytes)
-	if err := decode(r, value); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "Request body too large")
-		} else {
-			writeErr(w, http.StatusBadRequest, err.Error())
-		}
-		return false
-	}
-	return true
+	return decodeJSONLimit(w, r, value, maxConversationRequestBytes, "Request body too large")
 }
 
 // ---------- conversations (chat page) ----------
@@ -62,11 +51,10 @@ func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]conversationListItem, 0, len(cs))
-	s.chatMu.Lock()
+	busy := s.convRuns.snapshot()
 	for _, c := range cs {
-		items = append(items, conversationListItem{Conversation: c, Running: s.chatBusy[s.convBusyKey(c.ID)]})
+		items = append(items, conversationListItem{Conversation: c, Running: busy[s.convBusyKey(c.ID)]})
 	}
-	s.chatMu.Unlock()
 	writeJSON(w, 200, map[string]any{"conversations": items})
 }
 
@@ -153,9 +141,8 @@ func (s *Server) convByID(w http.ResponseWriter, r *http.Request) (*db.DB, *db.C
 	if pg == nil {
 		return nil, nil, false
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad conversation id")
 	if !ok {
-		writeErr(w, 400, "bad conversation id")
 		return nil, nil, false
 	}
 	c, err := pg.GetConversation(id)
@@ -226,20 +213,10 @@ func (s *Server) pgDeleteConversation(w http.ResponseWriter, r *http.Request) {
 
 const maxConversationDeleteBatch = 100
 
-type conversationDeleteItem struct {
-	ID    int64  `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-}
+type conversationDeleteItem = batchItemResult[int64]
 
 func (s *Server) cancelConversation(id int64) {
-	busyKey := s.convBusyKey(id)
-	s.chatMu.Lock()
-	cancel := s.chatCancel[busyKey]
-	s.chatMu.Unlock()
-	if cancel != nil {
-		cancel(agent.AbortChatStoppedByUser)
-	}
+	s.convRuns.cancel(s.convBusyKey(id), agent.AbortChatStoppedByUser)
 }
 
 // pgDeleteConversationsBatch deletes up to 100 selected conversations in one
@@ -286,15 +263,14 @@ func (s *Server) pgDeleteConversationsBatch(w http.ResponseWriter, r *http.Reque
 	for _, id := range deleted {
 		deletedSet[id] = struct{}{}
 	}
-	items := make([]conversationDeleteItem, 0, len(ids))
-	for _, id := range ids {
+	items := runBatch(ids, func(id int64) conversationDeleteItem {
 		_, ok := deletedSet[id]
 		item := conversationDeleteItem{ID: id, OK: ok}
 		if !ok {
 			item.Error = "conversation not found"
 		}
-		items = append(items, item)
-	}
+		return item
+	})
 	writeJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
@@ -310,9 +286,7 @@ func (s *Server) pgConversationMessages(w http.ResponseWriter, r *http.Request) 
 	}
 	q := r.URL.Query()
 	limit := atoiDefault(q.Get("limit"), 200)
-	s.chatMu.Lock()
-	running := s.chatBusy[s.convBusyKey(c.ID)]
-	s.chatMu.Unlock()
+	running := s.convRuns.running(s.convBusyKey(c.ID))
 
 	// Incremental tail: ?since=N returns steps after id N (ASC) — used by the live
 	// poll and the post-send fetch. A generous cap so a burst is never dropped.
@@ -349,9 +323,8 @@ func (s *Server) pgConversationMsgDetail(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	seq, ok := pathInt(r, "seq")
+	seq, ok := pathID(w, r, "seq", "bad seq")
 	if !ok {
-		writeErr(w, 400, "bad seq")
 		return
 	}
 	detail, err := pg.ConvActivityDetail(c.ID, seq)
@@ -370,15 +343,10 @@ func (s *Server) pgStopConversation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	busyKey := s.convBusyKey(c.ID)
-	s.chatMu.Lock()
-	cancel := s.chatCancel[busyKey]
-	s.chatMu.Unlock()
-	if cancel == nil {
+	if !s.convRuns.cancel(s.convBusyKey(c.ID), agent.AbortChatStoppedByUser) {
 		writeJSON(w, 200, map[string]any{"status": "idle"}) // nothing running
 		return
 	}
-	cancel(agent.AbortChatStoppedByUser)
 	writeJSON(w, 200, map[string]any{"status": "stopping"})
 }
 
@@ -394,8 +362,7 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 		Message     string           `json:"message"`
 		Attachments []chatAttachment `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the conversation working dir)
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	msg := strings.TrimSpace(req.Message)
@@ -417,14 +384,10 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	}
 
 	busyKey := s.convBusyKey(c.ID)
-	s.chatMu.Lock()
-	if s.chatBusy[busyKey] {
-		s.chatMu.Unlock()
+	if ok, _ := s.convRuns.begin(busyKey, nil, nil); !ok {
 		writeErr(w, 409, "This conversation is still processing the previous message; please wait")
 		return
 	}
-	s.chatBusy[busyKey] = true
-	s.chatMu.Unlock()
 
 	// persist + float the human turn; auto-title the thread from the first message.
 	// Worker is the agent key (not "user") so the transcript stays a single lane
@@ -485,22 +448,15 @@ func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
 // miss a background goroutine which has not started yet.
 func (s *Server) conversationRunContext(id int64, busyKey string) (context.Context, context.CancelCauseFunc) {
 	// Per-run cancellable context so a manual stop (pgStopConversation) can abort
-	// just this session. Registered under chatMu so the stop handler can find it.
+	// just this session. Registered with the conversation run registry so the stop
+	// handler can find it.
 	ctx, cancel := context.WithCancelCause(intercept.WithConvID(s.ctx, id))
-	s.chatMu.Lock()
-	s.chatCancel[busyKey] = cancel
-	s.chatMu.Unlock()
+	s.convRuns.register(busyKey, cancel)
 	return ctx, cancel
 }
 
 func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
-	defer func() {
-		cancel(agent.AbortChatTurnFinished)
-		s.chatMu.Lock()
-		delete(s.chatBusy, busyKey)
-		delete(s.chatCancel, busyKey)
-		s.chatMu.Unlock()
-	}()
+	defer s.convRuns.end(busyKey, cancel)
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "retest failed to start"
@@ -812,9 +768,7 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 		log.Printf("[trigger] append msg failed: %v", err)
 	}
 	busyKey := s.convBusyKey(c.ID)
-	s.chatMu.Lock()
-	s.chatBusy[busyKey] = true
-	s.chatMu.Unlock()
+	s.convRuns.mark(busyKey)
 	s.runConversationSync(c, msg, busyKey)
 }
 
@@ -828,4 +782,20 @@ func firstLine(s string, max int) string {
 		s = string([]rune(s)[:max]) + "…"
 	}
 	return s
+}
+
+// registerConversationRoutes registers the conversation (chat page) endpoints.
+func (s *Server) registerConversationRoutes(mux *http.ServeMux) {
+	// Agents
+	// conversations (chat page)
+	mux.HandleFunc("GET /api/conversations", s.pgListConversations)
+	mux.HandleFunc("POST /api/conversations", s.pgCreateConversation)
+	mux.HandleFunc("POST /api/conversations/delete/batch", s.pgDeleteConversationsBatch)
+	mux.HandleFunc("PATCH /api/conversations/{id}", s.pgRenameConversation)
+	mux.HandleFunc("PATCH /api/conversations/{id}/profile", s.pgUpdateConversation)
+	mux.HandleFunc("DELETE /api/conversations/{id}", s.pgDeleteConversation)
+	mux.HandleFunc("GET /api/conversations/{id}/messages", s.pgConversationMessages)
+	mux.HandleFunc("POST /api/conversations/{id}/messages", s.pgSendConversationMessage)
+	mux.HandleFunc("POST /api/conversations/{id}/stop", s.pgStopConversation)
+	mux.HandleFunc("GET /api/conversations/{id}/messages/{seq}", s.pgConversationMsgDetail)
 }

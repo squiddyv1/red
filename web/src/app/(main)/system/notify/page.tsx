@@ -5,8 +5,6 @@ import * as React from "react";
 import { BellIcon, PlusIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/page-header";
-
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -58,8 +56,8 @@ export default function NotifyPage() {
       .notifyMeta()
       .then((m) => {
         setMeta(m);
-        setBaseURL(m.public_base_url ?? "");
-        setDigestMin(m.digest_interval_min ?? "");
+        setBaseURL(m.public_base_url);
+        setDigestMin(m.digest_interval_min);
       })
       .catch((e) => toast.error("Failed to load notification settings: " + (e as Error).message));
     // Channel-list load failures must be reported: failing silently would render as "no channels at all",
@@ -82,7 +80,7 @@ export default function NotifyPage() {
 
   function openAdd() {
     setEditing(null);
-    setForm(emptyForm(meta?.kinds?.[0]?.kind ?? "dingtalk"));
+    setForm(emptyForm(meta?.kinds[0]?.kind ?? "dingtalk"));
     setOpen(true);
   }
 
@@ -262,28 +260,32 @@ export default function NotifyPage() {
   }
 
   const fields = CHANNEL_FIELDS[form.kind] ?? [];
-  const secretKeys = new Set(meta?.kinds?.find((k) => k.kind === form.kind)?.secret_keys ?? []);
-  const defaultRate = meta?.kinds?.find((k) => k.kind === form.kind)?.default_rate_per_min ?? 0;
+  const secretKeys = new Set(meta?.kinds.find((k) => k.kind === form.kind)?.secret_keys ?? []);
+  const defaultRate = meta?.kinds.find((k) => k.kind === form.kind)?.default_rate_per_min ?? 0;
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <PageHeader
-        title="Notifications"
-        description="Delivery channels, filtering rules, and notification history."
-        actions={
-          meta ? (
-            <div className="flex shrink-0 items-center gap-2 text-sm">
-              <span className="text-muted-foreground">Master switch</span>
-              <Switch
-                checked={meta.enabled}
-                disabled={globalSaving}
-                onCheckedChange={toggleGlobal}
-                aria-label="Push master switch"
-              />
-            </div>
-          ) : undefined
-        }
-      />
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight">Notifications</h1>
+          <p className="text-muted-foreground text-sm">
+            Push findings to DingTalk / Feishu / WeCom and other channels · each channel has its own delivery timing and filter rules
+          </p>
+        </div>
+        {meta && (
+          // A div, not a label: the Switch carries its own aria-label, and wrapping it in a label
+          // would associate it with no native control while making the text look like it should toggle.
+          <div className="flex shrink-0 items-center gap-2 text-sm">
+            <span className="text-muted-foreground">Master switch</span>
+            <Switch
+              checked={meta.enabled}
+              disabled={globalSaving}
+              onCheckedChange={toggleGlobal}
+              aria-label="Push master switch"
+            />
+          </div>
+        )}
+      </div>
 
       {meta && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -357,19 +359,18 @@ export default function NotifyPage() {
             {channels.map((ch) => (
               <Card
                 key={ch.id}
-                data-testid="notify-card"
                 onClick={() => openEdit(ch)}
                 className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
               >
                 <CardHeader>
-                  <div className="flex min-w-0 items-center gap-2">
+                  <div className="flex items-center gap-2">
                     <BellIcon className="text-muted-foreground size-4 shrink-0" />
-                    <CardTitle className="min-w-0 truncate text-base">{ch.name}</CardTitle>
+                    <CardTitle className="truncate text-base">{ch.name}</CardTitle>
                     {/* The whole card is clickable (opens the editor), so these two controls must each swallow the bubbling click,
                         otherwise toggling/deleting would also trigger editing. stopPropagation hangs off the controls themselves
                         rather than a wrapping div: a div wrapper would create a static element that "looks interactive but has no
                         role", tripping a11y warnings and making no semantic sense either. */}
-                    <div className="ml-auto flex shrink-0 items-center gap-2">
+                    <div className="ml-auto flex items-center gap-2">
                       <Switch
                         checked={ch.enabled}
                         onCheckedChange={() => toggleEnabled(ch)}

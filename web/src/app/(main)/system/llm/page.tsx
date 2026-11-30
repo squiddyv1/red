@@ -15,7 +15,6 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -55,8 +54,7 @@ const MAX_TOKENS_FIELD_HINTS: Record<string, string> = {
   openai:
     "Which key carries the cap. max_tokens is the default and the vast majority of compatible gateways only accept it; OpenAI's official reasoning models (the o series / GPT-5) conversely only accept max_completion_tokens and fail outright with unsupported_parameter when they receive max_tokens.",
   anthropic: "Only selectable for the openai format. Anthropic's field name is fixed as max_tokens.",
-  "openai-responses":
-    "Only selectable for the openai format. The Responses API's field name is fixed as max_output_tokens.",
+  "openai-responses": "Only selectable for the openai format. The Responses API's field name is fixed as max_output_tokens.",
   ollama: "Only selectable for the openai format. Ollama's field name is fixed as max_tokens.",
 };
 // LLM profile formats. The default in the create form is "anthropic"; "ollama" is the
@@ -100,11 +98,11 @@ function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
   if (m?.state === "degraded") {
     return {
       label: `Degraded · failed ${m.fails} times`,
-      cls: "border-amber-500/50 text-amber-700 dark:text-amber-400",
+      cls: "border-amber-500/50 text-amber-600 dark:text-amber-400",
       hint: m.last_error,
     };
   }
-  return { label: "Healthy", cls: "border-emerald-500/50 text-emerald-800 dark:text-emerald-300" };
+  return { label: "Healthy", cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -173,8 +171,8 @@ function PoolSheet({
             <ZapIcon className="size-4" /> LLM Pool · Failover
           </SheetTitle>
           <SheetDescription>
-            When enabled, an Agent <b>without a pinned model</b> automatically fails over to the next config when the
-            current one is unusable (insufficient balance / dead Key / rate limiting / service error).
+            When enabled, an Agent <b>without a pinned model</b> automatically fails over to the next config when the current one is unusable (insufficient balance / dead Key / rate limiting /
+            service error).
           </SheetDescription>
         </SheetHeader>
 
@@ -182,9 +180,7 @@ function PoolSheet({
           <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
             <div className="grid gap-0.5">
               <Label className="text-sm">Enable pool</Label>
-              <p className="text-muted-foreground text-xs">
-                Off by default. When off, only the active profile is ever used and a failure stays a failure.
-              </p>
+              <p className="text-muted-foreground text-xs">Off by default. When off, only the active profile is ever used and a failure stays a failure.</p>
             </div>
             <Switch
               checked={enabled}
@@ -200,9 +196,8 @@ function PoolSheet({
                 <div className="grid gap-0.5">
                   <Label className="text-sm">Also fall back when a pinned config fails</Label>
                   <p className="text-muted-foreground text-xs">
-                    Off by default: when an Agent or task pins a config, only that config is used and a failure stays a
-                    failure (no silent switch to another model). When enabled, a failing pinned config also falls back
-                    to the pool chain below.
+                    Off by default: when an Agent or task pins a config, only that config is used and a failure stays a failure (no silent switch to another model).
+                    When enabled, a failing pinned config also falls back to the pool chain below.
                   </p>
                 </div>
                 <Switch
@@ -226,8 +221,8 @@ function PoolSheet({
                 </div>
                 {inChain.length < 2 && (
                   <p className="text-muted-foreground text-xs">
-                    Only {inChain.length} usable profile(s) right now, so the pool has no effect: at least 2 usable
-                    profiles (API Key set, or Ollama) with pool participation are required.
+                    Only {inChain.length} usable profile(s) right now, so the pool has no effect — at least 2 usable profiles (API Key set, or Ollama) with pool participation are
+                    required.
                   </p>
                 )}
                 {chain.map((m) => {
@@ -248,16 +243,14 @@ function PoolSheet({
                         </span>
                         <span className="font-medium">{m.name}</span>
                         {m.active && (
-                          <Badge variant="outline" className="border-amber-400/50 text-amber-700 dark:text-amber-400">
+                          <Badge variant="outline" className="border-amber-400/50 text-amber-500">
                             Active
                           </Badge>
                         )}
                         {excluded && <Badge variant="outline">Excluded from pool</Badge>}
                         <div className="ml-auto flex items-center gap-2">
                           {m.state === "tripped" && m.cooldown_secs > 0 && (
-                            <span className="text-muted-foreground text-xs">
-                              Cooldown {cooldownText(m.cooldown_secs)}
-                            </span>
+                            <span className="text-muted-foreground text-xs">Cooldown {cooldownText(m.cooldown_secs)}</span>
                           )}
                           {m.state === "degraded" && (
                             <span className="text-muted-foreground text-xs">{m.fails} consecutive failures</span>
@@ -296,10 +289,9 @@ function PoolSheet({
               </div>
 
               <div className="rounded-lg border border-dashed p-3 text-muted-foreground text-xs leading-relaxed">
-                The active profile is always first; the rest follow priority from high to low (set per profile). After a
-                failure a profile enters a cooldown (60s → 5min → 30min), is skipped while cooling down, and switches
-                back automatically once recovered. Profiles whose context window cannot fit the current request are
-                skipped. Agents and tasks with a pinned model do not join the pool by default.
+                The active profile is always first; the rest follow priority from high to low (set per profile). After a failure a profile enters a cooldown (60s → 5min →
+                30min), is skipped while cooling down, and switches back automatically once recovered. Profiles whose context window cannot fit the current request are skipped. Agents
+                and tasks with a pinned model do not join the pool by default.
               </div>
             </>
           )}
@@ -470,10 +462,7 @@ function ProfileSheet({
         retry,
       });
       if (isNew) toast.success(`Created: ${name.trim()} (use "Set as active" on its card to enable it)`);
-      else
-        toast.success(
-          profile?.is_default ? "Saved; the active profile takes effect immediately, no restart needed" : "Saved",
-        );
+      else toast.success(profile?.is_default ? "Saved; the active profile takes effect immediately, no restart needed" : "Saved");
       onSaved(String(id));
       onOpenChange(false);
     } catch (e) {
@@ -500,7 +489,7 @@ function ProfileSheet({
           <SheetTitle className="flex items-center gap-2">
             {isNew ? "New model profile" : `Edit: ${profile?.name}`}
             {profile?.is_default && (
-              <Badge variant="outline" className="border-amber-400/50 text-amber-700 dark:text-amber-400">
+              <Badge variant="outline" className="border-amber-400/50 text-amber-500">
                 Active
               </Badge>
             )}
@@ -607,9 +596,8 @@ function ProfileSheet({
               onChange={(e) => setProxy(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
-              Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with
-              credentials (e.g. socks5://user:pass@host:port; URL-encode the password if it contains special
-              characters). Leave empty for no proxy (direct connection).
+              Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with credentials (e.g.
+              socks5://user:pass@host:port — URL-encode the password if it contains special characters). Leave empty for no proxy (direct connection).
             </p>
           </div>
 
@@ -623,10 +611,9 @@ function ProfileSheet({
               onChange={(e) => setSessionHeaderKey(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
-              Once a header name is set, every request carries this HTTP header, with the value filled in automatically
-              as the <b>current session's session id</b> (chat sessions like conv-12, workers like exp3-worker-i87).
-              Meant for gateways that do prompt caching / sticky routing on a session-id header; stable across turns of
-              one session, distinct across sessions. Leave empty to not send it.
+              Once a header name is set, every request carries this HTTP header, with the value filled in automatically as the <b>current session's session id</b> (chat sessions like
+              conv-12, workers like exp3-worker-i87). Meant for gateways that do prompt caching /
+              sticky routing on a session-id header; stable across turns of one session, distinct across sessions. Leave empty to not send it.
             </p>
           </div>
 
@@ -640,13 +627,15 @@ function ProfileSheet({
               onChange={(e) => setUserAgent(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
-              Overrides the <b>User-Agent</b> header on every outbound LLM request. Useful for gateways that route or
-              allow-list by User-Agent. Leave empty to keep the default User-Agent unchanged.
+              Overrides the <b>User-Agent</b> header on every outbound LLM request. Useful for gateways that route or allow-list by
+              User-Agent. Leave empty to keep the default User-Agent unchanged.
             </p>
           </div>
 
           <div className="grid gap-2">
-            <Label htmlFor="p-api-key">{format === "ollama" ? "API Key (optional for Ollama)" : "API Key"}</Label>
+            <Label htmlFor="p-api-key">
+              {format === "ollama" ? "API Key (optional for Ollama)" : "API Key"}
+            </Label>
             <Input
               id="p-api-key"
               type="password"
@@ -679,8 +668,8 @@ function ProfileSheet({
             </div>
           </div>
           <p className="-mt-2 text-muted-foreground text-xs">
-            Rate limits of 0 mean unlimited, shared across all agents. The context window is in K (thousand tokens); 0 =
-            the 200K default, capped at 1000 (i.e. 1M). Setting it too high keeps compression from ever triggering.
+            Rate limits of 0 mean unlimited, shared across all agents. The context window is in K (thousand tokens); 0 = the 200K default, capped at 1000 (i.e.
+            1M). Setting it too high keeps compression from ever triggering.
           </p>
 
           <div className="grid gap-3 rounded-lg border p-3">
@@ -690,8 +679,7 @@ function ProfileSheet({
                   Pool priority
                 </Label>
                 <p className="text-muted-foreground text-xs">
-                  Higher numbers are picked first; the active profile is always first regardless of this value. Profiles
-                  with equal priority take turns leading, spreading quota naturally.
+                  Higher numbers are picked first; the active profile is always first regardless of this value. Profiles with equal priority take turns leading, spreading quota naturally.
                 </p>
               </div>
               <Input
@@ -706,9 +694,8 @@ function ProfileSheet({
               <div className="grid gap-0.5">
                 <Label className="text-sm">Excluded from pool</Label>
                 <p className="text-muted-foreground text-xs">
-                  When enabled, this profile is never used as a failover target (Agents / tasks can still pin it
-                  explicitly). Suited to expensive profiles reserved for one specific Agent that should not be burned
-                  through by other agents' failures.
+                  When enabled, this profile is never used as a failover target (Agents / tasks can still pin it explicitly). Suited to expensive profiles reserved for one specific Agent
+                  that should not be burned through by other agents' failures.
                 </p>
               </div>
               <Switch checked={poolExclude} onCheckedChange={setPoolExclude} aria-label="Excluded from pool" />
@@ -717,10 +704,9 @@ function ProfileSheet({
               <div className="grid gap-0.5">
                 <Label className="text-sm">Streaming output</Label>
                 <p className="text-muted-foreground text-xs">
-                  On (default) streams over SSE, with live in-flight progress and real-time token counting. Off uses
-                  true non-streaming (stream:false, returning the full response in one shot): a way around gateways
-                  with broken SSE implementations (empty frames / dropped thinking-field frames), at the cost of losing
-                  live in-flight progress.
+                  On (default) streams over SSE, with live in-flight progress and real-time token counting. Off uses true non-streaming (stream:false,
+                  returning the full response in one shot) — a way around gateways with broken SSE implementations (empty frames / dropped thinking-field frames),
+                  at the cost of losing live in-flight progress.
                 </p>
               </div>
               <Switch checked={streaming} onCheckedChange={setStreaming} aria-label="Streaming output" />
@@ -734,10 +720,9 @@ function ProfileSheet({
                   Output cap · max tokens
                 </Label>
                 <p className="text-muted-foreground text-xs">
-                  How many tokens a single reply may generate at most; sent with every request. 0 (default) = the field
-                  is not sent, leaving it to the server default. This is not the same thing as the "context window"
-                  above: that is the model's total capacity, used only locally to compute the compression threshold. Set
-                  it too low and a reasoning model gets truncated mid-thinking, unable to emit even a one-word answer.
+                  How many tokens a single reply may generate at most; sent with every request. 0 (default) = the field is not sent, leaving it to the server default.
+                  This is not the same thing as the "context window" above: that is the model's total capacity, used only locally to compute the compression threshold.
+                  Set it too low and a reasoning model gets truncated mid-thinking, unable to emit even a one-word answer.
                 </p>
               </div>
               <Input
@@ -779,9 +764,8 @@ function ProfileSheet({
               <div className="grid gap-0.5">
                 <Label className="text-sm">Thinking switch · thinking.type</Label>
                 <p className="text-muted-foreground text-xs">
-                  Controls whether the thinking field is sent. Not sent = the field is omitted (compatible with models
-                  like MiniMax that lack support); Disabled = send disabled; Enabled = send enabled. Independent of the
-                  effort below.
+                  Controls whether the thinking field is sent. Not sent = the field is omitted (compatible with models like MiniMax that lack support); Disabled = send
+                  disabled; Enabled = send enabled. Independent of the effort below.
                 </p>
               </div>
               <Select value={thinkingType} onValueChange={setThinkingType}>
@@ -801,9 +785,8 @@ function ProfileSheet({
               <div className="grid gap-0.5">
                 <Label className="text-sm">Thinking effort · reasoning_effort</Label>
                 <p className="text-muted-foreground text-xs">
-                  A separate effort knob (OpenAI reasoning_effort / Anthropic output_config.effort). Some APIs have no
-                  thinking field and activate thinking via effort alone, so it can be set on its own without sending the
-                  thinking switch.
+                  A separate effort knob (OpenAI reasoning_effort / Anthropic output_config.effort). Some APIs have no thinking
+                  field and activate thinking via effort alone, so it can be set on its own without sending the thinking switch.
                 </p>
               </div>
               <Select value={effort} onValueChange={setEffort}>
@@ -910,26 +893,28 @@ export default function LLMPage() {
   const poolOn = pool?.enabled ?? false;
 
   return (
-    <div className="flex w-full min-w-0 flex-1 flex-col gap-4 md:gap-6">
-      <PageHeader
-        title="LLM"
-        description="Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile."
-        actions={
-          <>
-            <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
-              <ZapIcon /> Pool settings
-              {poolOn && (
-                <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-800 dark:text-emerald-300">
-                  On
-                </Badge>
-              )}
-            </Button>
-            <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
-              <PlusIcon /> Create
-            </Button>
-          </>
-        }
-      />
+    <div className="flex flex-1 flex-col gap-4 md:gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
+          <p className="text-muted-foreground text-sm">
+            Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
+            <ZapIcon /> Pool settings
+            {poolOn && (
+              <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400">
+                On
+              </Badge>
+            )}
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
+            <PlusIcon /> Create
+          </Button>
+        </div>
+      </div>
 
       <Tabs defaultValue="profiles" className="flex-1">
         <TabsList>
@@ -1026,7 +1011,7 @@ export default function LLMPage() {
               );
             })}
             {profiles.length === 0 && (
-              <div className="col-span-full rounded-[18px] border border-border border-dashed bg-card p-10 text-center text-muted-foreground text-sm">
+              <div className="col-span-full rounded-lg border border-dashed p-10 text-center text-muted-foreground text-sm">
                 No model profiles yet — click "Create" in the top right to add the first one.
               </div>
             )}

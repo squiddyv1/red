@@ -46,7 +46,6 @@ import {
 import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
-import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
@@ -784,19 +783,14 @@ export default function TasksPage() {
   );
 
   return (
-    <div className="flex w-full min-w-0 flex-1 flex-col gap-6">
-      <PageHeader
-        title="Tasks"
-        description="Persistent exploration tasks, progress, and categories."
-        actions={
-          <CreateTaskSheet
-            tasks={tasks}
-            categories={categories}
-            onCreated={refreshCategoriesAndTasks}
-            onCategoriesChanged={refreshCategoriesAndTasks}
-          />
-        }
-      />
+    <div className="flex flex-1 flex-col gap-5">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div className="flex flex-col gap-1">
+          <span className="label-caps">Functions</span>
+          <h1 className="font-medium text-xl tracking-tight">Tasks</h1>
+          <p className="text-muted-foreground text-xs">Persistent exploration tasks and their categories</p>
+        </div>
+      </div>
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-1 flex-col gap-4">
         <Card className="flex flex-1 flex-col gap-0 py-0">
           <div className="border-border/80 border-b px-4 py-2 lg:px-6">
@@ -924,6 +918,12 @@ export default function TasksPage() {
                 onChanged={refreshCategoriesAndTasks}
                 onTaskMoved={applyTaskCategoryMove}
               />
+              <CreateTaskSheet
+                tasks={tasks}
+                categories={categories}
+                onCreated={refreshCategoriesAndTasks}
+                onCategoriesChanged={refreshCategoriesAndTasks}
+              />
             </div>
 
             {tasks.length === 0 ? (
@@ -963,8 +963,8 @@ export default function TasksPage() {
                       className="font-mono"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="min-w-[240px]">Name</TableHead>
-                    <TableHead className="min-w-[220px]">Goal</TableHead>
+                    <TableHead className="min-w-[160px]">Name</TableHead>
+                    <TableHead className="min-w-[120px]">Goal</TableHead>
                     <SortableTaskHead
                       field="status"
                       label="Status"
@@ -981,12 +981,12 @@ export default function TasksPage() {
                       className="min-w-[104px]"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="text-right">Goals</TableHead>
+                    <TableHead className="text-right">Goal progress</TableHead>
                     {/* The C/H/M/L order lives in the tooltip so the column clears the pinned Actions column. */}
                     <TableHead className="min-w-[96px] text-right" title="Critical / High / Medium / Low">
                       Findings
                     </TableHead>
-                    <TableHead className="text-right" title="Running workers">Workers</TableHead>
+                    <TableHead className="text-right">Running workers</TableHead>
                     <SortableTaskHead
                       field="created"
                       label="Created at"
@@ -995,7 +995,7 @@ export default function TasksPage() {
                       align="right"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="text-right">Tokens</TableHead>
+                    <TableHead className="text-right">Token</TableHead>
                     <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] before:pointer-events-none before:absolute before:inset-y-0 before:-left-3 before:w-3 before:bg-inherit before:content-['']">
                       Actions
                     </TableHead>
@@ -1220,15 +1220,15 @@ const TaskRow = React.memo(function TaskRow({
       <TableCell>
         <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{task.id}</code>
       </TableCell>
-      <TableCell className="whitespace-normal font-medium">
-        <div className="flex max-w-[320px] min-w-0 items-start gap-2" title={task.description || undefined}>
+      <TableCell className="font-medium">
+        <div className="flex max-w-[184px] min-w-0 items-center gap-2" title={task.description || undefined}>
           <TaskNameEditor task={task} onRename={onRename} />
-          {task.active && <StarIcon className="mt-0.5 size-4 shrink-0 fill-ochre text-ochre" />}
-          {taskIsPinned(task) && <PinIcon className="mt-0.5 size-4 shrink-0 text-primary" aria-label="Pinned" />}
+          {task.active && <StarIcon className="size-4 shrink-0 fill-ochre text-ochre" />}
+          {taskIsPinned(task) && <PinIcon className="text-primary size-4 shrink-0" aria-label="Pinned" />}
         </div>
       </TableCell>
-      <TableCell className="max-w-[300px] whitespace-normal text-muted-foreground" title={task.goal}>
-        <div className="line-clamp-2 leading-5">{task.goal}</div>
+      <TableCell className="text-muted-foreground max-w-[128px] truncate" title={task.goal}>
+        {task.goal}
       </TableCell>
       <TableCell>
         <StatusBadge domain="task" value={task.status} dot />
@@ -1289,18 +1289,15 @@ const TaskRow = React.memo(function TaskRow({
         }
       >
         {task.tokens ? (
-          <span className="flex flex-col items-end gap-0.5 leading-4 text-muted-foreground">
-            <span className="whitespace-nowrap">
-              In <span className="text-foreground">{fmtTokens(task.tokens.input_tokens)}</span>
-              {" · Cache "}
-              <span className="text-foreground">{fmtTokens(task.tokens.cache_read_tokens)}</span>
-            </span>
-            <span className="whitespace-nowrap">
-              Out <span className="text-foreground">{fmtTokens(task.tokens.output_tokens)}</span>
-            </span>
+          <span className="text-muted-foreground">
+            In <span className="text-foreground">{fmtTokens(task.tokens.input_tokens)}</span>
+            {" · Cache "}
+            <span className="text-foreground">{fmtTokens(task.tokens.cache_read_tokens)}</span>
+            {" · Out "}
+            <span className="text-foreground">{fmtTokens(task.tokens.output_tokens)}</span>
           </span>
         ) : (
-          "Not recorded"
+          "—"
         )}
       </TableCell>
       <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-muted/40 before:pointer-events-none before:absolute before:inset-y-0 before:-left-3 before:w-3 before:bg-inherit before:content-['']">
@@ -1393,7 +1390,7 @@ function TaskNameEditor({ task, onRename }: { task: Task; onRename: (task: Task,
     <div className="flex min-w-0 items-center gap-1">
       <Link
         href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}
-        className="line-clamp-2 min-w-0 rounded-sm leading-5 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="min-w-0 truncate rounded-sm hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         title={task.name?.trim() ? task.name : task.description}
       >
         {task.name?.trim() ? task.name : <span className="text-muted-foreground">{label}</span>}

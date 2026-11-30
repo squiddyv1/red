@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -343,28 +344,6 @@ ORDER BY id`, taskID)
 	return scanInt64IDs(rows)
 }
 
-func (d *DB) TaskSources(taskID int64) ([]TaskSource, error) {
-	rows, err := d.Query(`
-SELECT t.id, t.exploration_id, t.description, t.goal, t.status
-FROM task_relations r
-JOIN tasks t ON t.id=r.source_task_id AND t.deleted_at IS NULL
-WHERE r.task_id=$1
-ORDER BY r.created_at, r.source_task_id`, taskID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []TaskSource
-	for rows.Next() {
-		var source TaskSource
-		if err := rows.Scan(&source.TaskID, &source.ExplorationID, &source.Description, &source.Goal, &source.Status); err != nil {
-			return nil, err
-		}
-		out = append(out, source)
-	}
-	return out, rows.Err()
-}
-
 func (d *DB) TaskLLMProfiles(taskID int64) ([]TaskLLMProfile, error) {
 	rows, err := d.Query(`SELECT profile_id, position, status, COALESCE(last_error,''), exhausted_at
 FROM task_llm_profiles WHERE task_id=$1 ORDER BY position`, taskID)
@@ -400,7 +379,7 @@ func (d *DB) ReplaceTaskLLMProfiles(taskID int64, profileIDs []int64, activeProf
 	// their foreign keys, so the task row must be locked before any of them.
 	var lockedID int64
 	if err := tx.QueryRow(`SELECT id FROM tasks WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, taskID).Scan(&lockedID); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return fmt.Errorf("task %d not found", taskID)
 		}
 		return err
@@ -475,7 +454,7 @@ func (d *DB) markTaskLLMProfileQuotaExhausted(taskID, profileID, revision int64,
 	)
 	if err := tx.QueryRow(`SELECT position, status FROM task_llm_profiles WHERE task_id=$1 AND profile_id=$2`, taskID, profileID).
 		Scan(&position, &entryStatus); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			// The chain was edited while this request was in flight. Its provider
 			// error remains valid for the caller, but it must not mutate the new chain.
 			return out, tx.Commit()

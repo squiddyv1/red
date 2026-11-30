@@ -52,13 +52,13 @@ type Task struct {
 	LLMChainRevision   int64   `json:"-"`
 	LLMFailoverState   string  `json:"llm_failover_state,omitempty"`
 	// LLMRotate (#85): per-intent round-robin over the task's LLM chain heads.
-	LLMRotate  bool `json:"llm_rotate,omitempty"`
-	rotateMu   sync.Mutex
-	rotateNext int
-	LLMFailoverReason  string  `json:"llm_failover_reason,omitempty"`
-	SourceTaskIDs      []int64 `json:"source_task_ids,omitempty"`
-	CompanyIDs         []int64 `json:"company_ids,omitempty"`
-	Status             string  `json:"status"` // persisted lifecycle status (done/failed/timeout are terminal; empty/other is derived from runtime state)
+	LLMRotate         bool `json:"llm_rotate,omitempty"`
+	rotateMu          sync.Mutex
+	rotateNext        int
+	LLMFailoverReason string  `json:"llm_failover_reason,omitempty"`
+	SourceTaskIDs     []int64 `json:"source_task_ids,omitempty"`
+	CompanyIDs        []int64 `json:"company_ids,omitempty"`
+	Status            string  `json:"status"` // persisted lifecycle status (done/failed/timeout are terminal; empty/other is derived from runtime state)
 	// Task-level timeout (see docs/task-timeout-and-settle-design.md). DeadlineAt/FirstRunAt are unix seconds, 0 = unset/not yet run.
 	TimeoutSeconds       int                    `json:"timeout_seconds"`
 	PlanHeartbeatSeconds int                    `json:"plan_heartbeat_seconds"` // planner heartbeat trigger interval (seconds)
@@ -679,8 +679,8 @@ func (m *Manager) syncBrowserMCPProxy() {
 	proxy := m.ProxyAddr()  // "" when capture off
 	cert := m.ProxyCACert() // "" when capture off
 
-	args := stripProxyArgs(decodeStrSlice(srv.Args))
-	env := decodeStrMap(srv.Env)
+	args := stripProxyArgs(jsonStrSlice(srv.Args))
+	env := jsonStrMap(srv.Env)
 	delete(env, "NODE_EXTRA_CA_CERTS")
 	if proxy != "" {
 		args = append(args, "--proxy-server", proxy)
@@ -716,22 +716,6 @@ func stripProxyArgs(args []string) []string {
 			continue
 		}
 		out = append(out, a)
-	}
-	return out
-}
-
-func decodeStrSlice(raw json.RawMessage) []string {
-	var out []string
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &out)
-	}
-	return out
-}
-
-func decodeStrMap(raw json.RawMessage) map[string]string {
-	out := map[string]string{}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &out)
 	}
 	return out
 }
@@ -827,6 +811,11 @@ func (m *Manager) Close() error {
 	defer m.mu.Unlock()
 	if m.traffic != nil {
 		m.traffic.Close()
+	}
+	// Drain enrichment workers before the pool closes: their UpsertIP /
+	// UpsertHTTPService calls must not race a closing connection pool.
+	if m.enrich != nil {
+		m.enrich.Close()
 	}
 	return m.pg.Close()
 }
@@ -1716,19 +1705,6 @@ func (s *taskFileDeleteStage) rollback() error {
 	}
 	s.done = true
 	return errors.Join(errs...)
-}
-
-// deleteTaskFiles retains the standalone helper contract used by focused tests.
-func deleteTaskFiles(dataDir, taskID string, explorationID int64) (bool, error) {
-	stage, err := stageTaskFiles(dataDir, taskID, explorationID)
-	if err != nil {
-		return false, err
-	}
-	deleted := stage.deleted
-	if err := stage.commit(); err != nil {
-		return deleted, err
-	}
-	return deleted, nil
 }
 
 func (m *Manager) Task(id string) (*Task, bool) {

@@ -28,11 +28,11 @@ export const THEME_PRESET_OPTIONS = [
     },
   },
   {
-    label: "Red Modern",
+    label: "Scandinavian",
     value: "scandinavian",
     primary: {
-      light: "#b93832",
-      dark: "#ff9a91",
+      light: "#b4433a",
+      dark: "#d2705f",
     },
   },
   {

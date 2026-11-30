@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -79,6 +81,70 @@ var notifyBackoff = []time.Duration{
 	time.Second,
 	5 * time.Second,
 	30 * time.Second,
+}
+
+// notifySettingValue is one raw row of the settings table. The notify readers
+// deliberately do not agree on how to interpret the same row, so the shared layer
+// stops at the raw value: defaults, parsing and trimming stay with the caller
+// (ticket 07 / analysis S10).
+type notifySettingValue struct {
+	value   string
+	present bool
+	err     error
+}
+
+// readNotifySetting is the single read path for the global notify settings. A
+// missing key yields present=false without an error; a failed read yields the zero
+// value plus err, exactly as db.GetSetting reports it.
+func readNotifySetting(pg *db.DB, key string) notifySettingValue {
+	v, ok, err := pg.GetSetting(key)
+	return notifySettingValue{value: v, present: ok, err: err}
+}
+
+// notifyBaseURL returns the external address used in push back-links.
+// stripTrailingSlashes selects the policy each call site has always had: the
+// settings page and GET /api/notify/meta echo the raw value, while the test-message
+// endpoint and the delivery engine remove trailing slashes. A missing key and a
+// failed read both surface as "" — db.GetSetting already returns an empty value in
+// both cases, which is what every caller observed before.
+func notifyBaseURL(pg *db.DB, stripTrailingSlashes bool) string {
+	v := readNotifySetting(pg, settingNotifyPublicBaseURL).value
+	if stripTrailingSlashes {
+		return trimTrailingSlash(v)
+	}
+	return v
+}
+
+// notifyDigestMinutes returns the effective digest period in minutes, falling back
+// to notifyDefaultDigestMinutes when the setting is missing or unusable.
+//
+// wholeValueOnly selects the parser each caller has always used, and the two do
+// NOT agree:
+//   - true: strconv.Atoi on the trimmed value — the whole setting must be an
+//     integer (settings page);
+//   - false: fmt.Sscanf("%d") — the leading integer wins and trailing junk is
+//     ignored (delivery engine).
+//
+// For "60abc" the settings page reports the default 30 while the engine reports
+// 60; for "3 0" it is 30 vs 3. This divergence is preserved on purpose; see ticket
+// 07 and server/notify_settings_test.go.
+func notifyDigestMinutes(pg *db.DB, wholeValueOnly bool) int {
+	setting := readNotifySetting(pg, settingNotifyDigestMinutes)
+	if setting.err != nil || !setting.present {
+		return notifyDefaultDigestMinutes
+	}
+	if wholeValueOnly {
+		n, err := strconv.Atoi(strings.TrimSpace(setting.value))
+		if err != nil || n <= 0 {
+			return notifyDefaultDigestMinutes
+		}
+		return n
+	}
+	m := 0
+	if _, err := fmt.Sscanf(setting.value, "%d", &m); err != nil || m <= 0 {
+		return notifyDefaultDigestMinutes
+	}
+	return m
 }
 
 // Notifier is the delivery engine for vulnerability notifications.
@@ -561,25 +627,13 @@ func (n *Notifier) enabled() bool {
 // publicBaseURL returns the external address for back-links, with trailing
 // slashes removed.
 func (n *Notifier) publicBaseURL() string {
-	v, ok, err := n.pg.GetSetting(settingNotifyPublicBaseURL)
-	if err != nil || !ok {
-		return ""
-	}
-	return trimTrailingSlash(v)
+	return notifyBaseURL(n.pg, true)
 }
 
 // digestInterval returns the digest period, falling back to the default when the
 // value is invalid or not configured.
 func (n *Notifier) digestInterval() time.Duration {
-	v, ok, err := n.pg.GetSetting(settingNotifyDigestMinutes)
-	if err != nil || !ok {
-		return time.Duration(notifyDefaultDigestMinutes) * time.Minute
-	}
-	m := 0
-	if _, err := fmt.Sscanf(v, "%d", &m); err != nil || m <= 0 {
-		return time.Duration(notifyDefaultDigestMinutes) * time.Minute
-	}
-	return time.Duration(m) * time.Minute
+	return time.Duration(notifyDigestMinutes(n.pg, false)) * time.Minute
 }
 
 // parseSnapshot parses the snapshot of the event a delivery corresponds to.

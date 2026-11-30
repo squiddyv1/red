@@ -26,11 +26,8 @@ func (t *ToolSet) digestMemberEntry(store *db.ExplorationStore, id int64) map[st
 	}
 	m := compactNode(n)
 	m["state"] = n.State
-	var p map[string]any
-	if json.Unmarshal(n.Payload, &p) == nil {
-		if c, ok := p["confidence"].(string); ok && c != "" {
-			m["confidence"] = c
-		}
+	if c := payloadString(n, "confidence"); c != "" {
+		m["confidence"] = c
 	}
 	return m
 }
@@ -54,10 +51,7 @@ func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]
 	}
 	items := make([]dg, 0, len(ads))
 	for _, d := range ads {
-		var p struct {
-			Body string `json:"body"`
-		}
-		_ = json.Unmarshal(d.Payload, &p)
+		body := payloadString(d, "body")
 		ms, _ := store.DigestMembers(d.ID) // sorted asc → last = freshest
 		var fresh int64
 		if len(ms) > 0 {
@@ -65,7 +59,7 @@ func coldDigestsRecent(store *db.ExplorationStore, cap int) (shown []map[string]
 		}
 		items = append(items, dg{
 			id:        d.ID,
-			entry:     map[string]any{"id": d.ID, "body": p.Body, "member_count": len(ms)},
+			entry:     map[string]any{"id": d.ID, "body": body, "member_count": len(ms)},
 			freshness: fresh,
 		})
 	}
@@ -136,10 +130,7 @@ func (t *ToolSet) expandDigest() actool.CoreTool {
 			if n == nil {
 				return jsonResult(map[string]any{"error": fmt.Sprintf("#%d is not a digest node (not found in this task or in directly related tasks)", in.ID)})
 			}
-			var p struct {
-				Body string `json:"body"`
-			}
-			_ = json.Unmarshal(n.Payload, &p)
+			body := payloadString(n, "body")
 			members, _ := store.DigestMembers(in.ID)
 			list := make([]map[string]any, 0, len(members))
 			for _, m := range members {
@@ -153,7 +144,7 @@ func (t *ToolSet) expandDigest() actool.CoreTool {
 			out := map[string]any{
 				"id":      in.ID,
 				"state":   n.State, // active / superseded
-				"body":    p.Body,
+				"body":    body,
 				"members": list,
 			}
 			if srcTaskID > 0 {

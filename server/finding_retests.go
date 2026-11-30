@@ -36,9 +36,8 @@ func (s *Server) listFindingRetests(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
-	if !ok || id <= 0 {
-		writeErr(w, 400, "bad finding id")
+	id, ok := pathIDPositive(w, r, "id", "bad finding id")
+	if !ok {
 		return
 	}
 	f, err := pg.GetFinding(id)
@@ -63,9 +62,8 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, ok := pathInt(r, "id")
-	if !ok || id <= 0 {
-		writeErr(w, 400, "bad finding id")
+	id, ok := pathIDPositive(w, r, "id", "bad finding id")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -127,9 +125,7 @@ func (s *Server) startFindingRetest(w http.ResponseWriter, r *http.Request) {
 	}
 	if created {
 		busyKey := s.convBusyKey(conv.ID)
-		s.chatMu.Lock()
-		s.chatBusy[busyKey] = true
-		s.chatMu.Unlock()
+		s.convRuns.mark(busyKey)
 		s.runConversation(conv, retest.InitialMessage(), busyKey)
 	}
 	code := http.StatusOK

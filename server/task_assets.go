@@ -27,14 +27,12 @@ func (s *Server) attachTaskAssets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxTaskAssetRequestBytes)
 	var request struct {
 		AssetIDs      []int64            `json:"asset_ids"`
 		SourceSummary string             `json:"source_summary"`
 		Scope         companyScopeInputs `json:"scope"`
 	}
-	if err := decode(r, &request); err != nil {
-		writeDecodeError(w, err)
+	if !decodeJSONLimit(w, r, &request, maxTaskAssetRequestBytes, "request body too large") {
 		return
 	}
 	request.SourceSummary = strings.TrimSpace(request.SourceSummary)
@@ -68,9 +66,8 @@ func (s *Server) detachTaskAsset(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
 	}
-	assetID, ok := pathInt(r, "assetID")
+	assetID, ok := pathID(w, r, "assetID", "bad asset id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad asset id")
 		return
 	}
 	taskID, _ := parseTaskID(task.ID)

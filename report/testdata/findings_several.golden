@@ -1,0 +1,87 @@
+# Vulnerability Findings Summary Report
+
+- **Generated at**: 2026-03-04 05:06:07
+- **Total findings**: 6
+
+## Summary
+
+| Severity | Count |
+| --- | --- |
+| Critical | 1 |
+| High | 1 |
+| Medium | 1 |
+| Low | 1 |
+
+## Vulnerability Details
+
+### 1. [WEIRD] Unknown severity
+
+- **Class**: weird
+- **Status**: risk_accepted
+- **Found at**: 2026-02-02 02:02:02
+
+---
+
+### 2. [CRITICAL] open_redirect
+
+- **Class**: open_redirect
+- **Status**: confirmed
+- **Found at**: 2026-01-01 00:00:00
+
+---
+
+### 3. [HIGH] Stored *XSS* in `profile`
+
+- **Class**: xss
+- **Status**: confirmed
+- **Task**: Review profile rendering
+- **Found at**: 2026-02-02 02:02:02
+
+Name <b>rendered</b> raw.
+Second line with | pipe.
+
+**Detailed report:**
+
+### Notes
+
+A report with trailing whitespace.
+
+---
+
+### 4. [MEDIUM] Stack traces
+
+- **Class**: info_disclosure
+- **Status**: pending
+- **Found at**: 2026-02-03 04:05:06
+
+---
+
+### 5. [LOW] SSRF
+
+- **Class**: ssrf
+- **Status**: in_progress
+- **Found at**: 2026-02-04 04:05:06
+
+**Detailed report:**
+
+Outdated report.
+
+
+## Related Traffic Evidence
+
+Evidence version: 2; bindings: 1.
+
+The evidence has changed; the detailed report needs updating.
+
+1. **Evidence #51 · exploit** — `POST https://example.test/fetch`, status 500
+
+---
+
+### 6. [INFO] Verbose errors
+
+- **Class**: misconfig
+- **Status**: pending
+- **Found at**: 2026-02-05 04:05:06
+
+---
+

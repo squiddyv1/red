@@ -36,10 +36,6 @@ type Guard struct {
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
 }
 
-// New creates a Guard without user-configured intercept rules (used for pentest
-// tasks where the Interceptor is not yet available).
-func New() *Guard { return newGuard(nil) }
-
 // NewWithInterceptor creates a Guard with user-configured intercept rules.
 func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) }
 

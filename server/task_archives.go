@@ -447,9 +447,8 @@ func (s *Server) listTaskArchives(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getTaskArchive(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "invalid archive id")
 	if !ok {
-		writeErr(w, 400, "invalid archive id")
 		return
 	}
 	item, err := s.m.pg.GetTaskArchive(id)
@@ -481,9 +480,8 @@ func (s *Server) queueTaskArchive(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) queueTaskArchiveRestore(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "invalid archive id")
 	if !ok {
-		writeErr(w, 400, "invalid archive id")
 		return
 	}
 	item, err := s.m.pg.QueueTaskArchiveRestore(id)
@@ -496,9 +494,8 @@ func (s *Server) queueTaskArchiveRestore(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) queueTaskArchiveDelete(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "invalid archive id")
 	if !ok {
-		writeErr(w, 400, "invalid archive id")
 		return
 	}
 	item, err := s.m.pg.QueueTaskArchiveDelete(id)
@@ -512,8 +509,7 @@ func (s *Server) queueTaskArchiveDelete(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) queueTaskArchivesBatch(w http.ResponseWriter, r *http.Request) {
 	var request archiveBatchRequest
-	if err := decode(r, &request); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &request) {
 		return
 	}
 	parsed := normalizeBatchTaskIDs(request.TaskIDs)
@@ -535,7 +531,7 @@ func (s *Server) queueTaskArchivesBatch(w http.ResponseWriter, r *http.Request) 
 		ids = append(ids, item.id)
 	}
 	ids = s.orderLiveTaskArchiveBatch(ids)
-	for _, id := range ids {
+	items = append(items, runBatch(ids, func(id string) archiveBatchItem {
 		numeric, _ := strconv.ParseInt(id, 10, 64)
 		archive, err := s.m.pg.QueueTaskArchive(numeric)
 		item := archiveBatchItem{ID: id, OK: err == nil, Queued: err == nil}
@@ -544,16 +540,15 @@ func (s *Server) queueTaskArchivesBatch(w http.ResponseWriter, r *http.Request) 
 		} else {
 			item.Archive = archive.ID
 		}
-		items = append(items, item)
-	}
+		return item
+	})...)
 	s.notifyTaskArchiveWorker()
 	writeJSON(w, http.StatusAccepted, map[string]any{"items": items})
 }
 
 func (s *Server) queueTaskArchiveActionBatch(w http.ResponseWriter, r *http.Request, action string) {
 	var request archiveBatchRequest
-	if err := decode(r, &request); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &request) {
 		return
 	}
 	ids, err := normalizeArchiveIDs(request.ArchiveIDs)
@@ -562,9 +557,9 @@ func (s *Server) queueTaskArchiveActionBatch(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ids = s.orderColdTaskArchiveBatch(ids, action == "restore")
-	items := make([]archiveBatchItem, 0, len(ids))
-	for _, id := range ids {
+	items := runBatch(ids, func(id int64) archiveBatchItem {
 		var archive *pgdb.TaskArchive
+		var err error
 		if action == "restore" {
 			archive, err = s.m.pg.QueueTaskArchiveRestore(id)
 		} else {
@@ -576,8 +571,8 @@ func (s *Server) queueTaskArchiveActionBatch(w http.ResponseWriter, r *http.Requ
 		} else if archive != nil {
 			item.Archive = archive.ID
 		}
-		items = append(items, item)
-	}
+		return item
+	})
 	s.notifyTaskArchiveWorker()
 	writeJSON(w, http.StatusAccepted, map[string]any{"items": items})
 }

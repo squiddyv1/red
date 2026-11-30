@@ -19,10 +19,8 @@ type taskCategoryRequest struct {
 }
 
 func decodeTaskCategoryRequest(w http.ResponseWriter, r *http.Request) (*taskCategoryRequest, bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxTaskCategoryRequestBytes)
 	var request taskCategoryRequest
-	if err := decode(r, &request); err != nil {
-		writeDecodeError(w, err)
+	if !decodeJSONLimit(w, r, &request, maxTaskCategoryRequestBytes, "request body too large") {
 		return nil, false
 	}
 	if request.Name == nil || strings.TrimSpace(*request.Name) == "" {
@@ -80,9 +78,8 @@ func (s *Server) pgCreateTaskCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pgRenameTaskCategory(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task category id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task category id")
 		return
 	}
 	request, ok := decodeTaskCategoryRequest(w, r)
@@ -98,9 +95,8 @@ func (s *Server) pgRenameTaskCategory(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) pgDeleteTaskCategory(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad task category id")
 	if !ok {
-		writeErr(w, http.StatusBadRequest, "bad task category id")
 		return
 	}
 	deleted, err := s.m.DeleteTaskCategory(id)
@@ -145,8 +141,7 @@ func (s *Server) updateTaskCategory(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		CategoryID json.RawMessage `json:"category_id"`
 	}
-	if err := decode(r, &request); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	if !decodeJSON(w, r, &request) {
 		return
 	}
 	categoryID, ok := parseCategoryIDField(w, request.CategoryID)
@@ -163,24 +158,18 @@ func (s *Server) updateTaskCategory(w http.ResponseWriter, r *http.Request) {
 
 // batchCategoryItem reports one requested task. Unlike batch pause/resume there
 // is no per-task runtime outcome, so only the failure reason is carried.
-type batchCategoryItem struct {
-	ID    string `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
-}
+type batchCategoryItem = batchItemResult[string]
 
 // updateTasksCategoryBatch moves every selected task into one category, or
 // clears it when category_id is null. The database write is atomic; per-task
 // entries only distinguish ids that never resolved to a live task, so a partial
 // success here means those tasks were deleted, not that the move half-applied.
 func (s *Server) updateTasksCategoryBatch(w http.ResponseWriter, r *http.Request) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxTaskCategoryRequestBytes)
 	var request struct {
 		TaskIDs    []string        `json:"task_ids"`
 		CategoryID json.RawMessage `json:"category_id"`
 	}
-	if err := decode(r, &request); err != nil {
-		writeDecodeError(w, err)
+	if !decodeJSONLimit(w, r, &request, maxTaskCategoryRequestBytes, "request body too large") {
 		return
 	}
 	categoryID, ok := parseCategoryIDField(w, request.CategoryID)
@@ -192,9 +181,8 @@ func (s *Server) updateTasksCategoryBatch(w http.ResponseWriter, r *http.Request
 		writeErr(w, http.StatusBadRequest, fmt.Sprintf("task_ids count must be 1-%d", db.MaxTaskCategoryBatchSize))
 		return
 	}
-	items := make([]batchCategoryItem, 0, len(taskIDs))
 	pending := make([]string, 0, len(taskIDs))
-	for _, parsed := range taskIDs {
+	items := runBatch(taskIDs, func(parsed parsedTaskID) batchCategoryItem {
 		item := batchCategoryItem{ID: parsed.id}
 		switch {
 		case !parsed.valid:
@@ -206,8 +194,8 @@ func (s *Server) updateTasksCategoryBatch(w http.ResponseWriter, r *http.Request
 				item.Error = "task not found"
 			}
 		}
-		items = append(items, item)
-	}
+		return item
+	})
 	var category *db.TaskCategory
 	if len(pending) > 0 {
 		updated, moved, err := s.m.SetTasksCategory(pending, categoryID)

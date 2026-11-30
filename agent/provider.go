@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/textutil"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/compaction"
@@ -199,6 +200,32 @@ func compactionConfig(windowTokens int) *compaction.Config {
 	return &compaction.Config{ContextWindow: windowTokens}
 }
 
+// providerDefaults is the per-provider format and default-model table shared by
+// FromEnv and ConfigFrom so the two entry points cannot drift apart.
+type providerDefaults struct {
+	format llm.Format
+	model  string
+	// endpointSuffix is the path the provider appends to BaseURL. ConfigFrom
+	// strips it from UI input (a pasted full endpoint URL is tolerated); FromEnv
+	// takes environment values literally and ignores it.
+	endpointSuffix string
+}
+
+// defaultsFor returns the built-in defaults for a (case-normalized) provider
+// name. Unknown names fall back to Anthropic, the historical behavior of both
+// entry points.
+func defaultsFor(prov string) providerDefaults {
+	switch prov {
+	case "openai":
+		return providerDefaults{format: llm.FormatOpenAI, model: "gpt-4o", endpointSuffix: "/chat/completions"}
+	case "openai-responses":
+		return providerDefaults{format: llm.FormatOpenAIResponses, model: "gpt-5", endpointSuffix: "/responses"}
+	case "ollama":
+		return providerDefaults{format: FormatOllama, model: "llama3.2"}
+	}
+	return providerDefaults{format: llm.FormatAnthropic, model: "claude-opus-4-8", endpointSuffix: "/v1/messages"}
+}
+
 // FromEnv resolves the LLM provider config:
 //
 //	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|ollama (default: inferred from keys)
@@ -232,36 +259,25 @@ func FromEnv() (Config, bool) {
 		// non-streaming.
 		Stream: !isFalsy(os.Getenv("ARTEX_LLM_STREAM")),
 	}
+	def := defaultsFor(prov)
+	c.Format = def.format
+	if c.Model == "" {
+		c.Model = def.model
+	}
 	switch prov {
-	case "openai":
-		c.Format = llm.FormatOpenAI
+	case "openai", "openai-responses":
 		c.APIKey = oaiKey
-		if c.Model == "" {
-			c.Model = "gpt-4o"
-		}
-	case "openai-responses":
-		c.Format = llm.FormatOpenAIResponses
-		c.APIKey = oaiKey
-		if c.Model == "" {
-			c.Model = "gpt-5"
-		}
 	case "ollama":
-		c.Format = FormatOllama
 		// Deliberately NOT inheriting OPENAI_API_KEY: a local Ollama ignores the
 		// bearer token, so the only thing the inheritance could do is ship a real
 		// cloud key to the endpoint. A gateway that does require a key can still
 		// be configured as a saved profile with an explicit one.
 		c.BaseURL = normalizeOllamaBaseURL(c.BaseURL)
-		if c.Model == "" {
-			c.Model = "llama3.2"
-		}
 	default:
-		c.Format = llm.FormatAnthropic
 		c.APIKey = anthKey
-		if c.Model == "" {
-			c.Model = "claude-opus-4-8"
-		}
 	}
+	// Env base URLs are taken literally: no endpoint-suffix stripping here (the
+	// operator typed a base URL, unlike UI input which may be a pasted endpoint).
 	// Ollama runs without a key: only the cloud formats gate on one.
 	if c.APIKey == "" && c.NeedsAPIKey() {
 		return Config{}, false
@@ -281,38 +297,21 @@ func ConfigFrom(provider, model, baseURL, apiKey, proxy string) Config {
 		Proxy:   strings.TrimSpace(proxy),
 		Stream:  true, // streaming by default; the caller overrides per profile
 	}
-	switch strings.TrimSpace(provider) {
-	case "openai":
-		c.Format = llm.FormatOpenAI
-		// provider appends "/chat/completions"; tolerate a full endpoint URL.
-		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/chat/completions"), "/")
-		if c.Model == "" {
-			c.Model = "gpt-4o"
-		}
-	case "openai-responses":
-		c.Format = llm.FormatOpenAIResponses
-		// provider appends "/responses"; tolerate a full endpoint URL.
-		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/responses"), "/")
-		if c.Model == "" {
-			c.Model = "gpt-5"
-		}
-	case "ollama":
-		c.Format = FormatOllama
+	def := defaultsFor(strings.TrimSpace(provider))
+	c.Format = def.format
+	if def.endpointSuffix != "" {
+		// provider appends the endpoint path itself; tolerate a full endpoint URL.
+		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, def.endpointSuffix), "/")
+	}
+	if def.format == FormatOllama {
 		// Ollama's OpenAI-compatible endpoint lives at /v1 and the provider
 		// appends "/chat/completions". Never leave it empty: an empty BaseURL
 		// would let the SDK fall back to OpenAI's public endpoint with this
 		// profile's request.
 		c.BaseURL = normalizeOllamaBaseURL(c.BaseURL)
-		if c.Model == "" {
-			c.Model = "llama3.2"
-		}
-	default:
-		c.Format = llm.FormatAnthropic
-		// provider appends "/v1/messages".
-		c.BaseURL = strings.TrimRight(strings.TrimSuffix(c.BaseURL, "/v1/messages"), "/")
-		if c.Model == "" {
-			c.Model = "claude-opus-4-8"
-		}
+	}
+	if c.Model == "" {
+		c.Model = def.model
 	}
 	return c
 }
@@ -588,8 +587,8 @@ func clipBody(s string) string {
 		return "(empty)"
 	}
 	const max = 4096
-	if len(s) > max {
-		return s[:max] + fmt.Sprintf("…(truncated, %d bytes total)", len(s))
+	if head, cut := textutil.CutBytesRune(s, max); cut {
+		return head + fmt.Sprintf("…(truncated, %d bytes total)", len(s))
 	}
 	return s
 }

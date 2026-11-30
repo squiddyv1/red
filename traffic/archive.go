@@ -79,15 +79,17 @@ FROM exchanges WHERE host IN (`+strings.Join(placeholders, ",")+`) ORDER BY ts,i
 		err := t.db.QueryRow(`SELECT req_head,req_body,req_blob,resp_head,resp_body,resp_blob
 FROM exchange_bodies WHERE id=?`, item.ID).Scan(&item.ReqHead, &item.ReqBody, &reqBlob, &item.RespHead, &item.RespBody, &respBlob)
 		if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(legacyPath) != "" {
-			req, readErr := os.ReadFile(filepath.Join(t.dir, legacyPath, "request.http"))
-			if readErr != nil && !os.IsNotExist(readErr) {
-				return 0, readErr
+			if legacyDir, ok := t.legacyExchangePath(legacyPath); ok {
+				req, readErr := os.ReadFile(filepath.Join(legacyDir, "request.http"))
+				if readErr != nil && !os.IsNotExist(readErr) {
+					return 0, readErr
+				}
+				resp, readErr := os.ReadFile(filepath.Join(legacyDir, "response.http"))
+				if readErr != nil && !os.IsNotExist(readErr) {
+					return 0, readErr
+				}
+				item.ReqHead, item.RespHead = string(req), string(resp)
 			}
-			resp, readErr := os.ReadFile(filepath.Join(t.dir, legacyPath, "response.http"))
-			if readErr != nil && !os.IsNotExist(readErr) {
-				return 0, readErr
-			}
-			item.ReqHead, item.RespHead = string(req), string(resp)
 		} else if err != nil {
 			return 0, err
 		}

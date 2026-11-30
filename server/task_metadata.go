@@ -22,14 +22,12 @@ func (s *Server) updateTaskMetadata(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxTaskMetadataRequestSize)
 	var request struct {
 		Name          *string `json:"name"`
 		Pinned        *bool   `json:"pinned"`
 		PlanQuietMode *bool   `json:"plan_quiet_mode"`
 	}
-	if err := decode(r, &request); err != nil {
-		writeDecodeError(w, err)
+	if !decodeJSONLimit(w, r, &request, maxTaskMetadataRequestSize, "request body too large") {
 		return
 	}
 	if request.Name == nil && request.Pinned == nil && request.PlanQuietMode == nil {

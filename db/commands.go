@@ -19,6 +19,15 @@ type CommandRecord struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
+// commandRows is the FROM/JOIN shared by the tool-execution page and its count,
+// so the total always describes exactly the rows the page returns. The
+// exploration_id predicate keeps a tool_use_id collision in another exploration
+// from pairing the wrong tool_result.
+const commandRows = `
+FROM activity u
+LEFT JOIN activity r ON r.exploration_id = u.exploration_id
+	AND r.tool_use_id = u.tool_use_id AND r.kind = 'tool_result'`
+
 // commandFilter builds the WHERE clause shared by the tool-execution list and
 // its per-tool tally, so the summary always describes exactly the rows the table
 // pages through. Returns the clause, its args, and the next placeholder index.
@@ -33,8 +42,8 @@ func commandFilter(expID *int64, q string) (string, []any, int) {
 		argN++
 	}
 	if q != "" {
-		where += fmt.Sprintf(` AND (u.tool ILIKE $%d OR u.detail ILIKE $%d)`, argN, argN)
-		args = append(args, "%"+q+"%")
+		where += fmt.Sprintf(` AND (u.tool ILIKE $%d ESCAPE '\' OR u.detail ILIKE $%d ESCAPE '\')`, argN, argN)
+		args = append(args, likeContains(q))
 		argN++
 	}
 	return where, args, argN
@@ -55,9 +64,7 @@ func (d *DB) ToolStats(expID *int64, q string) ([]ToolStat, error) {
 
 	rows, err := d.Query(`
 SELECT COALESCE(NULLIF(u.tool,''),'-') AS tool, COUNT(*) AS total,
-       COUNT(*) FILTER (WHERE COALESCE(r.is_error,false)) AS errors
-FROM activity u
-LEFT JOIN activity r ON r.tool_use_id = u.tool_use_id AND r.kind = 'tool_result'
+       COUNT(*) FILTER (WHERE COALESCE(r.is_error,false)) AS errors`+commandRows+`
 `+where+`
 GROUP BY 1
 ORDER BY total DESC, tool ASC`, args...)
@@ -93,7 +100,7 @@ func (d *DB) ListCommands(expID *int64, q string, page, size int) ([]CommandReco
 
 	// count
 	var total int
-	countQ := `SELECT COUNT(*) FROM activity u ` + where
+	countQ := `SELECT COUNT(*) ` + commandRows + ` ` + where
 	if err := d.QueryRow(countQ, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
@@ -101,9 +108,7 @@ func (d *DB) ListCommands(expID *int64, q string, page, size int) ([]CommandReco
 	// data query: join tool_use with its tool_result
 	dataQ := `
 SELECT u.id, u.exploration_id, COALESCE(u.worker,''), COALESCE(u.tool,''), COALESCE(u.detail,''),
-       COALESCE(r.detail,''), COALESCE(r.is_error, false), u.created_at
-FROM activity u
-LEFT JOIN activity r ON r.tool_use_id = u.tool_use_id AND r.kind = 'tool_result'
+       COALESCE(r.detail,''), COALESCE(r.is_error, false), u.created_at` + commandRows + `
 ` + where + `
 ORDER BY u.id DESC
 LIMIT $` + fmt.Sprintf("%d", argN) + ` OFFSET $` + fmt.Sprintf("%d", argN+1)
@@ -237,8 +242,8 @@ func (d *DB) ListLLMRecords(model, session, task string, page, size int) ([]LLMR
 		argN++
 	}
 	if session != "" {
-		where += fmt.Sprintf(` AND session_id ILIKE $%d`, argN)
-		args = append(args, "%"+session+"%")
+		where += fmt.Sprintf(` AND session_id ILIKE $%d ESCAPE '\'`, argN)
+		args = append(args, likeContains(session))
 		argN++
 	}
 	if task != "" {

@@ -67,7 +67,7 @@ WITH inserted AS (
 )
 SELECT inserted.id, inserted.name, inserted.nkey, 0, inserted.created_at, inserted.updated_at
 FROM inserted`, name, nkey))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskCategoryNameConflict
 	}
 	if err != nil {
@@ -98,22 +98,6 @@ ORDER BY category.name, category.id`)
 	return categories, rows.Err()
 }
 
-func (d *DB) GetTaskCategory(id int64) (*TaskCategory, error) {
-	category, err := scanTaskCategory(d.QueryRow(`
-SELECT `+taskCategoryCols+`
-FROM task_categories category
-LEFT JOIN tasks task ON task.category_id=category.id
-WHERE category.id=$1
-GROUP BY category.id`, id))
-	if err == sql.ErrNoRows {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &category, nil
-}
-
 func (d *DB) RenameTaskCategory(id int64, name string) (*TaskCategory, error) {
 	name, nkey, err := normalizeTaskCategoryName(name)
 	if err != nil {
@@ -127,7 +111,7 @@ SELECT updated.id, updated.name, updated.nkey,
        (SELECT count(*) FROM tasks WHERE category_id=updated.id AND deleted_at IS NULL),
        updated.created_at, updated.updated_at
 FROM updated`, id, name, nkey))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskCategoryNotFound
 	}
 	if isUniqueViolation(err) {
@@ -181,7 +165,7 @@ SELECT selected.id, selected.name, selected.nkey,
        (SELECT count(*) FROM tasks WHERE category_id=selected.id AND deleted_at IS NULL),
        selected.created_at, selected.updated_at
 FROM selected, updated`, taskID, *categoryID))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		var taskExists bool
 		if checkErr := d.QueryRow(`SELECT EXISTS(SELECT 1 FROM tasks WHERE id=$1 AND deleted_at IS NULL)`, taskID).Scan(&taskExists); checkErr != nil {
 			return nil, checkErr
