@@ -152,13 +152,30 @@ func (d *DB) DeleteAgent(key string) error {
 	return err
 }
 
+// The only agents columns setAgentColumn may write. The helper is unexported and
+// callers pass these constants, so the SQL column name never comes from input.
+const (
+	agentColMaxTurns         = "max_turns"
+	agentColRunSeconds       = "run_seconds"
+	agentColWebSearch        = "web_search"
+	agentColInteractiveShell = "interactive_shell"
+	agentColWrapupPrompt     = "wrapup_prompt"
+	agentColWrapupMaxTurns   = "wrapup_max_turns"
+)
+
+// setAgentColumn updates one whitelisted agents column for key. An unknown key
+// is a silent no-op (the UPDATE matches zero rows), like every SetAgent* wrapper.
+func (d *DB) setAgentColumn(key, column string, value any) error {
+	_, err := d.Exec(`UPDATE agents SET `+column+`=$1 WHERE key=$2`, value, key)
+	return err
+}
+
 // SetAgentMaxTurns updates an agent's max_turns (0 = unlimited).
 func (d *DB) SetAgentMaxTurns(key string, maxTurns int) error {
 	if maxTurns < 0 {
 		maxTurns = 0
 	}
-	_, err := d.Exec(`UPDATE agents SET max_turns=$1 WHERE key=$2`, maxTurns, key)
-	return err
+	return d.setAgentColumn(key, agentColMaxTurns, maxTurns)
 }
 
 // SetAgentLLMProfile binds an agent to a specific LLM profile (id != nil), or clears
@@ -209,30 +226,26 @@ func lockLLMProfileForReference(tx *sql.Tx, profileID *int64) error {
 // SetAgentWebSearch toggles whether an agent uses network search (still gated by
 // the global web-search master switch + backend/key config).
 func (d *DB) SetAgentWebSearch(key string, on bool) error {
-	_, err := d.Exec(`UPDATE agents SET web_search=$1 WHERE key=$2`, on, key)
-	return err
+	return d.setAgentColumn(key, agentColWebSearch, on)
 }
 
 // SetAgentInteractiveShell toggles whether an agent gets the interactive shell
 // (persistent PTY session) tool family + Bash prompt linkage (see
 // docs/interactive-shell-design.md §14.2).
 func (d *DB) SetAgentInteractiveShell(key string, on bool) error {
-	_, err := d.Exec(`UPDATE agents SET interactive_shell=$1 WHERE key=$2`, on, key)
-	return err
+	return d.setAgentColumn(key, agentColInteractiveShell, on)
 }
 
 // SetAgentWrapupPrompt stores an agent's wrap-up (settlement) prompt. Empty string
 // means "use the code built-in default" — resolved at runtime by resolveWrapup.
 func (d *DB) SetAgentWrapupPrompt(key, prompt string) error {
-	_, err := d.Exec(`UPDATE agents SET wrapup_prompt=$1 WHERE key=$2`, prompt, key)
-	return err
+	return d.setAgentColumn(key, agentColWrapupPrompt, prompt)
 }
 
 // SetAgentWrapupMaxTurns stores the wrap-up phase's own turn budget. 0 means "use
 // the code built-in default" — resolved at runtime by resolveWrapupTurns.
 func (d *DB) SetAgentWrapupMaxTurns(key string, n int) error {
-	_, err := d.Exec(`UPDATE agents SET wrapup_max_turns=$1 WHERE key=$2`, n, key)
-	return err
+	return d.setAgentColumn(key, agentColWrapupMaxTurns, n)
 }
 
 // SetAgentTaskTimeoutWrapup stores an agent's task-timeout wrap-up prompt (empty =
@@ -248,8 +261,7 @@ func (d *DB) SetAgentRunSeconds(key string, runSecs int) error {
 	if runSecs < 0 {
 		runSecs = 0
 	}
-	_, err := d.Exec(`UPDATE agents SET run_seconds=$1 WHERE key=$2`, runSecs, key)
-	return err
+	return d.setAgentColumn(key, agentColRunSeconds, runSecs)
 }
 
 // SetAgentTriggerBehavior stores an agent's P3 trigger post-processing policy:
