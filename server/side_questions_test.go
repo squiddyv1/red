@@ -145,7 +145,7 @@ func newSideHTTPFixture(t *testing.T) *sideHTTPFixture {
 		t.Skipf("postgres unavailable (%v) — skipping", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, jwtKey: []byte("btw-test-signing-key-only"), chatBusy: map[string]bool{}}
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, jwtKey: []byte("btw-test-signing-key-only"), convRuns: newChatRuns(), taskChatRuns: newChatRuns()}
 	s.initSideQuestions()
 	p := &sideHTTPProvider{started: make(chan llm.CompletionRequest, 16), release: make(chan struct{})}
 	cfg := agent.Config{Format: llm.FormatOpenAI, BaseURL: "http://fixture.invalid", Model: "fixture", Stream: true}
@@ -230,9 +230,7 @@ func TestSideHTTPBusyIsolationClearAndReconnect(t *testing.T) {
 	f.call(t, "POST", path, map[string]string{"question": "old session", "client_request_id": "old"}, 409)
 	f.checkpoint(t, p)
 	// Main busy status must not reject the side request.
-	f.s.chatMu.Lock()
-	f.s.chatBusy[fmt.Sprintf("conv-%d", p.ConversationID)] = true
-	f.s.chatMu.Unlock()
+	f.s.convRuns.mark(fmt.Sprintf("conv-%d", p.ConversationID))
 	e := decodeSide(t, f.call(t, "POST", path, map[string]string{"question": "question", "client_request_id": "one"}, 202))
 	select {
 	case req := <-f.provider.started:
@@ -279,9 +277,7 @@ func TestSideHTTPBusyIsolationClearAndReconnect(t *testing.T) {
 	if done.Answer != "partial answer" || done.Usage.InputTokens != 19 {
 		t.Fatalf("cancel lost partial/usage: %+v", done)
 	}
-	f.s.chatMu.Lock()
-	mainBusy := f.s.chatBusy[fmt.Sprintf("conv-%d", p.ConversationID)]
-	f.s.chatMu.Unlock()
+	mainBusy := f.s.convRuns.running(fmt.Sprintf("conv-%d", p.ConversationID))
 	if !mainBusy {
 		t.Fatal("side cancellation stopped main")
 	}

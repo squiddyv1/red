@@ -23,27 +23,23 @@ func newTaskChatBookkeepingServer(t *testing.T) *Server {
 	task := &Task{ID: "7"}
 	m := &Manager{tasks: map[string]*Task{task.ID: task}}
 	return &Server{
-		m:          m,
-		engine:     NewEngine(nil),
-		ctx:        context.Background(),
-		chatBusy:   map[string]bool{},
-		chatCancel: map[string]context.CancelCauseFunc{},
+		m:            m,
+		engine:       NewEngine(nil),
+		ctx:          context.Background(),
+		taskChatRuns: newChatRuns(),
+		convRuns:     newChatRuns(),
 	}
 }
 
-func markChatBusy(s *Server, key string, cancel context.CancelCauseFunc) {
-	s.chatMu.Lock()
-	s.chatBusy[key] = true
+func markChatBusy(r *chatRuns, key string, cancel context.CancelCauseFunc) {
+	r.mark(key)
 	if cancel != nil {
-		s.chatCancel[key] = cancel
+		r.register(key, cancel)
 	}
-	s.chatMu.Unlock()
 }
 
-func chatBusyNow(s *Server, key string) bool {
-	s.chatMu.Lock()
-	defer s.chatMu.Unlock()
-	return s.chatBusy[key]
+func chatBusyNow(r *chatRuns, key string) bool {
+	return r.running(key)
 }
 
 func TestTaskChatRunBookkeeping(t *testing.T) {
@@ -51,7 +47,7 @@ func TestTaskChatRunBookkeeping(t *testing.T) {
 	const key = "7"
 	runCtx, runCancel := context.WithCancelCause(context.Background())
 	defer runCancel(nil)
-	markChatBusy(s, key, runCancel)
+	markChatBusy(s.taskChatRuns, key, runCancel)
 
 	// A second message while the first turn runs is rejected with the same 409.
 	rec := httptest.NewRecorder()
@@ -92,7 +88,7 @@ func TestTaskChatRunBookkeeping(t *testing.T) {
 
 	// Finishing the turn clears both entries; the delete barrier then sees it idle.
 	s.finishTaskChat(key, runCancel)
-	if chatBusyNow(s, key) {
+	if chatBusyNow(s.taskChatRuns, key) {
 		t.Fatal("finish left the task chat busy")
 	}
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), time.Second)
@@ -106,13 +102,13 @@ func TestTaskChatFinishCancelsWithTurnFinished(t *testing.T) {
 	s := newTaskChatBookkeepingServer(t)
 	const key = "7"
 	runCtx, runCancel := context.WithCancelCause(context.Background())
-	markChatBusy(s, key, runCancel)
+	markChatBusy(s.taskChatRuns, key, runCancel)
 
 	s.finishTaskChat(key, runCancel)
 	if cause := context.Cause(runCtx); cause != agent.AbortChatTurnFinished {
 		t.Fatalf("finish cause=%v, want %v", cause, agent.AbortChatTurnFinished)
 	}
-	if chatBusyNow(s, key) {
+	if chatBusyNow(s.taskChatRuns, key) {
 		t.Fatal("finish left the task chat busy")
 	}
 	if s.cancelTaskChat(key, agent.AbortChatStoppedByUser) {
@@ -126,7 +122,7 @@ func TestTaskChatRunBookkeepingConcurrentStopAndFinish(t *testing.T) {
 	s := newTaskChatBookkeepingServer(t)
 	const key = "7"
 	runCtx, runCancel := context.WithCancelCause(context.Background())
-	markChatBusy(s, key, runCancel)
+	markChatBusy(s.taskChatRuns, key, runCancel)
 
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
@@ -144,7 +140,7 @@ func TestTaskChatRunBookkeepingConcurrentStopAndFinish(t *testing.T) {
 	if runCtx.Err() == nil {
 		t.Fatal("concurrent stop/finish did not cancel the run")
 	}
-	if chatBusyNow(s, key) {
+	if chatBusyNow(s.taskChatRuns, key) {
 		t.Fatal("busy marker survived concurrent finish")
 	}
 }
@@ -161,10 +157,7 @@ func TestConversationChatRunBookkeeping(t *testing.T) {
 	}
 	busyKey := s.convBusyKey(c.ID)
 	t.Cleanup(func() {
-		s.chatMu.Lock()
-		delete(s.chatBusy, busyKey)
-		delete(s.chatCancel, busyKey)
-		s.chatMu.Unlock()
+		s.convRuns = newChatRuns()
 		for _, id := range []int64{c.ID, idle.ID} {
 			_, _ = s.m.pg.Exec(`DELETE FROM conversations WHERE id=$1`, id)
 		}
@@ -173,7 +166,7 @@ func TestConversationChatRunBookkeeping(t *testing.T) {
 	// before the agent runs.
 	setRetestProvider(s, retestProvider{})
 
-	markChatBusy(s, busyKey, nil)
+	markChatBusy(s.convRuns, busyKey, nil)
 
 	// A second message while the turn runs is rejected with the same 409.
 	rec := retestRequest(s.pgSendConversationMessage, http.MethodPost, c.ID, `{"message":"hello"}`)

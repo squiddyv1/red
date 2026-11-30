@@ -51,11 +51,10 @@ func (s *Server) pgListConversations(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := make([]conversationListItem, 0, len(cs))
-	s.chatMu.Lock()
+	busy := s.convRuns.snapshot()
 	for _, c := range cs {
-		items = append(items, conversationListItem{Conversation: c, Running: s.chatBusy[s.convBusyKey(c.ID)]})
+		items = append(items, conversationListItem{Conversation: c, Running: busy[s.convBusyKey(c.ID)]})
 	}
-	s.chatMu.Unlock()
 	writeJSON(w, 200, map[string]any{"conversations": items})
 }
 
@@ -221,13 +220,7 @@ type conversationDeleteItem struct {
 }
 
 func (s *Server) cancelConversation(id int64) {
-	busyKey := s.convBusyKey(id)
-	s.chatMu.Lock()
-	cancel := s.chatCancel[busyKey]
-	s.chatMu.Unlock()
-	if cancel != nil {
-		cancel(agent.AbortChatStoppedByUser)
-	}
+	s.convRuns.cancel(s.convBusyKey(id), agent.AbortChatStoppedByUser)
 }
 
 // pgDeleteConversationsBatch deletes up to 100 selected conversations in one
@@ -298,9 +291,7 @@ func (s *Server) pgConversationMessages(w http.ResponseWriter, r *http.Request) 
 	}
 	q := r.URL.Query()
 	limit := atoiDefault(q.Get("limit"), 200)
-	s.chatMu.Lock()
-	running := s.chatBusy[s.convBusyKey(c.ID)]
-	s.chatMu.Unlock()
+	running := s.convRuns.running(s.convBusyKey(c.ID))
 
 	// Incremental tail: ?since=N returns steps after id N (ASC) — used by the live
 	// poll and the post-send fetch. A generous cap so a burst is never dropped.
@@ -357,15 +348,10 @@ func (s *Server) pgStopConversation(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	busyKey := s.convBusyKey(c.ID)
-	s.chatMu.Lock()
-	cancel := s.chatCancel[busyKey]
-	s.chatMu.Unlock()
-	if cancel == nil {
+	if !s.convRuns.cancel(s.convBusyKey(c.ID), agent.AbortChatStoppedByUser) {
 		writeJSON(w, 200, map[string]any{"status": "idle"}) // nothing running
 		return
 	}
-	cancel(agent.AbortChatStoppedByUser)
 	writeJSON(w, 200, map[string]any{"status": "stopping"})
 }
 
@@ -403,14 +389,10 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 	}
 
 	busyKey := s.convBusyKey(c.ID)
-	s.chatMu.Lock()
-	if s.chatBusy[busyKey] {
-		s.chatMu.Unlock()
+	if ok, _ := s.convRuns.begin(busyKey, nil, nil); !ok {
 		writeErr(w, 409, "This conversation is still processing the previous message; please wait")
 		return
 	}
-	s.chatBusy[busyKey] = true
-	s.chatMu.Unlock()
 
 	// persist + float the human turn; auto-title the thread from the first message.
 	// Worker is the agent key (not "user") so the transcript stays a single lane
@@ -471,22 +453,15 @@ func (s *Server) runConversationSync(c *db.Conversation, msg, busyKey string) {
 // miss a background goroutine which has not started yet.
 func (s *Server) conversationRunContext(id int64, busyKey string) (context.Context, context.CancelCauseFunc) {
 	// Per-run cancellable context so a manual stop (pgStopConversation) can abort
-	// just this session. Registered under chatMu so the stop handler can find it.
+	// just this session. Registered with the conversation run registry so the stop
+	// handler can find it.
 	ctx, cancel := context.WithCancelCause(intercept.WithConvID(s.ctx, id))
-	s.chatMu.Lock()
-	s.chatCancel[busyKey] = cancel
-	s.chatMu.Unlock()
+	s.convRuns.register(busyKey, cancel)
 	return ctx, cancel
 }
 
 func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelCauseFunc, c *db.Conversation, msg, busyKey string) {
-	defer func() {
-		cancel(agent.AbortChatTurnFinished)
-		s.chatMu.Lock()
-		delete(s.chatBusy, busyKey)
-		delete(s.chatCancel, busyKey)
-		s.chatMu.Unlock()
-	}()
+	defer s.convRuns.end(busyKey, cancel)
 	// Only the first turn executes a historical retest. Follow-up conversation
 	// turns may explain the sealed result; the result tool refuses to overwrite it.
 	finishStatus, finishReason := "failed", "retest failed to start"
@@ -798,9 +773,7 @@ func (s *Server) runTriggeredRun(item triggeredRun) {
 		log.Printf("[trigger] append msg failed: %v", err)
 	}
 	busyKey := s.convBusyKey(c.ID)
-	s.chatMu.Lock()
-	s.chatBusy[busyKey] = true
-	s.chatMu.Unlock()
+	s.convRuns.mark(busyKey)
 	s.runConversationSync(c, msg, busyKey)
 }
 

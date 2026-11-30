@@ -81,22 +81,18 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 	// Admission is serialized with deletion's chat cancellation. Mark every chat
 	// turn busy before its first activity/file write, including rule-mode turns.
 	// If deletion wins the race, the second barrier check rejects this request.
-	s.chatMu.Lock()
-	if s.engine.IsDeleting(t.ID) {
-		s.chatMu.Unlock()
-		writeErr(w, 409, "task is being deleted; cannot send a new message")
-		return
-	}
-	if s.chatBusy[t.ID] {
-		s.chatMu.Unlock()
+	ctx, cancel := context.WithCancelCause(s.ctx)
+	ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: req.Message})
+	ok, admitted := s.taskChatRuns.begin(t.ID, cancel, func() bool { return !s.engine.IsDeleting(t.ID) })
+	if !ok {
+		cancel(context.Canceled)
+		if !admitted {
+			writeErr(w, 409, "task is being deleted; cannot send a new message")
+			return
+		}
 		writeErr(w, 409, "the main agent is still processing the previous message, please wait")
 		return
 	}
-	ctx, cancel := context.WithCancelCause(s.ctx)
-	ctx = intercept.WithReviewContext(ctx, "", intercept.ReviewBackground{Source: intercept.BackgroundUserMessage, Text: req.Message})
-	s.chatBusy[t.ID] = true
-	s.chatCancel[t.ID] = cancel
-	s.chatMu.Unlock()
 
 	// The turn belongs to whichever main-agent segment the user is chatting in (any
 	// segment is interactive, like the top-level chat conversations). Stamp every
@@ -162,21 +158,11 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) cancelTaskChat(taskID string, cause error) bool {
-	s.chatMu.Lock()
-	cancel := s.chatCancel[taskID]
-	if cancel != nil {
-		cancel(cause)
-	}
-	s.chatMu.Unlock()
-	return cancel != nil
+	return s.taskChatRuns.cancel(taskID, cause)
 }
 
 func (s *Server) finishTaskChat(taskID string, cancel context.CancelCauseFunc) {
-	cancel(agent.AbortChatTurnFinished)
-	s.chatMu.Lock()
-	delete(s.chatBusy, taskID)
-	delete(s.chatCancel, taskID)
-	s.chatMu.Unlock()
+	s.taskChatRuns.end(taskID, cancel)
 }
 
 // taskChatStatus reports the authoritative state of the task's main-agent turn.
@@ -188,9 +174,7 @@ func (s *Server) taskChatStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "task not found")
 		return
 	}
-	s.chatMu.Lock()
-	running := s.chatBusy[t.ID]
-	s.chatMu.Unlock()
+	running := s.taskChatRuns.running(t.ID)
 	writeJSON(w, http.StatusOK, map[string]bool{"running": running})
 }
 
