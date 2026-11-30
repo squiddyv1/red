@@ -395,19 +395,26 @@ ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, id DESC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*Task
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
+	// Close the cursor before hydration makes its N further queries: the scope
+	// both frees the connection early and guarantees a single close on every path.
+	out, err := func() ([]*Task, error) {
+		defer rows.Close()
+		var tasks []*Task
+		for rows.Next() {
+			t, err := scanTask(rows)
+			if err != nil {
+				return nil, err
+			}
+			tasks = append(tasks, t)
+		}
+		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
+		return tasks, nil
+	}()
+	if err != nil {
 		return nil, err
 	}
-	rows.Close()
 	if err := d.hydrateTasksContext(out); err != nil {
 		return nil, err
 	}
@@ -447,10 +454,10 @@ RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned, patch.Pla
 // GetTask returns one alive task (nil if not found/deleted).
 func (d *DB) GetTask(id int64) (*Task, error) {
 	t, err := scanTask(d.QueryRow(`SELECT `+taskCols+` FROM tasks WHERE id=$1 AND deleted_at IS NULL`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
 	if err != nil {
-		if err.Error() == "sql: no rows in result set" {
-			return nil, nil
-		}
 		return nil, err
 	}
 	if err := d.hydrateTaskContext(t); err != nil {
