@@ -66,26 +66,7 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 	b.WriteString("## Vulnerability Details\n\n")
 	for i, f := range items {
 		fmt.Fprintf(&b, "### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
-		if f.VulnClass != "" {
-			fmt.Fprintf(&b, "- **Class**: %s\n", f.VulnClass)
-		}
-		fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "pending"))
-		if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
-			fmt.Fprintf(&b, "- **Task**: %s\n", desc)
-		}
-		fmt.Fprintf(&b, "- **Found at**: %s\n\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
-		if s := strings.TrimSpace(f.Summary); s != "" {
-			fmt.Fprintf(&b, "%s\n\n", s)
-		}
-		if e := strings.TrimSpace(f.Evidence); e != "" {
-			fmt.Fprintf(&b, "**Evidence:**\n\n```\n%s\n```\n\n", e)
-		}
-		if rep := strings.TrimSpace(f.Report); rep != "" {
-			b.WriteString("**Detailed report:**\n\n")
-			b.WriteString(rep)
-			b.WriteString("\n\n")
-		}
-		b.WriteString(findingTrafficMarkdown(f, false))
+		findingBody(&b, f, findingBodyList, generatedAt)
 		b.WriteString("---\n\n")
 	}
 	return b.String()
@@ -95,29 +76,67 @@ func FindingsMarkdown(fs []*db.DBFinding, generatedAt time.Time) string {
 func SingleFindingMarkdown(f *db.DBFinding, generatedAt time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# [%s] %s\n\n", strings.ToUpper(nz(f.Severity, "info")), findingTitle(f))
+	findingBody(&b, f, findingBodySingle, generatedAt)
+	return b.String()
+}
+
+// findingBodyMode selects the two body layouts: inline bold labels inside the
+// findings list, or standalone H2 sections in the one-file-per-finding export.
+type findingBodyMode int
+
+const (
+	findingBodyList findingBodyMode = iota
+	findingBodySingle
+)
+
+// findingBody writes one finding's metadata block and optional
+// summary/evidence/report/traffic sections after its title line.
+func findingBody(b *strings.Builder, f *db.DBFinding, mode findingBodyMode, generatedAt time.Time) {
+	single := mode == findingBodySingle
 	if f.VulnClass != "" {
-		fmt.Fprintf(&b, "- **Class**: %s\n", f.VulnClass)
+		fmt.Fprintf(b, "- **Class**: %s\n", f.VulnClass)
 	}
-	fmt.Fprintf(&b, "- **Severity**: %s\n", nz(f.Severity, "info"))
-	fmt.Fprintf(&b, "- **Status**: %s\n", nz(f.Status, "pending"))
+	if single {
+		fmt.Fprintf(b, "- **Severity**: %s\n", nz(f.Severity, "info"))
+	}
+	fmt.Fprintf(b, "- **Status**: %s\n", nz(f.Status, "pending"))
 	if desc := strings.TrimSpace(f.TaskDescription); desc != "" {
-		fmt.Fprintf(&b, "- **Task**: %s\n", desc)
+		fmt.Fprintf(b, "- **Task**: %s\n", desc)
 	}
-	fmt.Fprintf(&b, "- **Found at**: %s\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
-	fmt.Fprintf(&b, "- **Generated at**: %s\n\n", generatedAt.Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(b, "- **Found at**: %s\n", f.CreatedAt.Format("2006-01-02 15:04:05"))
+	if single {
+		fmt.Fprintf(b, "- **Generated at**: %s\n", generatedAt.Format("2006-01-02 15:04:05"))
+	}
+	b.WriteString("\n")
+
 	if s := strings.TrimSpace(f.Summary); s != "" {
-		fmt.Fprintf(&b, "## Summary\n\n%s\n\n", s)
+		if single {
+			fmt.Fprintf(b, "## Summary\n\n%s\n\n", s)
+		} else {
+			fmt.Fprintf(b, "%s\n\n", s)
+		}
 	}
 	if e := strings.TrimSpace(f.Evidence); e != "" {
-		fmt.Fprintf(&b, "## Evidence\n\n```\n%s\n```\n\n", e)
+		if single {
+			fmt.Fprintf(b, "## Evidence\n\n```\n%s\n```\n\n", e)
+		} else {
+			fmt.Fprintf(b, "**Evidence:**\n\n```\n%s\n```\n\n", e)
+		}
 	}
 	if rep := strings.TrimSpace(f.Report); rep != "" {
-		b.WriteString("## Detailed Report\n\n")
+		if single {
+			b.WriteString("## Detailed Report\n\n")
+		} else {
+			b.WriteString("**Detailed report:**\n\n")
+		}
 		b.WriteString(rep)
-		b.WriteString("\n")
+		if single {
+			b.WriteString("\n")
+		} else {
+			b.WriteString("\n\n")
+		}
 	}
-	b.WriteString(findingTrafficMarkdown(f, true))
-	return b.String()
+	b.WriteString(findingTrafficMarkdown(f, single))
 }
 
 var unsafeFilenameChars = regexp.MustCompile(`[^\p{Han}\p{L}\p{N}._-]+`)

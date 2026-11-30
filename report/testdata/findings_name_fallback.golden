@@ -1,0 +1,32 @@
+# Vulnerability Findings Summary Report
+
+- **Generated at**: 2026-03-04 05:06:07
+- **Total findings**: 2
+
+## Summary
+
+| Severity | Count |
+| --- | --- |
+| Critical | 0 |
+| High | 1 |
+| Medium | 1 |
+| Low | 0 |
+
+## Vulnerability Details
+
+### 1. [HIGH] xss
+
+- **Class**: xss
+- **Status**: pending
+- **Found at**: 0001-01-01 00:00:00
+
+---
+
+### 2. [MEDIUM] csrf
+
+- **Class**: csrf
+- **Status**: pending
+- **Found at**: 0001-01-01 00:00:00
+
+---
+
