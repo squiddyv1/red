@@ -9,6 +9,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log"
 	"net/url"
 	"os"
 	"strings"
@@ -289,11 +290,17 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	// Default-on interactive_shell for the runtime agents (planner/worker/mainagent/auto)
 	// ONCE — respects a later user toggle-off (guarded by a settings flag). goals(one-shot
 	// decomposer) stays off. Runs after the column exists (schema applied before seed).
-	if v, _, _ := seedSetting(d, "interactive_shell_default_v1"); v != "true" {
+	if v, _, err := seedSetting(d, "interactive_shell_default_v1"); err != nil {
+		// An unreadable flag is not evidence the seed never ran; re-running it
+		// would overwrite a user's deliberate toggle-off.
+		log.Printf("[seed] interactive_shell defaults skipped: %v", err)
+	} else if v != "true" {
 		if _, err := d.Exec(`UPDATE agents SET interactive_shell=true WHERE key IN ('planner','worker','mainagent','auto')`); err != nil {
 			return fmt.Errorf("seed interactive_shell defaults: %w", err)
 		}
-		_ = d.SetSetting("interactive_shell_default_v1", "true")
+		if err := d.SetSetting("interactive_shell_default_v1", "true"); err != nil {
+			return fmt.Errorf("record interactive_shell defaults: %w", err)
+		}
 	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
 	// user enables it when needed), no proxy by default. The traffic-capture
@@ -334,7 +341,12 @@ ON CONFLICT (name) DO NOTHING`,
 // by a settings flag so a user's later disable/delete is never resurrected on
 // restart — same policy as the intercept-rule seed.
 func (d *DB) seedDefaultAssetInterceptRules() error {
-	if v, _, _ := seedSetting(d, "asset_intercept_default_rules_v1"); v == "done" {
+	v, _, err := seedSetting(d, "asset_intercept_default_rules_v1")
+	if err != nil {
+		log.Printf("[seed] asset intercept rules skipped: %v", err)
+		return nil
+	}
+	if v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -390,7 +402,12 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 // first startup. The seed is gated by a settings flag so user edits (disable,
 // delete, re-order) are never overwritten on subsequent restarts.
 func (d *DB) seedDefaultInterceptRules() error {
-	if v, _, _ := seedSetting(d, "intercept_default_rules_v1"); v == "done" {
+	v, _, err := seedSetting(d, "intercept_default_rules_v1")
+	if err != nil {
+		log.Printf("[seed] intercept rules v1 skipped: %v", err)
+		return nil
+	}
+	if v == "done" {
 		return nil
 	}
 	type rule struct {
@@ -585,7 +602,12 @@ ON CONFLICT DO NOTHING`,
 // curl/wget/nc pipe pattern mis-fires on legitimate CTF/pentest reverse-shell and
 // data-transfer pipes); enable it manually when exfil gating is actually wanted.
 func (d *DB) seedDefaultInterceptRulesV2() error {
-	if v, _, _ := seedSetting(d, "intercept_default_rules_v2"); v == "done" {
+	v, _, err := seedSetting(d, "intercept_default_rules_v2")
+	if err != nil {
+		log.Printf("[seed] intercept rules v2 skipped: %v", err)
+		return nil
+	}
+	if v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -643,7 +665,12 @@ ON CONFLICT DO NOTHING`,
 const deleteEndpointPathPattern = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
 
 func (d *DB) seedDefaultInterceptRulesV3() error {
-	if v, _, _ := seedSetting(d, "intercept_default_rules_v3"); v == "done" {
+	v, _, err := seedSetting(d, "intercept_default_rules_v3")
+	if err != nil {
+		log.Printf("[seed] intercept rules v3 skipped: %v", err)
+		return nil
+	}
+	if v == "done" {
 		return nil
 	}
 	const name = "[built-in] Delete-style endpoint paths"
