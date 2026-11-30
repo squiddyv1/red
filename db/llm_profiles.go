@@ -263,6 +263,19 @@ func (d *DB) DeleteProfile(id int64) error {
 	return d.DeleteProfileContext(context.Background(), id)
 }
 
+// profileDeleteOutcome is what one deleteProfile attempt did. It replaces a bare
+// bool whose true meant "retry" — too easy to invert at the call site.
+type profileDeleteOutcome int
+
+const (
+	// profileDeleteComplete: the attempt ran to completion (deleted the profile,
+	// or returned ErrLLMProfileNotFound / ErrActiveLLMProfileDelete).
+	profileDeleteComplete profileDeleteOutcome = iota
+	// profileDeleteNeedsRetry: a reference was committed after the initial lock
+	// scan; roll back and try again.
+	profileDeleteNeedsRetry
+)
+
 // DeleteProfileContext removes a non-default profile while preserving the task
 // failover cursor. Reference changes are retried because a task, agent, or
 // conversation may start pointing at the profile between the initial scan and
@@ -279,18 +292,26 @@ func (d *DB) DeleteProfileContext(ctx context.Context, id int64) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		retry, err := d.deleteProfile(ctx, id)
-		if err != nil || !retry {
+		outcome, err := d.deleteProfile(ctx, id)
+		if err != nil || outcome == profileDeleteComplete {
 			return err
 		}
 	}
 	return fmt.Errorf("%w: profile %d", ErrLLMProfileReferencesChanged, id)
 }
 
-func (d *DB) deleteProfile(ctx context.Context, id int64) (bool, error) {
+// affectedProfileTask is a task whose explicit failover chain contains the
+// profile being deleted.
+type affectedProfileTask struct {
+	id        int64
+	position  int
+	wasActive bool
+}
+
+func (d *DB) deleteProfile(ctx context.Context, id int64) (profileDeleteOutcome, error) {
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
-		return false, err
+		return profileDeleteComplete, err
 	}
 	defer tx.Rollback()
 
@@ -310,44 +331,115 @@ WHERE t.llm_profile_id=$1
 ORDER BY t.id
 FOR UPDATE OF t`, id)
 	if err != nil {
-		return false, err
+		return profileDeleteComplete, err
 	}
 	lockedAgents, err := lockProfileReferenceRows(ctx, tx, `SELECT id FROM agents
 WHERE llm_profile_id=$1
 ORDER BY id
 FOR UPDATE`, id)
 	if err != nil {
-		return false, err
+		return profileDeleteComplete, err
 	}
 	lockedConversations, err := lockProfileReferenceRows(ctx, tx, `SELECT id FROM conversations
 WHERE llm_profile_id=$1
 ORDER BY id
 FOR UPDATE`, id)
 	if err != nil {
-		return false, err
+		return profileDeleteComplete, err
 	}
 
 	var isDefault bool
 	if err := tx.QueryRowContext(ctx, `SELECT is_default FROM llm_profiles WHERE id=$1 FOR UPDATE`, id).Scan(&isDefault); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return false, ErrLLMProfileNotFound
+			return profileDeleteComplete, ErrLLMProfileNotFound
 		}
-		return false, err
+		return profileDeleteComplete, err
 	}
 	if isDefault {
-		return false, ErrActiveLLMProfileDelete
+		return profileDeleteComplete, ErrActiveLLMProfileDelete
 	}
 
-	type affectedTask struct {
-		id        int64
-		position  int
-		wasActive bool
-	}
 	// A task may have committed a new reference after the first statement took
 	// its snapshot but before this transaction acquired the profile lock. The
 	// profile lock now prevents further references; retry if that committed task
 	// was not part of the task-first lock set. Never acquire a new task lock while
 	// holding the profile lock, because that would recreate the inversion.
+	refs, err := profileReferences(ctx, tx, id)
+	if err != nil {
+		return profileDeleteComplete, err
+	}
+	for _, ref := range refs {
+		locked := false
+		switch ref.kind {
+		case "task":
+			_, locked = lockedTasks[ref.id]
+		case "agent":
+			_, locked = lockedAgents[ref.id]
+		case "conversation":
+			_, locked = lockedConversations[ref.id]
+		}
+		if !locked {
+			return profileDeleteNeedsRetry, nil
+		}
+	}
+
+	affected, err := affectedProfileTasks(ctx, tx, id)
+	if err != nil {
+		return profileDeleteComplete, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM llm_profiles WHERE id=$1`, id); err != nil {
+		return profileDeleteComplete, err
+	}
+	// Only a successor after the deleted cursor is eligible. If there is none,
+	// clear the explicit chain so the task falls back to its Agent/global provider;
+	// profiles before a manually selected cursor must never be revived.
+	for _, task := range affected {
+		if !task.wasActive {
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET llm_chain_revision=llm_chain_revision+1 WHERE id=$1`, task.id); err != nil {
+				return profileDeleteComplete, err
+			}
+			continue
+		}
+		var next int64
+		err := tx.QueryRowContext(ctx, `SELECT profile_id FROM task_llm_profiles
+WHERE task_id=$1 AND position>$2 AND status='ready'
+ORDER BY position
+LIMIT 1`, task.id, task.position).Scan(&next)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return profileDeleteComplete, err
+		}
+		if errors.Is(err, sql.ErrNoRows) {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM task_llm_profiles WHERE task_id=$1`, task.id); err != nil {
+				return profileDeleteComplete, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE tasks
+SET active_llm_profile_id=NULL, llm_profile_id=NULL, llm_chain_revision=llm_chain_revision+1
+WHERE id=$1`, task.id); err != nil {
+				return profileDeleteComplete, err
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE tasks
+SET active_llm_profile_id=$2, llm_profile_id=$2, llm_chain_revision=llm_chain_revision+1
+WHERE id=$1`, task.id, next); err != nil {
+			return profileDeleteComplete, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return profileDeleteComplete, err
+	}
+	return profileDeleteComplete, nil
+}
+
+// profileReference is one row that references a profile.
+type profileReference struct {
+	kind string
+	id   int64
+}
+
+// profileReferences lists every task/agent/conversation currently pointing at
+// the profile. The caller owns the transaction; rows are closed here.
+func profileReferences(ctx context.Context, tx *sql.Tx, profileID int64) ([]profileReference, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT ref_kind, ref_id FROM (
 	SELECT 'task'::text AS ref_kind, t.id AS ref_id
 FROM tasks t
@@ -362,107 +454,43 @@ WHERE t.llm_profile_id=$1
 	UNION ALL
 	SELECT 'conversation', c.id FROM conversations c WHERE c.llm_profile_id=$1
 ) refs
-ORDER BY ref_kind, ref_id`, id)
+ORDER BY ref_kind, ref_id`, profileID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
+	defer rows.Close()
+	var refs []profileReference
 	for rows.Next() {
-		var (
-			kind  string
-			rowID int64
-		)
-		if err := rows.Scan(&kind, &rowID); err != nil {
-			rows.Close()
-			return false, err
+		var ref profileReference
+		if err := rows.Scan(&ref.kind, &ref.id); err != nil {
+			return nil, err
 		}
-		locked := false
-		switch kind {
-		case "task":
-			_, locked = lockedTasks[rowID]
-		case "agent":
-			_, locked = lockedAgents[rowID]
-		case "conversation":
-			_, locked = lockedConversations[rowID]
-		}
-		if !locked {
-			rows.Close()
-			return true, nil
-		}
+		refs = append(refs, ref)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, err
-	}
-	if err := rows.Close(); err != nil {
-		return false, err
-	}
+	return refs, rows.Err()
+}
 
-	rows, err = tx.QueryContext(ctx, `SELECT x.task_id, x.position, COALESCE(t.active_llm_profile_id=$1, false)
+// affectedProfileTasks lists the explicit failover-chain entries that point at
+// the profile. The caller owns the transaction; rows are closed here.
+func affectedProfileTasks(ctx context.Context, tx *sql.Tx, profileID int64) ([]affectedProfileTask, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT x.task_id, x.position, COALESCE(t.active_llm_profile_id=$1, false)
 FROM task_llm_profiles x
 JOIN tasks t ON t.id=x.task_id
 WHERE x.profile_id=$1
-ORDER BY x.task_id`, id)
+ORDER BY x.task_id`, profileID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	var affected []affectedTask
+	defer rows.Close()
+	var affected []affectedProfileTask
 	for rows.Next() {
-		var task affectedTask
+		var task affectedProfileTask
 		if err := rows.Scan(&task.id, &task.position, &task.wasActive); err != nil {
-			rows.Close()
-			return false, err
+			return nil, err
 		}
 		affected = append(affected, task)
 	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, err
-	}
-	if err := rows.Close(); err != nil {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM llm_profiles WHERE id=$1`, id); err != nil {
-		return false, err
-	}
-	// Only a successor after the deleted cursor is eligible. If there is none,
-	// clear the explicit chain so the task falls back to its Agent/global provider;
-	// profiles before a manually selected cursor must never be revived.
-	for _, task := range affected {
-		if !task.wasActive {
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks SET llm_chain_revision=llm_chain_revision+1 WHERE id=$1`, task.id); err != nil {
-				return false, err
-			}
-			continue
-		}
-		var next int64
-		err := tx.QueryRowContext(ctx, `SELECT profile_id FROM task_llm_profiles
-WHERE task_id=$1 AND position>$2 AND status='ready'
-ORDER BY position
-LIMIT 1`, task.id, task.position).Scan(&next)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return false, err
-		}
-		if errors.Is(err, sql.ErrNoRows) {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM task_llm_profiles WHERE task_id=$1`, task.id); err != nil {
-				return false, err
-			}
-			if _, err := tx.ExecContext(ctx, `UPDATE tasks
-SET active_llm_profile_id=NULL, llm_profile_id=NULL, llm_chain_revision=llm_chain_revision+1
-WHERE id=$1`, task.id); err != nil {
-				return false, err
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks
-SET active_llm_profile_id=$2, llm_profile_id=$2, llm_chain_revision=llm_chain_revision+1
-WHERE id=$1`, task.id, next); err != nil {
-			return false, err
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return false, err
-	}
-	return false, nil
+	return affected, rows.Err()
 }
 
 func lockProfileReferenceRows(ctx context.Context, tx *sql.Tx, query string, profileID int64) (map[int64]struct{}, error) {
