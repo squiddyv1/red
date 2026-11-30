@@ -55,15 +55,16 @@ func (t *Traffic) readEvidence(id string, consume func(EvidenceExchange) error) 
 	err := t.db.QueryRow(`SELECT req_head,req_body,req_blob,resp_head,resp_body,resp_blob FROM exchange_bodies WHERE id=?`, id).
 		Scan(&e.ReqHead, &req, &reqBlob, &e.RespHead, &resp, &respBlob)
 	if errors.Is(err, sql.ErrNoRows) && legacy != "" {
-		if !filepath.IsLocal(legacy) {
+		legacyDir, ok := t.legacyExchangePath(legacy)
+		if !ok {
 			return errors.New("invalid legacy traffic path")
 		}
-		r, err := os.Open(filepath.Join(t.dir, legacy, "request.http"))
+		r, err := os.Open(filepath.Join(legacyDir, "request.http"))
 		if err != nil {
 			return err
 		}
 		defer r.Close()
-		p, err := os.Open(filepath.Join(t.dir, legacy, "response.http"))
+		p, err := os.Open(filepath.Join(legacyDir, "response.http"))
 		if err != nil {
 			return err
 		}
