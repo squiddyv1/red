@@ -828,6 +828,11 @@ func (m *Manager) Close() error {
 	if m.traffic != nil {
 		m.traffic.Close()
 	}
+	// Drain enrichment workers before the pool closes: their UpsertIP /
+	// UpsertHTTPService calls must not race a closing connection pool.
+	if m.enrich != nil {
+		m.enrich.Close()
+	}
 	return m.pg.Close()
 }
 
