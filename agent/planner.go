@@ -245,11 +245,8 @@ func intentSummary(ts *db.ExplorationStore, id int64) string {
 	if err != nil || n == nil {
 		return "?"
 	}
-	var p map[string]any
-	if json.Unmarshal(n.Payload, &p) == nil {
-		if s, ok := p["summary"].(string); ok && s != "" {
-			return s
-		}
+	if s, ok := payloadMap(n)["summary"].(string); ok && s != "" {
+		return s
 	}
 	return "?"
 }

@@ -51,9 +51,7 @@ func detectStagnation(done, findings []*db.Node) []map[string]any {
 	dirs := map[string]*dir{}
 	order := []string{}
 	for _, n := range done {
-		var payload map[string]any
-		_ = json.Unmarshal(n.Payload, &payload)
-		summ, _ := payload["summary"].(string)
+		summ := payloadString(n, "summary")
 		if strings.TrimSpace(summ) == "" {
 			continue
 		}
@@ -104,8 +102,7 @@ func detectStagnation(done, findings []*db.Node) []map[string]any {
 func compactIntents(ns []*db.Node, parentsOf, yieldsOf map[int64][]int64) []map[string]any {
 	out := make([]map[string]any, 0, len(ns))
 	for _, n := range ns {
-		var p map[string]any
-		_ = json.Unmarshal(n.Payload, &p)
+		p := payloadMap(n)
 		m := map[string]any{"id": n.ID, "summary": p["summary"], "state": n.State}
 		if n.Inherited {
 			m["source_task_id"] = n.SourceTaskID
@@ -153,8 +150,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	goals, _ := t.ts.ListByKind(db.KindGoal, 100)
 	gsum := make([]map[string]any, 0, len(goals))
 	for _, g := range goals {
-		var p map[string]any
-		_ = json.Unmarshal(g.Payload, &p)
+		p := payloadMap(g)
 		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
 	}
 	out["goals"] = gsum
@@ -164,8 +160,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	hints, _ := t.ts.ListByKind(db.KindHint, 50)
 	hsum := make([]map[string]any, 0, len(hints))
 	for _, h := range hints {
-		var p map[string]any
-		_ = json.Unmarshal(h.Payload, &p)
+		p := payloadMap(h)
 		hint := map[string]any{"id": h.ID, "state": h.State, "text": p["text"]}
 		if findingTrafficBindingEnabled() && p["traffic_refs"] != nil {
 			hint["traffic_refs"] = p["traffic_refs"]
@@ -266,8 +261,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		if len(findingList) >= findingListCap {
 			break
 		}
-		var fp map[string]any
-		_ = json.Unmarshal(n.Payload, &fp)
+		var fp = payloadMap(n)
 		m := map[string]any{"id": n.ID, "summary": fp["summary"]}
 		if from := factFrom[n.ID]; from > 0 {
 			m["from_intent"] = from // which intent produced this finding
@@ -295,11 +289,8 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		// confidence rides in the overview: lets the planner see at a glance which
 		// conclusion is only inferred (especially negative conclusions — don't treat
 		// them as ironclad); evidence is long, left to node_detail(id).
-		var fp map[string]any
-		if json.Unmarshal(n.Payload, &fp) == nil {
-			if c, ok := fp["confidence"].(string); ok && c != "" {
-				m["confidence"] = c
-			}
+		if c := payloadString(n, "confidence"); c != "" {
+			m["confidence"] = c
 		}
 		recentFacts = append(recentFacts, m)
 	}
@@ -530,8 +521,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		goals, _ := ts.ListByKind(db.KindGoal, relatedOverviewMaxGoalsPerSource)
 		goalSummary := make([]map[string]any, 0, len(goals))
 		for _, goal := range goals {
-			var payload map[string]any
-			_ = json.Unmarshal(goal.Payload, &payload)
+			payload := payloadMap(goal)
 			goalSummary = append(goalSummary, inheritedMap(map[string]any{
 				"id": goal.ID, "state": goal.State, "text": budget.take(payload["text"], 400),
 			}, source.Task.TaskID))
@@ -541,8 +531,7 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 		hints, _ := ts.ListByKind(db.KindHint, relatedOverviewMaxHintsPerSource)
 		hintSummary := make([]map[string]any, 0, len(hints))
 		for _, hint := range hints {
-			var payload map[string]any
-			_ = json.Unmarshal(hint.Payload, &payload)
+			payload := payloadMap(hint)
 			hintSummary = append(hintSummary, inheritedMap(map[string]any{
 				"id": hint.ID, "state": hint.State, "text": budget.take(payload["text"], 400),
 			}, source.Task.TaskID))
@@ -583,11 +572,8 @@ func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 			if from := factFrom[fact.ID]; from > 0 && terminalIntent[from] {
 				m["from_intent"] = from
 			}
-			var payload map[string]any
-			if json.Unmarshal(fact.Payload, &payload) == nil {
-				if confidence, ok := payload["confidence"].(string); ok && confidence != "" {
-					m["confidence"] = confidence
-				}
+			if confidence := payloadString(fact, "confidence"); confidence != "" {
+				m["confidence"] = confidence
 			}
 			recentFacts = append(recentFacts, m)
 		}
@@ -700,8 +686,7 @@ func inheritedIntentSummaryState(state string) bool {
 // compactNode distills any exploration node to id + summary + state, dropping the
 // big detail/evidence (fetch that on demand via node_detail).
 func compactNode(n *db.Node) map[string]any {
-	var p map[string]any
-	_ = json.Unmarshal(n.Payload, &p)
+	p := payloadMap(n)
 	m := map[string]any{"id": n.ID, "state": n.State, "summary": p["summary"]}
 	if n.Inherited {
 		inheritedMap(m, n.SourceTaskID)
@@ -711,8 +696,7 @@ func compactNode(n *db.Node) map[string]any {
 
 // compactFinding is compactNode plus the vuln-specific vulnclass/severity.
 func compactFinding(n *db.Node) map[string]any {
-	var p map[string]any
-	_ = json.Unmarshal(n.Payload, &p)
+	p := payloadMap(n)
 	m := map[string]any{"id": n.ID, "state": n.State, "summary": p["summary"]}
 	if n.Inherited {
 		inheritedMap(m, n.SourceTaskID)
