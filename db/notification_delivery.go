@@ -460,11 +460,9 @@ func isUTF8Start(b byte) bool { return b&0xC0 != 0x80 }
 // placeholders generates $n placeholder strings starting at start plus the matching
 // args, for use in IN (...). E.g. start=3, ids=[7,8] → "$3,$4", [7,8].
 func placeholders(start int, ids []int64) (string, []any) {
-	ph := make([]string, 0, len(ids))
 	args := make([]any, 0, len(ids))
-	for i, id := range ids {
-		ph = append(ph, fmt.Sprintf("$%d", start+i))
+	for _, id := range ids {
 		args = append(args, id)
 	}
-	return strings.Join(ph, ","), args
+	return inPlaceholders(start, len(ids)), args
 }

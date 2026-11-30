@@ -7,9 +7,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"sort"
-	"strings"
 )
 
 // BumpRound advances this exploration's planner-round counter and returns the
@@ -227,17 +225,15 @@ func (s *ExplorationStore) NodeAssets(ids []int64) (map[int64][]int64, error) {
 	if len(ids) == 0 {
 		return out, nil
 	}
-	placeholders := make([]string, len(ids))
 	args := make([]any, 0, len(ids)+1)
 	args = append(args, s.expID)
-	for i, id := range ids {
-		placeholders[i] = fmt.Sprintf("$%d", i+2)
+	for _, id := range ids {
 		args = append(args, id)
 	}
 	rows, err := s.db.Query(`SELECT a.node_id, a.asset_id
 		FROM exploration_anchors a
 		JOIN exploration_nodes n ON n.id=a.node_id
-		WHERE n.exploration_id=$1 AND a.node_id IN (`+strings.Join(placeholders, ",")+`)`, args...)
+		WHERE n.exploration_id=$1 AND a.node_id IN (`+inPlaceholders(2, len(ids))+`)`, args...)
 	if err != nil {
 		return nil, err
 	}
