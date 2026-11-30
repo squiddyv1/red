@@ -101,8 +101,8 @@ func (s *ExplorationStore) listByKindPageFiltered(kind string, before int64, lim
 	where := `exploration_id=$1 AND kind=$2 AND ($3 <= 0 OR id < $3)`
 	args := []any{s.expID, kind, before}
 	if q != "" {
-		args = append(args, "%"+q+"%")
-		where += fmt.Sprintf(` AND payload->>'summary' ILIKE $%d`, len(args))
+		args = append(args, likeContains(q))
+		where += fmt.Sprintf(` AND payload->>'summary' ILIKE $%d ESCAPE '\'`, len(args))
 	}
 	args = append(args, limit+1)
 	rows, err := s.db.Query(`SELECT `+nodeCols+` FROM exploration_nodes
@@ -120,8 +120,8 @@ func (s *ExplorationStore) countByKindFiltered(kind, q string) (int, error) {
 	where := `exploration_id=$1 AND kind=$2`
 	args := []any{s.expID, kind}
 	if q != "" {
-		args = append(args, "%"+q+"%")
-		where += fmt.Sprintf(` AND payload->>'summary' ILIKE $%d`, len(args))
+		args = append(args, likeContains(q))
+		where += fmt.Sprintf(` AND payload->>'summary' ILIKE $%d ESCAPE '\'`, len(args))
 	}
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM exploration_nodes WHERE `+where, args...).Scan(&n)
@@ -190,9 +190,9 @@ func (s *ExplorationStore) NodesPage(f NodeFilter, page, size int) ([]*Node, int
 	addIn("kind", f.Kinds)
 	addIn("state", f.States)
 	if q := strings.TrimSpace(f.Query); q != "" {
-		args = append(args, "%"+q+"%")
+		args = append(args, likeContains(q))
 		mark := "$" + fmt.Sprint(len(args))
-		ors := []string{"payload::text ILIKE " + mark, "COALESCE(origin,'') ILIKE " + mark}
+		ors := []string{"payload::text ILIKE " + mark + ` ESCAPE '\'`, "COALESCE(origin,'') ILIKE " + mark + ` ESCAPE '\'`}
 		// A bare number (or the "#"-prefixed form the UI shows, e.g. "#41") is
 		// treated as an exact node-id match, making it easy to jump to a node.
 		if idStr := strings.TrimPrefix(q, "#"); idStr != "" {
