@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -60,6 +62,17 @@ func testDSN(t *testing.T) string {
 		t.Skipf("no database config (%v) — skipping", err)
 	}
 	return dsn
+}
+
+// uniqueTestName returns a name unique to this test run, for tables (e.g.
+// llm_profiles.name) whose name column is UNIQUE: a row leaked by an earlier
+// run must not collide with today's insert, so the suite stays rerunnable on a
+// reused database.
+var uniqueTestSeq atomic.Int64
+
+func uniqueTestName(t *testing.T, base string) string {
+	t.Helper()
+	return fmt.Sprintf("%s-%s-%d-%d", base, t.Name(), time.Now().UnixNano(), uniqueTestSeq.Add(1))
 }
 
 // TestOpenSeed opens the live dev PG, applies schema, seeds, and verifies the
