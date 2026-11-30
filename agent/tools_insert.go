@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/url"
-	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -471,23 +470,16 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 				Reason     string       `json:"reason"`
 			}
 			_ = json.Unmarshal(in, &a)
-			items := a.Entries
-			if len(items) == 0 {
-				items = []scopeEntry{a.scopeEntry}
-			}
-			var added []map[string]any
-			errs := map[string]string{}
-			for i, e := range items {
+			run := applyBatch(a.Entries, a.scopeEntry, func(e scopeEntry) (map[string]any, error) {
 				ts, err := t.as.AddAgentScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
 				if err != nil {
-					errs[strconv.Itoa(i)] = err.Error()
-					continue
+					return nil, err
 				}
-				added = append(added, map[string]any{"kind": ts.Kind, "domain": ts.Domain, "net": ts.Net, "value": ts.Value, "company_id": ts.CompanyID})
-			}
-			out := map[string]any{"added": added}
-			if len(errs) > 0 {
-				out["errors"] = errs
+				return map[string]any{"kind": ts.Kind, "domain": ts.Domain, "net": ts.Net, "value": ts.Value, "company_id": ts.CompanyID}, nil
+			})
+			out := map[string]any{"added": run.values()}
+			if len(run.errs) > 0 {
+				out["errors"] = run.errs
 			}
 			return jsonResult(out)
 		},

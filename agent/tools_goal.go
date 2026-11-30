@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -102,23 +101,12 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 				goalItem            // single mode: top-level text/vulnclass
 			}
 			_ = json.Unmarshal(in, &a)
-			batch := len(a.Goals) > 0
-			items := a.Goals
-			if !batch {
-				items = []goalItem{a.goalItem}
-			}
-
-			ids := make([]int64, len(items))
-			errs := map[string]string{}
+			run := applyBatch(a.Goals, a.goalItem, t.addOneGoal)
 			var addedTexts []string
-			for i, it := range items {
-				id, err := t.addOneGoal(it)
-				if err != nil {
-					errs[strconv.Itoa(i)] = err.Error()
-					continue
+			for i, it := range run.items {
+				if run.succeeded(i) {
+					addedTexts = append(addedTexts, strings.TrimSpace(it.Text))
 				}
-				ids[i] = id
-				addedTexts = append(addedTexts, strings.TrimSpace(it.Text))
 			}
 			if len(addedTexts) > 0 {
 				// Wake the planner (once for the whole batch). Prefer notifyGoal: one
@@ -140,17 +128,9 @@ func (t *ToolSet) setGoals() actool.CoreTool {
 				}
 			}
 
-			if !batch { // single: keep the original return
-				if e, bad := errs["0"]; bad {
-					return actool.Errorf(e), nil
-				}
-				return actool.Text(fmt.Sprintf("goal added: %d", ids[0])), nil
-			}
-			out := map[string]any{"ids": ids}
-			if len(errs) > 0 {
-				out["errors"] = errs
-			}
-			return jsonResult(out)
+			return batchIDsText(run, func(id int64) string {
+				return fmt.Sprintf("goal added: %d", id)
+			})
 		})
 }
 
@@ -203,32 +183,10 @@ func (t *ToolSet) setConstraints() actool.CoreTool {
 				constraintItem                  // single mode: top-level text/type
 			}
 			_ = json.Unmarshal(in, &a)
-			batch := len(a.Constraints) > 0
-			items := a.Constraints
-			if !batch {
-				items = []constraintItem{a.constraintItem}
-			}
-			ids := make([]int64, len(items))
-			errs := map[string]string{}
-			for i, it := range items {
-				id, err := t.addOneConstraint(it)
-				if err != nil {
-					errs[strconv.Itoa(i)] = err.Error()
-					continue
-				}
-				ids[i] = id
-			}
-			if !batch { // single: keep the simple return
-				if e, bad := errs["0"]; bad {
-					return actool.Errorf(e), nil
-				}
-				return actool.Text(fmt.Sprintf("constraint added: %d", ids[0])), nil
-			}
-			out := map[string]any{"ids": ids}
-			if len(errs) > 0 {
-				out["errors"] = errs
-			}
-			return jsonResult(out)
+			run := applyBatch(a.Constraints, a.constraintItem, t.addOneConstraint)
+			return batchIDsText(run, func(id int64) string {
+				return fmt.Sprintf("constraint added: %d", id)
+			})
 		})
 }
 
@@ -247,23 +205,12 @@ func (t *ToolSet) addHint() actool.CoreTool {
 				hintItem            // single mode: top-level text/asset_ids
 			}
 			_ = json.Unmarshal(in, &a)
-			batch := len(a.Hints) > 0
-			items := a.Hints
-			if !batch {
-				items = []hintItem{a.hintItem}
-			}
-
-			ids := make([]int64, len(items))
-			errs := map[string]string{}
+			run := applyBatch(a.Hints, a.hintItem, t.addOneHint)
 			var addedTexts []string
-			for i, it := range items {
-				id, err := t.addOneHint(it)
-				if err != nil {
-					errs[strconv.Itoa(i)] = err.Error()
-					continue
+			for i, it := range run.items {
+				if run.succeeded(i) {
+					addedTexts = append(addedTexts, strings.TrimSpace(it.Text))
 				}
-				ids[i] = id
-				addedTexts = append(addedTexts, strings.TrimSpace(it.Text))
 			}
 			if len(addedTexts) > 0 {
 				// Wake the planner (once for the whole batch). Prefer notifyHint: one
@@ -279,16 +226,8 @@ func (t *ToolSet) addHint() actool.CoreTool {
 				}
 			}
 
-			if !batch { // single: keep the original return
-				if e, bad := errs["0"]; bad {
-					return actool.Errorf(e), nil
-				}
-				return actool.Text(fmt.Sprintf("hint added: %d", ids[0])), nil
-			}
-			out := map[string]any{"ids": ids}
-			if len(errs) > 0 {
-				out["errors"] = errs
-			}
-			return jsonResult(out)
+			return batchIDsText(run, func(id int64) string {
+				return fmt.Sprintf("hint added: %d", id)
+			})
 		})
 }

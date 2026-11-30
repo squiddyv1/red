@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -88,34 +87,12 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 				factItem            // single mode + batch default intent_id
 			}
 			_ = json.Unmarshal(in, &a)
-			batch := len(a.Facts) > 0
-			items := a.Facts
-			if !batch {
-				items = []factItem{a.factItem}
-			}
 			defaultIntent := pid(a.factItem.IntentID) // top-level intent_id = batch default
-
-			ids := make([]int64, len(items))
-			errs := map[string]string{}
-			for i, it := range items {
-				id, err := t.recordOneFact(it, defaultIntent)
-				if err != nil {
-					errs[strconv.Itoa(i)] = err.Error()
-					continue
-				}
-				ids[i] = id
-			}
-
-			if !batch { // single: keep the original return
-				if e, bad := errs["0"]; bad {
-					return actool.Errorf(e), nil
-				}
-				return actool.Text(fmt.Sprintf("fact recorded: %d", ids[0])), nil
-			}
-			out := map[string]any{"ids": ids}
-			if len(errs) > 0 {
-				out["errors"] = errs
-			}
-			return jsonResult(out)
+			run := applyBatch(a.Facts, a.factItem, func(it factItem) (int64, error) {
+				return t.recordOneFact(it, defaultIntent)
+			})
+			return batchIDsText(run, func(id int64) string {
+				return fmt.Sprintf("fact recorded: %d", id)
+			})
 		})
 }
