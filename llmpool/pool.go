@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 
+	"github.com/Autumn-27/artex/internal/textutil"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -284,8 +285,8 @@ func isHardFailure(err error) bool {
 // trimErr shortens an error for logs/UI — provider bodies can be long.
 func trimErr(err error) string {
 	s := strings.TrimSpace(strings.ReplaceAll(err.Error(), "\n", " "))
-	if len(s) > 300 {
-		s = s[:300] + "…"
+	if head, cut := textutil.CutBytes(s, 300); cut {
+		s = head + "…"
 	}
 	return s
 }

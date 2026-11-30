@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/Autumn-27/artex/internal/textutil"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -144,8 +145,8 @@ func (t *Traffic) Tools() []actool.CoreTool {
 func SeedToolMetas() []actool.CoreTool { return (&Traffic{}).Tools() }
 
 func clip(s string, max int) string {
-	if len(s) <= max {
-		return s
+	if head, cut := textutil.CutBytes(s, max); cut {
+		return head + fmt.Sprintf("\n... [truncated, %d bytes total; full content in the traffic file tree] ...", len(s))
 	}
-	return s[:max] + fmt.Sprintf("\n... [truncated, %d bytes total; full content in the traffic file tree] ...", len(s))
+	return s
 }

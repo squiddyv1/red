@@ -9,6 +9,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/internal/textutil"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
@@ -279,11 +280,10 @@ func workerOutput(ts *db.ExplorationStore, id int64) string {
 // truncOutput caps a worker-output blob so the trigger context doesn't bloat the
 // system prompt every round; full text is one get_worker_output call away.
 func truncOutput(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
+	if head, cut := textutil.CutRunes(s, n); cut {
+		return head + " …(truncated; full text via get_worker_output)"
 	}
-	return string(r[:n]) + " …(truncated; full text via get_worker_output)"
+	return s
 }
 
 // renderGraphOverview folds the pre-computed graph_overview snapshot into the

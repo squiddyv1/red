@@ -2,7 +2,8 @@
 // findings.
 //
 // Layering: this package is a **leaf package** that depends only on the standard
-// library. It knows neither the database nor server. Channel configuration is
+// library and the stdlib-only internal/textutil. It knows neither the database
+// nor server. Channel configuration is
 // passed in as map[string]any (corresponding to the notification_channels.config
 // JSONB column), and the content to push is passed in as a Message. The benefit of
 // this split is that the truly error-prone parts — signature computation, UTF-8
