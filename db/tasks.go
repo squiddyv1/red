@@ -395,19 +395,26 @@ ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, id DESC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var out []*Task
-	for rows.Next() {
-		t, err := scanTask(rows)
-		if err != nil {
+	// Close the cursor before hydration makes its N further queries: the scope
+	// both frees the connection early and guarantees a single close on every path.
+	out, err := func() ([]*Task, error) {
+		defer rows.Close()
+		var tasks []*Task
+		for rows.Next() {
+			t, err := scanTask(rows)
+			if err != nil {
+				return nil, err
+			}
+			tasks = append(tasks, t)
+		}
+		if err := rows.Err(); err != nil {
 			return nil, err
 		}
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
+		return tasks, nil
+	}()
+	if err != nil {
 		return nil, err
 	}
-	rows.Close()
 	if err := d.hydrateTasksContext(out); err != nil {
 		return nil, err
 	}
