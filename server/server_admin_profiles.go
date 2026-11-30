@@ -42,8 +42,7 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		APIKey    string `json:"api_key"`
 		Streaming *bool  `json:"streaming"`
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	p := body.LLMProfile
@@ -101,8 +100,7 @@ func (s *Server) pgSaveLLMRetryPolicy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var pol db.LLMRetryPolicy
-	if err := decode(r, &pol); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &pol) {
 		return
 	}
 	if err := pg.SetLLMRetryPolicy(pol); err != nil {
@@ -173,8 +171,7 @@ func (s *Server) pgActivateProfile(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID int64 `json:"id"`
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if err := pg.SetActiveProfile(body.ID); err != nil {
@@ -206,8 +203,7 @@ func (s *Server) pgLLMPoolReset(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		ID int64 `json:"id"` // 0 / omitted = all
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if body.ID > 0 {

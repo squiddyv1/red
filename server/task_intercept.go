@@ -64,9 +64,8 @@ func (s *Server) taskInterceptListRules(w http.ResponseWriter, r *http.Request) 
 	if pg == nil {
 		return
 	}
-	taskID, ok := pathInt(r, "id")
-	if !ok || taskID <= 0 {
-		writeErr(w, 400, "bad task id")
+	taskID, ok := pathIDPositive(w, r, "id", "bad task id")
+	if !ok {
 		return
 	}
 	rules, err := pg.Assets().ListTaskInterceptRules(taskID)
@@ -85,14 +84,12 @@ func (s *Server) taskInterceptCreateRule(w http.ResponseWriter, r *http.Request)
 	if pg == nil {
 		return
 	}
-	taskID, ok := pathInt(r, "id")
-	if !ok || taskID <= 0 {
-		writeErr(w, 400, "bad task id")
+	taskID, ok := pathIDPositive(w, r, "id", "bad task id")
+	if !ok {
 		return
 	}
 	var req taskInterceptRuleReq
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if err := validateTaskInterceptRuleReq(&req); err != nil {
@@ -112,19 +109,16 @@ func (s *Server) taskInterceptUpdateRule(w http.ResponseWriter, r *http.Request)
 	if pg == nil {
 		return
 	}
-	taskID, ok := pathInt(r, "id")
-	if !ok || taskID <= 0 {
-		writeErr(w, 400, "bad task id")
+	taskID, ok := pathIDPositive(w, r, "id", "bad task id")
+	if !ok {
 		return
 	}
-	ruleID, ok := pathInt(r, "rid")
-	if !ok || ruleID <= 0 {
-		writeErr(w, 400, "bad rule id")
+	ruleID, ok := pathIDPositive(w, r, "rid", "bad rule id")
+	if !ok {
 		return
 	}
 	var req taskInterceptRuleReq
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if err := validateTaskInterceptRuleReq(&req); err != nil {
@@ -144,14 +138,12 @@ func (s *Server) taskInterceptDeleteRule(w http.ResponseWriter, r *http.Request)
 	if pg == nil {
 		return
 	}
-	taskID, ok := pathInt(r, "id")
-	if !ok || taskID <= 0 {
-		writeErr(w, 400, "bad task id")
+	taskID, ok := pathIDPositive(w, r, "id", "bad task id")
+	if !ok {
 		return
 	}
-	ruleID, ok := pathInt(r, "rid")
-	if !ok || ruleID <= 0 {
-		writeErr(w, 400, "bad rule id")
+	ruleID, ok := pathIDPositive(w, r, "rid", "bad rule id")
+	if !ok {
 		return
 	}
 	deleted, err := pg.Assets().DeleteTaskInterceptRule(taskID, ruleID)
@@ -167,21 +159,18 @@ func (s *Server) taskInterceptToggleRule(w http.ResponseWriter, r *http.Request)
 	if pg == nil {
 		return
 	}
-	taskID, ok := pathInt(r, "id")
-	if !ok || taskID <= 0 {
-		writeErr(w, 400, "bad task id")
+	taskID, ok := pathIDPositive(w, r, "id", "bad task id")
+	if !ok {
 		return
 	}
-	ruleID, ok := pathInt(r, "rid")
-	if !ok || ruleID <= 0 {
-		writeErr(w, 400, "bad rule id")
+	ruleID, ok := pathIDPositive(w, r, "rid", "bad rule id")
+	if !ok {
 		return
 	}
 	var req struct {
 		Enabled bool `json:"enabled"`
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	if err := pg.Assets().ToggleTaskInterceptRule(taskID, ruleID, req.Enabled); err != nil {

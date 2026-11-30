@@ -25,8 +25,7 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		Proxy     string `json:"proxy"`
 		ProfileID *int64 `json:"profile_id"` // fallback: use stored key from this profile
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	// Resolve API key: form input > profile stored key. The stored key is only

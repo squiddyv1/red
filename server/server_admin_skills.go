@@ -176,8 +176,7 @@ func (s *Server) fsCreateSkill(w http.ResponseWriter, r *http.Request) {
 		MCPs          []string `json:"mcps"`          // optional; MCP servers this skill unlocks
 		Instructions  string   `json:"instructions"`  // optional; scaffolded if empty
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	if !validSkillName(body.Name) {
@@ -261,8 +260,7 @@ func (s *Server) fsUpdateSkillMeta(w http.ResponseWriter, r *http.Request) {
 		License       *string   `json:"license"`
 		Compatibility *string   `json:"compatibility"`
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	skillMD := filepath.Join(s.skillDir, name, "SKILL.md")
@@ -554,8 +552,7 @@ func (s *Server) fsWriteFile(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Content string `json:"content"`
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	skillPath := filepath.Join(s.skillDir, name)
@@ -585,8 +582,7 @@ func (s *Server) fsCreateDir(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Path string `json:"path"`
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &body) {
 		return
 	}
 	dir, errMsg := skillRelPath(body.Path)

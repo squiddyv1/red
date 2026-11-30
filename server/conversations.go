@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -26,17 +25,7 @@ const (
 )
 
 func decodeConversationRequest(w http.ResponseWriter, r *http.Request, value any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, maxConversationRequestBytes)
-	if err := decode(r, value); err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "Request body too large")
-		} else {
-			writeErr(w, http.StatusBadRequest, err.Error())
-		}
-		return false
-	}
-	return true
+	return decodeJSONLimit(w, r, value, maxConversationRequestBytes, "Request body too large")
 }
 
 // ---------- conversations (chat page) ----------
@@ -153,9 +142,8 @@ func (s *Server) convByID(w http.ResponseWriter, r *http.Request) (*db.DB, *db.C
 	if pg == nil {
 		return nil, nil, false
 	}
-	id, ok := pathInt(r, "id")
+	id, ok := pathID(w, r, "id", "bad conversation id")
 	if !ok {
-		writeErr(w, 400, "bad conversation id")
 		return nil, nil, false
 	}
 	c, err := pg.GetConversation(id)
@@ -349,9 +337,8 @@ func (s *Server) pgConversationMsgDetail(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	seq, ok := pathInt(r, "seq")
+	seq, ok := pathID(w, r, "seq", "bad seq")
 	if !ok {
-		writeErr(w, 400, "bad seq")
 		return
 	}
 	detail, err := pg.ConvActivityDetail(c.ID, seq)
@@ -394,8 +381,7 @@ func (s *Server) pgSendConversationMessage(w http.ResponseWriter, r *http.Reques
 		Message     string           `json:"message"`
 		Attachments []chatAttachment `json:"attachments,omitempty"` // files uploaded via method 1 (paths relative to the conversation working dir)
 	}
-	if err := decode(r, &req); err != nil {
-		writeErr(w, 400, err.Error())
+	if !decodeJSON(w, r, &req) {
 		return
 	}
 	msg := strings.TrimSpace(req.Message)
