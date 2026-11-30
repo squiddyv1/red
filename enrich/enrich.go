@@ -48,6 +48,7 @@ type Engine struct {
 	cool   sync.Map // dedup/cooldown: "kind:id" -> time.Time (last run)
 	once   sync.Once
 	closed chan struct{}
+	exec   func(job) // runs one job; nil = the real DNS/HTTP work (test seam)
 }
 
 const (
@@ -81,10 +82,15 @@ func New(as *db.AssetStore, proxy func() string, workers int) *Engine {
 		jobs:   make(chan job, queueSize),
 		closed: make(chan struct{}),
 	}
+	e.start(workers)
+	return e
+}
+
+// start launches the worker pool.
+func (e *Engine) start(workers int) {
 	for i := 0; i < workers; i++ {
 		go e.worker()
 	}
-	return e
 }
 
 // buildClient returns an HTTP client that dials via the recording proxy (resolved
@@ -147,17 +153,31 @@ func (e *Engine) worker() {
 		select {
 		case <-e.closed:
 			return
+		default:
+		}
+		select {
+		case <-e.closed:
+			return
 		case j := <-e.jobs:
 			if e.onCooldown(j) {
 				continue
 			}
-			switch j.kind {
-			case jobDNS:
-				e.doDNS(j.id, j.arg)
-			case jobHTTP:
-				e.doHTTP(j.id, j.arg)
-			}
+			e.run(j)
 		}
+	}
+}
+
+// run executes one job (or the test hook, when set).
+func (e *Engine) run(j job) {
+	if e.exec != nil {
+		e.exec(j)
+		return
+	}
+	switch j.kind {
+	case jobDNS:
+		e.doDNS(j.id, j.arg)
+	case jobHTTP:
+		e.doHTTP(j.id, j.arg)
 	}
 }
 
