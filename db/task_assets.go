@@ -322,7 +322,7 @@ func (s *AssetStore) DetachAssetFromTask(taskID, assetID int64) (bool, error) {
 UPDATE assets SET task_ids=array_remove(task_ids,$1)
 WHERE id=$2 AND $1=ANY(task_ids)
 RETURNING id`, taskID, assetID).Scan(&detachedID)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {

@@ -131,7 +131,7 @@ func (d *DB) ListProfiles() ([]*LLMProfile, error) {
 func (d *DB) ActiveProfile() (*LLMProfile, error) {
 	var p LLMProfile
 	err := scanProfile(d.QueryRow(`SELECT `+profileColsKey+` FROM llm_profiles WHERE is_default LIMIT 1`), &p.APIKey, &p)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return &p, err
@@ -142,7 +142,7 @@ func (d *DB) ActiveProfile() (*LLMProfile, error) {
 func (d *DB) ProfileByID(id int64) (*LLMProfile, error) {
 	var p LLMProfile
 	err := scanProfile(d.QueryRow(`SELECT `+profileColsKey+` FROM llm_profiles WHERE id=$1`, id), &p.APIKey, &p)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return &p, err
@@ -296,7 +296,7 @@ FOR UPDATE`, id)
 
 	var isDefault bool
 	if err := tx.QueryRowContext(ctx, `SELECT is_default FROM llm_profiles WHERE id=$1 FOR UPDATE`, id).Scan(&isDefault); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			return false, ErrLLMProfileNotFound
 		}
 		return false, err
@@ -406,10 +406,10 @@ ORDER BY x.task_id`, id)
 WHERE task_id=$1 AND position>$2 AND status='ready'
 ORDER BY position
 LIMIT 1`, task.id, task.position).Scan(&next)
-		if err != nil && err != sql.ErrNoRows {
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return false, err
 		}
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM task_llm_profiles WHERE task_id=$1`, task.id); err != nil {
 				return false, err
 			}

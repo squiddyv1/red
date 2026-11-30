@@ -175,7 +175,7 @@ INSERT INTO task_templates(name, nkey, description, goal, category_id, intercept
 VALUES ($1,$2,$3,$4,$5,$6)
 ON CONFLICT (nkey) DO NOTHING
 RETURNING `+taskTemplateCols, in.Name, nkey, in.Description, in.Goal, in.CategoryID, rulesJSON))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskTemplateNameConflict
 	}
 	if err != nil {
@@ -205,7 +205,7 @@ func (d *DB) ListTaskTemplates() ([]*TaskTemplate, error) {
 // GetTaskTemplate returns nil when id does not exist.
 func (d *DB) GetTaskTemplate(id int64) (*TaskTemplate, error) {
 	t, err := scanTaskTemplate(d.QueryRow(`SELECT `+taskTemplateCols+` FROM task_templates WHERE id=$1`, id))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -253,7 +253,7 @@ RETURNING `+taskTemplateCols,
 		patch.SetCategoryID, patch.CategoryID,
 		patch.SetInterceptRules, rulesJSON,
 	))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrTaskTemplateNotFound
 	}
 	if taskTemplateUniqueViolation(err) {

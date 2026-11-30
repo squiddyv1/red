@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -123,7 +124,7 @@ func (d *DB) UpdateConversationProfile(id int64, llmProfileID *int64) error {
 
 	var lockedID int64
 	if err := tx.QueryRow(`SELECT id FROM conversations WHERE id=$1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
-		if err == sql.ErrNoRows {
+		if errors.Is(err, sql.ErrNoRows) {
 			// Preserve the previous UPDATE semantics: an unknown id is a no-op.
 			return tx.Commit()
 		}
@@ -160,7 +161,7 @@ ORDER BY (pinned_at IS NOT NULL) DESC, pinned_at DESC NULLS LAST, updated_at DES
 // GetConversation returns one thread (nil, nil if absent).
 func (d *DB) GetConversation(id int64) (*Conversation, error) {
 	c, err := scanConv(d.QueryRow(`SELECT `+convCols+` FROM conversations WHERE id=$1`, id))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -181,7 +182,7 @@ func (d *DB) UpdateConversation(id int64, patch ConversationPatch) (*Conversatio
 	END
 WHERE id=$1
 RETURNING `+convCols, id, patch.Title != nil, patch.Title, patch.Pinned))
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
@@ -314,7 +315,7 @@ ORDER BY id DESC LIMIT $3`, convID, before, limit+1)
 func (d *DB) ConvActivityDetail(convID, id int64) (string, error) {
 	var s sql.NullString
 	err := d.QueryRow(`SELECT detail FROM conversation_activities WHERE id=$1 AND conversation_id=$2`, id, convID).Scan(&s)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return s.String, err

@@ -116,7 +116,7 @@ ORDER BY enabled DESC, id`)
 func (d *DB) NotificationChannelByID(ctx context.Context, id int64) (*NotificationChannel, error) {
 	row := d.QueryRowContext(ctx, `SELECT `+notificationChannelCols+` FROM notification_channels WHERE id=$1`, id)
 	c, err := scanNotificationChannel(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotificationChannelNotFound
 	}
 	return c, err
@@ -515,7 +515,7 @@ func SetFindingStatusTx(ctx context.Context, tx *sql.Tx, id int64, status string
 	scanErr := tx.QueryRowContext(ctx, `SELECT vulnclass, name, severity, summary, task_id, asset_ids, status
 FROM findings WHERE id=$1 FOR UPDATE`, id).
 		Scan(&vulnclass, &name, &severity, &summary, &taskID, &assetIDs, &from)
-	if scanErr == sql.ErrNoRows {
+	if errors.Is(scanErr, sql.ErrNoRows) {
 		return "", false, false, false, nil
 	}
 	if scanErr != nil {

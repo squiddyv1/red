@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
 
 // Tool is one row of the built-in tool catalog. key + handler live in code; this
@@ -141,7 +142,7 @@ func (d *DB) ListTools() ([]*Tool, error) {
 func (d *DB) GetTool(key string) (*Tool, error) {
 	row := d.QueryRow(`SELECT `+toolCols+` FROM tools WHERE key=$1`, key)
 	t, err := scanTool(row)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	return t, err

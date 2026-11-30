@@ -3,6 +3,7 @@ package db
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -252,7 +253,7 @@ func (s *ExplorationStore) ActivityMaxID() (int64, error) {
 func (s *ExplorationStore) ActivityDetail(id int64) (string, error) {
 	var d sql.NullString
 	err := s.db.QueryRow(`SELECT detail FROM activity WHERE id=$1 AND exploration_id=$2`, id, s.expID).Scan(&d)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
 	return d.String, err
