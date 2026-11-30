@@ -402,18 +402,7 @@ func companyKey(id int64) string { return "c:" + strconv.FormatInt(id, 10) }
 // hostPortOf returns the (host, port) a service / endpoint node hangs off — the
 // domain if set, otherwise the URL host, otherwise the IP.
 func hostPortOf(n *CoverageGraphNode) (string, int) {
-	host, port := n.Domain, n.Port
-	if host == "" && n.URL != "" {
-		h, p, _ := parseURL(normalizeURL(n.URL))
-		host = h
-		if port == 0 {
-			port = p
-		}
-	}
-	if host == "" {
-		host = n.IP
-	}
-	return host, port
+	return resolveHostPort(n.Domain, n.URL, n.IP, n.Port)
 }
 
 // BuildCoverageGraph assembles the full coverage graph for a task and its direct
@@ -439,12 +428,8 @@ ORDER BY a.id`, taskID)
 	defer rows.Close()
 
 	byKey := map[string]*CoverageGraphNode{}
-	rootByDomain := map[string]string{} // root domain → node key
-	subByDomain := map[string]string{}  // subdomain    → node key
-	ipByAddr := map[string]string{}     // ip literal   → node key
-	svcByHostPort := map[string]string{}
-	svcByHost := map[string]string{}
 	companyIDs := map[int64]bool{} // referenced company ids (need a node)
+	parents := newAssetParentIndex()
 
 	add := func(n CoverageGraphNode) *CoverageGraphNode {
 		if _, ok := byKey[n.Key]; ok {
@@ -469,26 +454,7 @@ ORDER BY a.id`, taskID)
 		n.InScope = true
 		n.Label = coverageNodeLabel(&n)
 		p := add(n)
-		switch n.Kind {
-		case "root_domain":
-			if n.Domain != "" {
-				rootByDomain[n.Domain] = p.Key
-			}
-		case "subdomain":
-			if n.Domain != "" {
-				subByDomain[n.Domain] = p.Key
-			}
-		case "ip":
-			if n.IP != "" {
-				ipByAddr[n.IP] = p.Key
-			}
-		case "service":
-			host, port := hostPortOf(p)
-			if host != "" {
-				svcByHost[host] = p.Key
-				svcByHostPort[host+"|"+strconv.Itoa(port)] = p.Key
-			}
-		}
+		parents.add(p.Key, p.parentFields())
 		if companyID > 0 {
 			companyIDs[companyID] = true
 		}
@@ -503,7 +469,7 @@ ORDER BY a.id`, taskID)
 	missingRoots := map[string]bool{}
 	for _, n := range g.Nodes {
 		if n.Kind == "subdomain" && n.RootDomain != "" {
-			if _, ok := rootByDomain[n.RootDomain]; !ok {
+			if _, ok := parents.rootByDomain[n.RootDomain]; !ok {
 				missingRoots[n.RootDomain] = true
 			}
 		}
@@ -522,8 +488,8 @@ WHERE type='root_domain' AND domain=$1 LIMIT 1`, root).Scan(&id, &companyID)
 		} else {
 			node = CoverageGraphNode{Key: "r:" + root, Kind: "root_domain", Domain: root, Label: root}
 		}
-		add(node)
-		rootByDomain[root] = node.Key
+		p := add(node)
+		parents.add(p.Key, p.parentFields())
 	}
 
 	// Company nodes for every referenced company id — always gray context.
@@ -536,8 +502,9 @@ WHERE type='root_domain' AND domain=$1 LIMIT 1`, root).Scan(&id, &companyID)
 		if err := s.db.QueryRow(`SELECT name FROM companies WHERE id=$1`, id).Scan(&name); err != nil {
 			continue
 		}
-		add(CoverageGraphNode{Key: key, Kind: "company", CompanyID: id,
+		p := add(CoverageGraphNode{Key: key, Kind: "company", CompanyID: id,
 			Label: name, AssetID: 0})
+		parents.add(p.Key, p.parentFields())
 	}
 
 	// Derived containment edges (only when the parent node exists).
@@ -550,35 +517,9 @@ WHERE type='root_domain' AND domain=$1 LIMIT 1`, root).Scan(&id, &companyID)
 		}
 		g.Edges = append(g.Edges, CoverageGraphEdge{Src: childKey, Dst: parentKey})
 	}
-	firstOf := func(keys ...string) string {
-		for _, k := range keys {
-			if k != "" {
-				if _, ok := byKey[k]; ok {
-					return k
-				}
-			}
-		}
-		return ""
-	}
 	for i := range g.Nodes {
 		n := &g.Nodes[i]
-		switch n.Kind {
-		case "subdomain":
-			link(n.Key, rootByDomain[n.RootDomain])
-		case "root_domain", "app", "ip":
-			if n.CompanyID > 0 {
-				link(n.Key, companyKey(n.CompanyID))
-			}
-		case "service":
-			link(n.Key, firstOf(subByDomain[n.Domain], ipByAddr[n.IP], rootByDomain[n.RootDomain]))
-		case "endpoint":
-			host, port := hostPortOf(n)
-			parent := firstOf(
-				svcByHostPort[host+"|"+strconv.Itoa(port)], svcByHost[host],
-				subByDomain[host], subByDomain[n.Domain], ipByAddr[host], ipByAddr[n.IP],
-				rootByDomain[n.RootDomain])
-			link(n.Key, parent)
-		}
+		link(n.Key, parents.parentOf(n.parentFields()))
 	}
 	return g, nil
 }

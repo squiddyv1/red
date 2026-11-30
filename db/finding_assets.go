@@ -16,8 +16,9 @@ import (
 // force-directed graph of "in-scope assets of one task", while this one is a
 // tree of "assets with findings across the whole DB": it only collects assets
 // that have findings plus their ancestor chains, and nodes carry subtree
-// aggregate counts. The parent-child priority rules of the two must stay
-// consistent; when changing one, mirror the other in task_scope.go.
+// aggregate counts. Both builders select a parent through assetParentIndex
+// (asset_parent.go), so the parent-child rule has exactly one definition and
+// the two views cannot drift apart.
 // ---------------------------------------------------------------------------
 
 // FindingUnassignedAsset is the node key of the "unlinked assets" bucket, and
@@ -192,8 +193,8 @@ FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`+where, args...)
 		return nil, err
 	}
 
-	nodes, parentOf := d.assembleFindingAssetNodes(byID)
-	if err := d.attachCompanyNodes(nodes, parentOf); err != nil {
+	nodes, parentOf, err := d.assembleFindingAssetNodes(byID)
+	if err != nil {
 		return nil, err
 	}
 
@@ -314,7 +315,7 @@ type missingHosts struct {
 	services []string // endpoint hosts (looking for service rows)
 	domains  []string // host domains of services/endpoints (looking for subdomain rows)
 	ips      []string // host IPs of services/endpoints (looking for ip rows)
-	roots    []string // root domains of subdomains (looking for root_domain rows)
+	roots    []string // root domains of subdomains, services and endpoints (looking for root_domain rows)
 }
 
 func (m missingHosts) empty() bool {
@@ -323,7 +324,8 @@ func (m missingHosts) empty() bool {
 
 // missingParents collects the hosts not yet loaded: services (for endpoints to
 // attach to), subdomains/IPs (for services and endpoints to attach to), and
-// root domains (for subdomains to attach to).
+// root domains (for subdomains, and for services/endpoints whose host is an
+// apex — otherwise an apex service would float at the top of the tree).
 func missingParents(byID map[int64]*assetRow) missingHosts {
 	haveService := map[string]bool{}
 	haveDomain := map[string]bool{}
@@ -366,6 +368,11 @@ func missingParents(byID map[int64]*assetRow) missingHosts {
 			}
 			if a.ip != "" && !haveIP[a.ip] {
 				wantIP[a.ip] = true
+			}
+			// The service/endpoint may be an apex: its parent is the
+			// root_domain itself, which no other branch above would load.
+			if a.rootDomain != "" && !haveRoot[a.rootDomain] {
+				wantRoot[a.rootDomain] = true
 			}
 		case "subdomain":
 			if a.rootDomain != "" && !haveRoot[a.rootDomain] {
@@ -457,43 +464,19 @@ WHERE a.type='root_domain' AND a.domain = ANY($1::text[])`, want.roots); err != 
 }
 
 // assembleFindingAssetNodes turns asset rows into nodes and wires up the
-// parent-child relations. When the parent is absent (the DB simply has no such
-// root-domain asset), a "r:<domain>" placeholder node is synthesized, matching
-// how the coverage graph handles it.
-func (d *DB) assembleFindingAssetNodes(byID map[int64]*assetRow) (map[string]*FindingAssetNode, map[string]string) {
+// parent-child relations through the shared assetParentIndex. When a subdomain's
+// root domain has no asset row, a "r:<domain>" placeholder node is synthesized,
+// matching how the coverage graph handles it.
+func (d *DB) assembleFindingAssetNodes(byID map[int64]*assetRow) (map[string]*FindingAssetNode, map[string]string, error) {
 	nodes := map[string]*FindingAssetNode{}
-	parentOf := map[string]string{}
-	rootByDomain := map[string]string{}
-	subByDomain := map[string]string{}
-	ipByAddr := map[string]string{}
-	svcByHost := map[string]string{}
-	svcByHostPort := map[string]string{}
-
+	parents := newAssetParentIndex()
 	for _, a := range byID {
 		key := assetKey(a.id)
 		nodes[key] = &FindingAssetNode{
 			Key: key, Kind: a.kind, Label: a.label(),
 			AssetID: a.id, CompanyID: a.companyID,
 		}
-		switch a.kind {
-		case "root_domain":
-			if a.domain != "" {
-				rootByDomain[a.domain] = key
-			}
-		case "subdomain":
-			if a.domain != "" {
-				subByDomain[a.domain] = key
-			}
-		case "ip":
-			if a.ip != "" {
-				ipByAddr[a.ip] = key
-			}
-		case "service":
-			if host, port := a.hostPort(); host != "" {
-				svcByHost[host] = key
-				svcByHostPort[host+"|"+strconv.Itoa(port)] = key
-			}
-		}
+		parents.add(key, a.parentFields())
 	}
 
 	// When a subdomain's root domain has no asset row in the DB, synthesize a
@@ -502,56 +485,38 @@ func (d *DB) assembleFindingAssetNodes(byID map[int64]*assetRow) (map[string]*Fi
 		if a.kind != "subdomain" || a.rootDomain == "" {
 			continue
 		}
-		if _, ok := rootByDomain[a.rootDomain]; ok {
+		if _, ok := parents.rootByDomain[a.rootDomain]; ok {
 			continue
 		}
 		key := "r:" + a.rootDomain
 		nodes[key] = &FindingAssetNode{Key: key, Kind: "root_domain", Label: a.rootDomain}
-		rootByDomain[a.rootDomain] = key
+		parents.add(key, assetParentFields{Kind: "root_domain", Domain: a.rootDomain})
 	}
 
-	firstOf := func(keys ...string) string {
-		for _, k := range keys {
-			if k != "" {
-				if _, ok := nodes[k]; ok {
-					return k
-				}
-			}
-		}
-		return ""
+	if err := d.attachCompanyNodes(nodes, parents); err != nil {
+		return nil, nil, err
 	}
+
+	parentOf := map[string]string{}
 	for _, a := range byID {
 		key := assetKey(a.id)
-		var parent string
-		switch a.kind {
-		case "subdomain":
-			parent = firstOf(rootByDomain[a.rootDomain])
-		case "service":
-			host, _ := a.hostPort()
-			parent = firstOf(subByDomain[a.domain], subByDomain[host],
-				ipByAddr[a.ip], ipByAddr[host], rootByDomain[a.rootDomain], rootByDomain[host])
-		case "endpoint":
-			host, port := a.hostPort()
-			parent = firstOf(svcByHostPort[host+"|"+strconv.Itoa(port)], svcByHost[host],
-				subByDomain[host], subByDomain[a.domain], ipByAddr[host], ipByAddr[a.ip],
-				rootByDomain[a.rootDomain], rootByDomain[host])
-		}
+		parent := parents.parentOf(a.parentFields())
 		if parent != "" && parent != key {
 			parentOf[key] = parent
 			nodes[key].Parent = parent
 		}
 	}
-	return nodes, parentOf
+	return nodes, parentOf, nil
 }
 
-// attachCompanyNodes adds company parent nodes for top-level assets (root
-// domains / IPs / apps) — the company layer only appears when an asset is
-// actually attributed to a company; unattributed assets stay top-level
-// themselves.
-func (d *DB) attachCompanyNodes(nodes map[string]*FindingAssetNode, parentOf map[string]string) error {
+// attachCompanyNodes creates company nodes for the assets that hang directly off
+// a company (root domains / IPs / apps) and indexes them, so the shared parent
+// rule can attach those assets. The company layer only appears when an asset is
+// actually attributed to a company; unattributed assets stay top-level.
+func (d *DB) attachCompanyNodes(nodes map[string]*FindingAssetNode, parents *assetParentIndex) error {
 	want := map[int64]bool{}
 	for _, n := range nodes {
-		if n.Parent != "" || n.CompanyID <= 0 {
+		if n.CompanyID <= 0 {
 			continue
 		}
 		switch n.Kind {
@@ -592,20 +557,7 @@ func (d *DB) attachCompanyNodes(nodes map[string]*FindingAssetNode, parentOf map
 			name = "Company #" + strconv.FormatInt(id, 10)
 		}
 		nodes[key] = &FindingAssetNode{Key: key, Kind: "company", Label: name, CompanyID: id}
-	}
-	for _, n := range nodes {
-		if n.Parent != "" || n.CompanyID <= 0 || n.Kind == "company" {
-			continue
-		}
-		switch n.Kind {
-		case "root_domain", "ip", "app":
-			key := companyKey(n.CompanyID)
-			if _, ok := nodes[key]; !ok {
-				continue
-			}
-			n.Parent = key
-			parentOf[n.Key] = key
-		}
+		parents.add(key, assetParentFields{Kind: "company", CompanyID: id})
 	}
 	return nil
 }
