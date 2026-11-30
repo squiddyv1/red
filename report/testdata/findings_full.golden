@@ -1,0 +1,65 @@
+# Vulnerability Findings Summary Report
+
+- **Generated at**: 2026-03-04 05:06:07
+- **Total findings**: 1
+
+## Summary
+
+| Severity | Count |
+| --- | --- |
+| Critical | 1 |
+| High | 0 |
+| Medium | 0 |
+| Low | 0 |
+
+## Vulnerability Details
+
+### 1. [CRITICAL] SQL Injection in /api/login
+
+- **Class**: sql_injection
+- **Status**: confirmed
+- **Task**: Audit the customer portal
+focus on authentication endpoints
+- **Found at**: 2026-01-02 03:04:05
+
+The `username` parameter is concatenated into a SQL query.
+
+Payload: ' OR 1=1 --
+| col | val |
+| *bold* | _italic_ | <script>alert(1)</script> |
+
+**Evidence:**
+
+```
+POST /api/login HTTP/1.1
+Host: example.test
+Content-Type: application/json
+
+{"username": "' OR 1=1 --"}
+```
+
+**Detailed report:**
+
+## Technical details
+
+The handler does **string interpolation**.
+
+1. Step one
+2. Step two
+
+```sql
+SELECT * FROM users WHERE name = '<input>'
+```
+
+
+## Related Traffic Evidence
+
+Evidence version: 3; bindings: 2.
+
+1. **Evidence #21 · exploit** — `POST https://example.test/api/login?q=%60x%60`, status 200
+   replay succeeds
+   second line contains `code`
+2. **Evidence #22 · baseline** — `GET https://example.test/api/login`, status 403
+
+---
+
