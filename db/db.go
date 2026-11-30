@@ -121,6 +121,12 @@ func SuffixTestDatabase(suffix string) {
 // (MVCC), so unlike the old SQLite store there is no process-wide write mutex.
 type DB struct{ *sql.DB }
 
+// seedSetting reads a one-time seed gate flag. Tests swap it to simulate a
+// transient settings read failure; production always reads through GetSetting.
+var seedSetting = func(d *DB, key string) (value string, ok bool, err error) {
+	return d.GetSetting(key)
+}
+
 // ensureDatabase connects to the postgres system database and creates the target
 // database if it does not exist. dsn must be a postgres:// URL.
 func ensureDatabase(dsn string) error {
@@ -283,7 +289,7 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	// Default-on interactive_shell for the runtime agents (planner/worker/mainagent/auto)
 	// ONCE — respects a later user toggle-off (guarded by a settings flag). goals(one-shot
 	// decomposer) stays off. Runs after the column exists (schema applied before seed).
-	if v, _, _ := d.GetSetting("interactive_shell_default_v1"); v != "true" {
+	if v, _, _ := seedSetting(d, "interactive_shell_default_v1"); v != "true" {
 		if _, err := d.Exec(`UPDATE agents SET interactive_shell=true WHERE key IN ('planner','worker','mainagent','auto')`); err != nil {
 			return fmt.Errorf("seed interactive_shell defaults: %w", err)
 		}
@@ -328,7 +334,7 @@ ON CONFLICT (name) DO NOTHING`,
 // by a settings flag so a user's later disable/delete is never resurrected on
 // restart — same policy as the intercept-rule seed.
 func (d *DB) seedDefaultAssetInterceptRules() error {
-	if v, _, _ := d.GetSetting("asset_intercept_default_rules_v1"); v == "done" {
+	if v, _, _ := seedSetting(d, "asset_intercept_default_rules_v1"); v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -384,7 +390,7 @@ ON CONFLICT (agent_id, skill_name) DO NOTHING`, key, skillName); err != nil {
 // first startup. The seed is gated by a settings flag so user edits (disable,
 // delete, re-order) are never overwritten on subsequent restarts.
 func (d *DB) seedDefaultInterceptRules() error {
-	if v, _, _ := d.GetSetting("intercept_default_rules_v1"); v == "done" {
+	if v, _, _ := seedSetting(d, "intercept_default_rules_v1"); v == "done" {
 		return nil
 	}
 	type rule struct {
@@ -579,7 +585,7 @@ ON CONFLICT DO NOTHING`,
 // curl/wget/nc pipe pattern mis-fires on legitimate CTF/pentest reverse-shell and
 // data-transfer pipes); enable it manually when exfil gating is actually wanted.
 func (d *DB) seedDefaultInterceptRulesV2() error {
-	if v, _, _ := d.GetSetting("intercept_default_rules_v2"); v == "done" {
+	if v, _, _ := seedSetting(d, "intercept_default_rules_v2"); v == "done" {
 		return nil
 	}
 	rules := []struct {
@@ -637,7 +643,7 @@ ON CONFLICT DO NOTHING`,
 const deleteEndpointPathPattern = `(?i)/(?:(?:delete|remove|unlink|erase|destroy)[-\w]*|del)(?:[/?#"'\s]|$)`
 
 func (d *DB) seedDefaultInterceptRulesV3() error {
-	if v, _, _ := d.GetSetting("intercept_default_rules_v3"); v == "done" {
+	if v, _, _ := seedSetting(d, "intercept_default_rules_v3"); v == "done" {
 		return nil
 	}
 	const name = "[built-in] Delete-style endpoint paths"
