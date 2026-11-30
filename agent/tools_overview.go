@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/textutil"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -435,9 +436,10 @@ func (b *overviewTextBudget) take(value any, fieldLimit int) string {
 	if len(runes) > limit {
 		b.truncated = true
 		if limit == 1 {
+			// A single rune of budget can only hold the ellipsis itself.
 			text = "…"
 		} else {
-			text = string(runes[:limit-1]) + "…"
+			text = textutil.TruncateRunes(text, limit, "…")
 		}
 		runes = []rune(text)
 	}

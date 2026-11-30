@@ -22,6 +22,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/internal/textutil"
 	"github.com/Autumn-27/artex/llmrec"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/compaction"
@@ -586,8 +587,8 @@ func clipBody(s string) string {
 		return "(empty)"
 	}
 	const max = 4096
-	if len(s) > max {
-		return s[:max] + fmt.Sprintf("…(truncated, %d bytes total)", len(s))
+	if head, cut := textutil.CutBytes(s, max); cut {
+		return head + fmt.Sprintf("…(truncated, %d bytes total)", len(s))
 	}
 	return s
 }

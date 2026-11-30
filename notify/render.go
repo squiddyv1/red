@@ -3,6 +3,8 @@ package notify
 import (
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Autumn-27/artex/internal/textutil"
 )
 
 const ellipsis = "…"
@@ -20,22 +22,7 @@ const ellipsis = "…"
 // max<=0 means unlimited. An ellipsis is appended after truncation, unless max is
 // too small to fit the ellipsis.
 func TruncateBytes(s string, max int) string {
-	if max <= 0 || len(s) <= max {
-		return s
-	}
-	budget := max - len(ellipsis)
-	suffix := ellipsis
-	if budget < 0 {
-		// max is shorter than the ellipsis itself: give up the ellipsis and just
-		// truncate, so the result does not exceed max.
-		budget = max
-		suffix = ""
-	}
-	cut := budget
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut] + suffix
+	return textutil.TruncateBytes(s, max, ellipsis)
 }
 
 // OneLine compresses multi-line text into a single line: collapses all
@@ -56,17 +43,7 @@ func OneLine(s string, max int) string {
 // 3 bytes, so cutting at 4096 bytes leaves only about 1365 characters), which is
 // why both functions must exist and be chosen per channel.
 func TruncateRunes(s string, max int) string {
-	if max <= 0 {
-		return s
-	}
-	runes := []rune(s)
-	if len(runes) <= max {
-		return s
-	}
-	if max <= 1 {
-		return string(runes[:max])
-	}
-	return string(runes[:max-1]) + ellipsis
+	return textutil.TruncateRunes(s, max, ellipsis)
 }
 
 // TruncateHTML truncates an HTML fragment by character count and guarantees no

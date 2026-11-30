@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/textutil"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -94,9 +95,11 @@ const factSummaryMax = 160
 // page of facts stays bounded regardless of how long any single summary grew.
 func compactFact(n *db.Node) map[string]any {
 	m := compactNode(n)
-	if s, ok := m["summary"].(string); ok && len([]rune(s)) > factSummaryMax {
-		m["summary"] = string([]rune(s)[:factSummaryMax]) + "…"
-		m["summary_truncated"] = true
+	if s, ok := m["summary"].(string); ok {
+		if head, cut := textutil.CutRunes(s, factSummaryMax); cut {
+			m["summary"] = head + "…"
+			m["summary_truncated"] = true
+		}
 	}
 	return m
 }

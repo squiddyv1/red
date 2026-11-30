@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/internal/textutil"
 	"github.com/Autumn-27/artex/sidequestion"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
@@ -191,8 +191,8 @@ func firstLine(s string, max int) string {
 	if before, _, found := strings.Cut(s, "\n"); found {
 		s = before
 	}
-	if utf8.RuneCountInString(s) > max {
-		s = string([]rune(s)[:max]) + "…"
+	if head, cut := textutil.CutRunes(s, max); cut {
+		s = head + "…"
 	}
 	return s
 }
