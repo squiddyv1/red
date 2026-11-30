@@ -423,3 +423,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, getSetting func(s
 	}
 	writeJSON(w, 200, map[string]any{"token": tok})
 }
+
+// registerAuthRoutes registers the auth endpoints (exempt from the JWT check in requireAuth).
+func (s *Server) registerAuthRoutes(mux *http.ServeMux) {
+	// Auth routes — exempt from JWT check (handled in requireAuth)
+	mux.HandleFunc("GET /api/auth/status", s.authStatus)
+	mux.HandleFunc("POST /api/auth/init", s.authInit)
+	mux.HandleFunc("POST /api/auth/login", s.authLogin)
+	mux.HandleFunc("POST /api/auth/change-password", s.authChangePassword)
+}

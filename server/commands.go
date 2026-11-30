@@ -159,3 +159,18 @@ func (s *Server) pgGetLLMRecord(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, 200, rec)
 }
+
+// registerCommandRoutes registers the tool-call command log endpoints.
+func (s *Server) registerCommandRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/commands", s.pgListCommands)
+	mux.HandleFunc("GET /api/commands/stats", s.pgToolStats) // aggregate call counts per tool
+}
+
+// registerLLMRecordRoutes registers the LLM call record endpoints.
+func (s *Server) registerLLMRecordRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/llm/records", s.pgListLLMRecords)
+	mux.HandleFunc("DELETE /api/llm/records", s.pgDeleteLLMRecords)
+	mux.HandleFunc("GET /api/llm/records/tasks", s.pgLLMTasks)
+	mux.HandleFunc("GET /api/llm/records/by-model", s.pgTokenByModel) // aggregate this task's token usage by model
+	mux.HandleFunc("GET /api/llm/records/{id}", s.pgGetLLMRecord)
+}
