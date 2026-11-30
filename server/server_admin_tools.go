@@ -164,7 +164,10 @@ func (s *Server) pgDeleteMCP(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, _ := pathInt(r, "id")
+	id, ok := pathIDPositive(w, r, "id", "bad mcp id")
+	if !ok {
+		return
+	}
 	if err := pg.DeleteMCP(id); err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -179,7 +182,10 @@ func (s *Server) pgRefreshMCP(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, _ := pathInt(r, "id")
+	id, ok := pathIDPositive(w, r, "id", "bad mcp id")
+	if !ok {
+		return
+	}
 	all, err := pg.ListMCP()
 	if err != nil {
 		writeErr(w, 500, err.Error())
@@ -212,7 +218,10 @@ func (s *Server) pgMCPTools(w http.ResponseWriter, r *http.Request) {
 	if pg == nil {
 		return
 	}
-	id, _ := pathInt(r, "id")
+	id, ok := pathIDPositive(w, r, "id", "bad mcp id")
+	if !ok {
+		return
+	}
 	tools, err := pg.MCPToolsDetailed(id)
 	if err != nil {
 		writeErr(w, 500, err.Error())
