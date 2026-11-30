@@ -145,6 +145,11 @@ func (t *ToolSet) graphOverview() actool.CoreTool {
 // graph_overview tool and the planner's wake-up prompt (which pre-injects it so
 // the model needn't spend a turn calling the tool — every plan round starts with
 // an empty context and always needs this first).
+//
+// Requires a non-nil exploration store: every caller guarantees one (the tool is
+// built through readExpTool → needExploration, which refuses first; planner.Plan
+// and worker.execute pass a task-bound store). The catalog's seed-only ToolSet is
+// built with nil stores but only ever reads Name()/Description()/InputSchema().
 func (t *ToolSet) graphOverviewData() map[string]any {
 	out := map[string]any{}
 	// goals summary folded in so the planner needn't call list_goals each round.
@@ -238,8 +243,17 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// via node_detail(id).
 	vulnNodes, _ := t.ts.ListByKind(db.KindFinding, 1000)
 	factNodes, _ := t.ts.ListByKind(db.KindFact, 1000) // newest first
-	out["findings_total"] = len(vulnNodes)             // total confirmed findings (goal judgment looks here); details in finding_list (latest window)
-	out["facts"] = len(factNodes)                      // number of exploration facts/conclusions (including negative conclusions)
+	// findings_total / facts are EXACT store counts, not len() of the 1000-row
+	// fetch above: the planner judges task completeness from these numbers, so a
+	// task with more than 1000 nodes must not look saturated. On a stats error
+	// fall back to the fetched window (previous behavior).
+	findingsTotal, factsTotal := len(vulnNodes), len(factNodes)
+	if stats, statsErr := t.ts.Stats(); statsErr == nil {
+		findingsTotal = stats[db.KindFinding]
+		factsTotal = stats[db.KindFact]
+	}
+	out["findings_total"] = findingsTotal // total confirmed findings (goal judgment looks here); details in finding_list (latest window)
+	out["facts"] = factsTotal             // number of exploration facts/conclusions (including negative conclusions)
 	// Stagnation surfacing (#99): repeated finished directions with no findings
 	// since their first attempt. Self-describing payload — the instruction ships
 	// with the data so no prompt-template change is needed on deployed installs.
@@ -331,7 +345,9 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	// (awareness of the target host count) and drop the coverage metrics
 	// denominator/tested/pct/by_type/note — avoids polluting the context and doesn't
 	// invite the hidden add_task_scope/list_untested_assets.
-	if t.as != nil && t.ts != nil && t.taskID > 0 {
+	// t.ts is guaranteed non-nil here (see graphOverviewData's contract), so only
+	// the asset store and task context need guarding.
+	if t.as != nil && t.taskID > 0 {
 		{
 			m := map[string]any{}
 			if !t.coverageDisabled {
@@ -478,7 +494,8 @@ func recentTerminalIntents(store *db.ExplorationStore, limit int) []*db.Node {
 
 // relatedTaskOverviews distills persistent blackboard state from direct source
 // tasks. It intentionally reads each source's local store methods, never its own
-// related sources, so inheritance is one level only.
+// related sources, so inheritance is one level only. Like graphOverviewData it
+// requires a non-nil exploration store (called from there).
 func (t *ToolSet) relatedTaskOverviews() []map[string]any {
 	sources, err := t.ts.DirectSourceStores()
 	if err != nil {
