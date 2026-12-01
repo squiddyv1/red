@@ -36,6 +36,9 @@ type Server struct {
 	execPriv  ExecPrivilege   // identity agent processes run under; zero keeps the server's own
 	isolation IsolationStatus // result of the startup isolation self-test (isolation.go); zero when not run
 
+	sandboxMode   string        // ARTEX_SANDBOX: required (default) or off
+	sandboxClient SandboxClient // artex-runner client; nil when the sandbox is off
+
 	setupMu    sync.Mutex
 	setupToken string // one-time token POST /api/auth/init requires; empty when none is active
 	// pwdVersion is auth.password_version, a counter. Zero means no password
@@ -188,6 +191,17 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		o(s)
 	}
 	s.engine.SetKillSwitchConfig(dataDir)
+	s.engine.SetSandbox(s.sandboxClient, s.sandboxMode, dataDir)
+	if s.sandboxMode != "" {
+		agent.SetSandboxExecutor(&agent.SandboxExecutor{
+			Mode:   s.sandboxMode,
+			Runner: s.sandboxClient,
+			OnUnavailable: func(taskID string, err error) {
+				log.Printf("[sandbox] runner unavailable for task %s (%v): pausing task (no local fallback)", taskID, err)
+				s.engine.Pause(taskID, agent.AbortPausedByOrchestrator)
+			},
+		})
+	}
 	s.initSetupToken()
 	s.loadPasswordVersion()
 	s.initSideQuestions()

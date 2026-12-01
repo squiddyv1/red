@@ -53,6 +53,20 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 	}
 	scope, scoped := intercept.TargetScopeFromContext(ctx)
 	gated := scoped && scope.Enabled != nil && scope.Enabled()
+	// In sandbox mode WebFetch is part of the task's egress boundary: every
+	// connection is validated and pinned by the same policy the worker uses, and
+	// the panel recording proxy is bypassed (it is outside the sandbox and would
+	// otherwise dial the target unchecked).
+	webDial := intercept.PinnedDialer("WebFetch", scoped)
+	webProxy := e.proxyAddr
+	disableDirect := gated
+	if SandboxRequired() {
+		if pol := EgressPolicyForRun(ctx); pol != nil {
+			webDial = sandboxScopeDialContext(pol, webDial)
+			webProxy = ""
+			disableDirect = true
+		}
+	}
 	return agentcore.Options{
 		Provider:        e.prov,
 		SystemPrompt:    in.system,
@@ -65,15 +79,15 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 		// like curl; loading the proxy CA lets MITM-re-signed HTTPS certs verify
 		// normally (rather than disabling verification). Direct when proxy is empty.
 		EnableWebFetch: true,
-		WebFetchProxy:  e.proxyAddr,
+		WebFetchProxy:  webProxy,
 		WebFetchCACert: e.proxyCACert,
 		// Every redirect hop goes through the target gate, and every connection
 		// through its pinned dialer. A client built for a scope never dials
 		// without one, and a gated run turns off the direct (no-proxy) retry,
 		// which would leave without the proxy.
 		WebFetchCheckRedirect:      intercept.RedirectCheck("WebFetch"),
-		WebFetchDialContext:        intercept.PinnedDialer("WebFetch", scoped),
-		WebFetchDisableDirectRetry: gated,
+		WebFetchDialContext:        webDial,
+		WebFetchDisableDirectRetry: disableDirect,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily
 		// needs TavilyKey. WebSearchProxy is a dedicated egress proxy
 		// (http/https/socks5), unrelated to the traffic-recording MITM proxy;

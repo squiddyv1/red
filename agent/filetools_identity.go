@@ -56,13 +56,16 @@ var fileToolNames = map[string]bool{
 }
 
 // DefaultTools is actool.DefaultTools() with the file tools running as the executor
-// when the server set an identity. Every agent kind builds its base set from it.
+// when the server set an identity, and Bash routed through the per-task sandbox
+// runner when ARTEX_SANDBOX=required. Every agent kind builds its base set from it.
 func DefaultTools() []actool.CoreTool {
 	all := actool.DefaultTools()
 	out := make([]actool.CoreTool, 0, len(all))
 	for _, t := range all {
 		if fileToolNames[t.Name()] {
 			t = &identityFileTool{CoreTool: t}
+		} else if t.Name() == "Bash" {
+			t = &sandboxBashTool{CoreTool: t}
 		}
 		out = append(out, t)
 	}

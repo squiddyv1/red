@@ -3,9 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,10 +20,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/notify"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -527,10 +532,34 @@ func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.Ra
 	// Reuse the low-level run Bash also uses (via the Bash CoreTool.Call): it
 	// automatically inherits the safety floor/timeout/proxy env/output overflow. The tool is a peer of Bash sharing that low level, not routed through the Bash tool for the model to call.
 	bashIn, _ := json.Marshal(map[string]any{"command": cmd})
+	timeoutMS := 120000
 	if spec.TimeoutMs > 0 {
+		timeoutMS = spec.TimeoutMs
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeoutOr(spec.TimeoutMs, 120000))
 		defer cancel()
+	}
+	// In sandbox mode the command runs in the task's worker container, with the
+	// runner enforcing the timeout and the approved egress scope.
+	if agent.SandboxRequired() {
+		workDir := ""
+		var env []string
+		if tc != nil {
+			workDir = tc.WorkingDir
+			env = tc.Env
+		}
+		sresp, serr := agent.ExecInSandbox(ctx, []string{"bash", "-c", cmd}, workDir, timeoutMS, env)
+		if serr != nil {
+			return actool.Errorf(fmt.Sprintf("sandbox command tool failed (ARTEX_SANDBOX=required, no local fallback): %v", serr)), nil
+		}
+		out := sresp.Stdout
+		if sresp.Stderr != "" {
+			out += "\n" + sresp.Stderr
+		}
+		if sresp.ExitCode != 0 || sresp.TimedOut {
+			return actool.Errorf(fmt.Sprintf("%s\n\n[exit code %d]", actool.Capture(tc, out), sresp.ExitCode)), nil
+		}
+		return actool.Text(actool.Capture(tc, out)), nil
 	}
 	return actool.NewBash().Call(ctx, bashIn, tc)
 }
@@ -562,7 +591,29 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 		}
 		sessionEnv = tc.Env
 	}
-	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000), s.agentEnv, s.execPriv)
+	pj, err := json.Marshal(params)
+	if err != nil {
+		return actool.Errorf("encode parameters: " + err.Error()), nil
+	}
+	body, err := func() (string, error) {
+		if agent.SandboxRequired() {
+			// Large scripts and parameter blobs are staged as workspace files so
+			// argv stays short (no E2BIG) and the interpreter runs in the worker.
+			sresp, serr := execScriptInSandbox(ctx, key, spec.Code, pj, workDir, spec.TimeoutMs, sessionEnv)
+			if serr != nil {
+				return "", fmt.Errorf("sandbox script tool failed (ARTEX_SANDBOX=required, no local fallback): %w", serr)
+			}
+			out := sresp.Stdout
+			if sresp.Stderr != "" {
+				out += "\n" + sresp.Stderr
+			}
+			if sresp.ExitCode != 0 || sresp.TimedOut {
+				return "", fmt.Errorf("%s\n[exit code %d]", strings.TrimSpace(out), sresp.ExitCode)
+			}
+			return out, nil
+		}
+		return execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000), s.agentEnv, s.execPriv)
+	}()
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
@@ -763,4 +814,62 @@ func scalarStr(v any) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// execScriptInSandbox stages a custom Python script and its JSON parameters as
+// temporary files inside the task workspace and runs python3 with a short,
+// fixed-length argv. The worker's /workspace is the only path it mounts, so the
+// files are addressed as /workspace/<name>; the files are removed afterwards.
+func execScriptInSandbox(ctx context.Context, key, code string, rawParams []byte, workDir string, timeoutMS int, sessionEnv []string) (sandbox.ExecResponse, error) {
+	info, ok := agent.SandboxRunInfoFromContext(ctx)
+	baseDir := info.TaskDir
+	if !ok || strings.TrimSpace(baseDir) == "" {
+		baseDir = workDir
+	}
+	if strings.TrimSpace(baseDir) == "" {
+		return sandbox.ExecResponse{}, errors.New("sandbox script tool: missing task workspace directory")
+	}
+	if err := os.MkdirAll(baseDir, 0o775); err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: mkdir workspace: %w", err)
+	}
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: open workspace root: %w", err)
+	}
+	defer root.Close()
+
+	var nonce [8]byte
+	_, _ = rand.Read(nonce[:])
+	tag := hex.EncodeToString(nonce[:])
+	scriptName := ".artex-tool-" + tag + ".py"
+	paramsName := ".artex-tool-" + tag + ".json"
+
+	writeFile := func(name string, data []byte) error {
+		f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		_, werr := f.Write(data)
+		cerr := f.Close()
+		if werr != nil {
+			return werr
+		}
+		return cerr
+	}
+	if err := writeFile(scriptName, []byte(code)); err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: stage script: %w", err)
+	}
+	defer root.Remove(scriptName)
+	if err := writeFile(paramsName, rawParams); err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: stage params: %w", err)
+	}
+	defer root.Remove(paramsName)
+
+	wrapper := "import sys; p, s = sys.argv[1], sys.argv[2]; sys.stdin = open(p, 'r', encoding='utf-8'); code = open(s, 'r', encoding='utf-8').read(); exec(compile(code, '<custom-tool>', 'exec'), {'__name__': '__main__'})"
+	argv := []string{"python3", "-c", wrapper, "/workspace/" + paramsName, "/workspace/" + scriptName}
+	timeout := timeoutMS
+	if timeout <= 0 {
+		timeout = 120000
+	}
+	return agent.ExecInSandbox(ctx, argv, workDir, timeout, sessionEnv)
 }

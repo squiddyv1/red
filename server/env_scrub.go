@@ -5,7 +5,7 @@ import "os"
 // secretEnv lists the credentials read from the environment only at startup:
 // ARTEX_PG_DSN, ARTEX_PG_PASSWORD and ARTEX_SECRET_KEY by NewManager (the password is
 // a separate variable so Docker Compose does not paste it into a connection URL),
-// the API keys by agent.FromEnv inside New.
+// ARTEX_RUNNER_TOKEN by the sandbox client, the API keys by agent.FromEnv inside New.
 //
 // Ambient AWS credentials are scrubbed too: agent shells, custom tools and MCP
 // stdio servers copy os.Environ() when they are spawned, and an operator can
@@ -14,7 +14,7 @@ import "os"
 // nothing. Credentials that come from a shared credentials file or the instance
 // metadata service are not in the environment and are not covered.
 var secretEnv = []string{
-	"ARTEX_PG_DSN", "ARTEX_PG_PASSWORD", "ARTEX_SECRET_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+	"ARTEX_PG_DSN", "ARTEX_PG_PASSWORD", "ARTEX_SECRET_KEY", "ARTEX_RUNNER_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
 	"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN",
 	"AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
 	"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN",

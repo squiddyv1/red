@@ -21,6 +21,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -190,7 +191,30 @@ func run() int {
 	if len(trusted) > 0 {
 		log.Printf("[config] trusted proxies: %v", trusted)
 	}
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithAgentEnv(), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithTrustedProxies(trusted))
+	// Execution sandbox: agent commands, custom tools and stdio MCP servers never
+	// run in the panel container in required mode. The runner is unreachable only
+	// by a deliberate operator choice (off) or a broken deployment: the panel then
+	// refuses to start tasks, with no local fallback.
+	sandboxCfg, err := sandbox.PanelConfigFromEnv()
+	if err != nil {
+		log.Printf("[sandbox] invalid configuration: %v", err)
+		return 1
+	}
+	var sandboxClient server.SandboxClient
+	if sandboxCfg.Mode == sandbox.ModeRequired {
+		sandboxClient = sandbox.NewClient(sandboxCfg.RunnerURL, sandboxCfg.RunnerToken)
+		hctx, hcancel := context.WithTimeout(ctx, 5*time.Second)
+		h, herr := sandboxClient.Health(hctx)
+		hcancel()
+		if herr != nil || !h.OK || !h.Docker {
+			log.Printf("[sandbox] ARTEX_SANDBOX=required: runner is currently unavailable; tasks will be refused until artex-runner is healthy (runner_url=%s err=%v)", sandboxCfg.RunnerURL, herr)
+		} else {
+			log.Printf("[sandbox] ARTEX_SANDBOX=required: connected to artex-runner (runner_url=%s workers=%d version=%s)", sandboxCfg.RunnerURL, h.Workers, h.Version)
+		}
+	} else {
+		server.LogSandboxOffBanner()
+	}
+	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithAgentEnv(), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithTrustedProxies(trusted), server.WithSandbox(sandboxClient, sandboxCfg.Mode))
 	// ReadTimeout bounds how long the request headers and body may take to
 	// arrive. It does not limit how long a handler runs, so the event streams
 	// stay open. WriteTimeout is left unset: a write deadline would cut them.
