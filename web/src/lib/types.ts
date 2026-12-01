@@ -953,11 +953,14 @@ export interface Settings {
   // write-only: only sent on PUT to store/clear the key.
   brave_search_api_key?: string;
   tavily_search_api_key?: string;
-  // Dedicated egress proxy (http/https/socks5) for reaching search endpoints; unrelated to the MITM proxy that records traffic. Empty = direct.
+  // Dedicated egress proxy (http/https/socks5) for reaching search endpoints; unrelated to the MITM proxy that records traffic.
+  // Masked ("__masked__") when stored — send it back verbatim to keep it, "" to clear; *_set says whether one is stored.
   web_search_proxy?: string;
+  web_search_proxy_set?: boolean;
   // Global egress proxy (http/https/socks5, may carry user:pass) that all target traffic goes
   // through. Acts as the MITM upstream when traffic capture is on; injected directly into the agent's bash/WebFetch when capture is off. Empty = direct.
   global_proxy?: string;
+  global_proxy_set?: boolean;
   python_interpreter?: string; // python interpreter path for custom script tools (empty = detect at runtime)
   workers?: number; // concurrent worker agent count (default 3); applies to tasks started afterwards
   // Task concurrency cap: max simultaneously "running" tasks. Off = unlimited; on, new tasks beyond the limit queue and start automatically when a slot frees up.
@@ -1060,7 +1063,9 @@ export interface LLMProfile {
   name: string;
   format: "openai" | "anthropic" | "openai-responses" | "ollama";
   base_url?: string;
+  // Masked ("__masked__") when a proxy is stored: send it back verbatim to keep it.
   proxy?: string;
+  proxy_set?: boolean;
   model: string;
   api_key_hint?: string;
   rate_per_second: number;

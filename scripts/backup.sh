@@ -2,10 +2,13 @@
 # Backup the ARTEX database (and optionally the data directory) with rotation.
 #
 # Usage:
-#   scripts/backup.sh [--with-data] [--keep N] [--output-dir DIR]
+#   scripts/backup.sh [--with-data] [--with-keys] [--keep N] [--output-dir DIR]
 #
 #   --with-data    also archive the bind-mounted data/ directory (worker
 #                  artifacts, evidence, skills state) as a tar.gz
+#   --with-keys    also archive keys/ (jwt.key + secret.key). A database dump
+#                  alone cannot restore the credentials it holds: they are
+#                  sealed with secret.key. Keep the archive with the dump.
 #   --keep N       number of db dumps to keep (default 14; data archives rotate
 #                  to the same count)
 #   --output-dir   where to write (default backups/, relative to the repo root)
@@ -22,11 +25,13 @@ usage() { sed -n '2,15p' "$0" | sed 's/^# \?//'; }
 KEEP=14
 OUTPUT_DIR="backups"
 WITH_DATA=0
+WITH_KEYS=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --keep) KEEP="${2:?}"; shift 2 ;;
     --output-dir) OUTPUT_DIR="${2:?}"; shift 2 ;;
     --with-data) WITH_DATA=1; shift ;;
+    --with-keys) WITH_KEYS=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
   esac
@@ -82,6 +87,23 @@ prune() {
     rm -f "$old"
   done
 }
+if [ "$WITH_KEYS" -eq 1 ]; then
+  KEYS_OUT="$OUTPUT_DIR/artex-keys-$TS.tar.gz"
+  if ! tar -czf "$KEYS_OUT" keys 2>"$OUTPUT_DIR/.tar.err"; then
+    rm -f "$KEYS_OUT"
+    echo "keys archive failed:" >&2
+    head -5 "$OUTPUT_DIR/.tar.err" >&2
+    rm -f "$OUTPUT_DIR/.tar.err"
+    exit 1
+  fi
+  rm -f "$OUTPUT_DIR/.tar.err"
+  chmod 600 "$KEYS_OUT"
+  echo "wrote $KEYS_OUT ($(du -h "$KEYS_OUT" | cut -f1)) — keep it with the dump, never commit it"
+elif [ -d keys ]; then
+  echo "note: the dump holds secrets sealed by keys/secret.key; pass --with-keys to archive keys/ with it" >&2
+fi
+
 prune 'artex-db-*.sql.gz'
 [ "$WITH_DATA" -eq 1 ] && prune 'artex-data-*.tar.gz'
+[ "$WITH_KEYS" -eq 1 ] && prune 'artex-keys-*.tar.gz'
 echo "backup complete ($KEEP newest kept)"

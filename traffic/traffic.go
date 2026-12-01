@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -153,13 +154,53 @@ type Traffic struct {
 	upstream atomic.Pointer[url.URL]
 }
 
+// tightenBlobPerms restricts existing spilled blob directories to 0700 and
+// regular blob files to 0600 on startup, so artifacts written by an earlier
+// version are not left world-readable. Symlinks are neither followed nor
+// changed, and every failure is logged rather than fatal.
+func tightenBlobPerms(root string) {
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+		info, err := d.Info()
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if info.Mode().Perm() != 0o700 {
+				if err := os.Chmod(path, 0o700); err != nil {
+					log.Printf("[traffic] failed to restrict blob directory %s: %v", path, err)
+				}
+			}
+			return nil
+		}
+		if info.Mode().IsRegular() && info.Mode().Perm() != 0o600 {
+			if err := os.Chmod(path, 0o600); err != nil {
+				log.Printf("[traffic] failed to restrict blob %s: %v", path, err)
+			}
+		}
+		return nil
+	})
+}
+
 // Open initializes the traffic tree, blob store and SQLite index under dir.
 func Open(dir, addr string) (*Traffic, error) {
-	for _, d := range []string{dir, filepath.Join(dir, "_index"), filepath.Join(dir, "_blobs"), filepath.Join(dir, "_ca")} {
+	for _, d := range []string{dir, filepath.Join(dir, "_index"), filepath.Join(dir, "_ca")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return nil, err
 		}
 	}
+	// Captured bodies are plaintext traffic; only the service user should be able
+	// to read them.
+	blobsRoot := filepath.Join(dir, "_blobs")
+	if err := os.MkdirAll(blobsRoot, 0o700); err != nil {
+		return nil, err
+	}
+	tightenBlobPerms(blobsRoot)
 	// busy_timeout is a per-connection setting, so it belongs in the DSN rather
 	// than in a one-off Exec: the pool opens connections on demand, and an Exec
 	// only configures whichever one happened to serve it — leaving every other

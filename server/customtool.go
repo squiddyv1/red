@@ -18,6 +18,9 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/guard"
+	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/notify"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -68,6 +71,12 @@ func (s *Server) pgCreateCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, "this key already exists (built-in or custom tool)")
 		return
 	}
+	var err error
+	// Nothing stored yet: a masked placeholder cannot resolve to anything.
+	if req.Exec, err = unmaskToolExec("", nil, req.Kind, req.Exec); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	if err := pg.CreateCustomTool(&db.Tool{
 		Key: req.Key, Description: req.Description, Schema: req.Schema, Agents: req.Agents,
 		Enabled: req.Enabled, Kind: req.Kind, Exec: req.Exec, Deferred: req.Deferred,
@@ -105,6 +114,12 @@ func (s *Server) pgUpdateCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "http tools must provide a parameter JSON Schema (cannot be left empty)")
 		return
 	}
+	// Placeholders from the editor's GET keep the stored header/proxy/body, only
+	// for the saved destination (url and kind unchanged).
+	if req.Exec, err = unmaskToolExec(existing.Kind, existing.Exec, req.Kind, req.Exec); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	if err := pg.UpdateCustomTool(&db.Tool{
 		Key: key, Description: req.Description, Schema: req.Schema, Agents: req.Agents,
 		Enabled: req.Enabled, Kind: req.Kind, Exec: req.Exec, Deferred: req.Deferred,
@@ -133,6 +148,7 @@ func (s *Server) pgDeleteCustomTool(w http.ResponseWriter, r *http.Request) {
 // real tool call — it runs arbitrary command/script/http on the server, which the
 // custom-tool feature already allows, so no new capability is granted.
 type testToolReq struct {
+	Key    string          `json:"key"`  // the saved tool being edited, if any: its stored values replace placeholders
 	Kind   string          `json:"kind"` // command | script | http
 	Exec   json.RawMessage `json:"exec"`
 	Params map[string]any  `json:"params"`
@@ -151,6 +167,25 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid request body")
 		return
 	}
+	// The editor sends the saved key: its stored headers/proxy/body replace the
+	// masked placeholders, so a dry run uses the real credentials.
+	var storedKind string
+	var stored json.RawMessage
+	if req.Key != "" {
+		t, err := pg.GetTool(req.Key)
+		if err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+		if t != nil && !t.System {
+			storedKind, stored = t.Kind, t.Exec
+		}
+	}
+	var err error
+	if req.Exec, err = unmaskToolExec(storedKind, stored, req.Kind, req.Exec); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	params := req.Params
 	if params == nil {
 		params = map[string]any{}
@@ -158,6 +193,15 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Minute)
 	defer cancel()
 	tc := &actool.ToolContext{WorkingDir: s.m.dir} // run in the project dir, like a real call
+	// The agent hook never sees this call: the rules that guard a worker's
+	// command, script or request are evaluated here, on the text the endpoint is
+	// about to run, and a matched deny or ask refuses it.
+	if field, text := testToolRendered(req.Kind, req.Exec, params); field != "" {
+		if msg, blocked := s.gateTestTool(ctx, "test", field, text); blocked {
+			writeJSON(w, 200, map[string]any{"output": msg, "is_error": true})
+			return
+		}
+	}
 	var res actool.Result
 	switch req.Kind {
 	case "command":
@@ -174,6 +218,65 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, map[string]any{"output": res.Flatten(), "is_error": res.IsError})
+}
+
+// testToolRendered returns the input field and the exact text the test endpoint
+// will run for an exec spec: the rendered command, the script's code, or the
+// rendered URL. The field matches the one the agent's tool input uses, so a
+// rule written against a tool_input key reads the same text here.
+func testToolRendered(kind string, execRaw json.RawMessage, params map[string]any) (field, text string) {
+	switch kind {
+	case "command":
+		var spec commandExec
+		_ = json.Unmarshal(execRaw, &spec)
+		return "command", renderTemplate(spec.Command, params, shellQuote)
+	case "script":
+		var spec scriptExec
+		_ = json.Unmarshal(execRaw, &spec)
+		return "code", spec.Code
+	case "http":
+		var spec httpExec
+		_ = json.Unmarshal(execRaw, &spec)
+		return "url", renderTemplate(spec.URL, params, identity)
+	}
+	return "", ""
+}
+
+// gateTestTool evaluates the intercept rules on what the test endpoint is about
+// to run, before it dispatches. The panel is an operator action, but the call
+// runs the same command, script or request a worker would: a deny or ask rule
+// that stops the worker must stop the test too, and the decision is written to
+// the intercept audit. The test has no conversation or task, so an ask opens a
+// background pending row (conv id 0), as a worker call does; without an
+// approval the call is refused.
+func (s *Server) gateTestTool(ctx context.Context, toolName, field, text string) (string, bool) {
+	if s.m == nil || s.m.interceptor == nil {
+		return "", false
+	}
+	if toolName == "" {
+		toolName = "test"
+	}
+	input, _ := json.Marshal(map[string]string{field: text})
+	ic := s.m.interceptor
+	ctx = intercept.WithCall(ctx, toolName, input)
+	// An unreadable store answers deny, and the call refuses.
+	dec, matched := ic.Match(toolName, input)
+	if !matched {
+		return "", false
+	}
+	switch dec.Action {
+	case "deny":
+		ic.Log(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input, "denied")
+		return guard.BlockMessage(dec.Message), true
+	case "ask":
+		if !ic.HandleAsk(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input) {
+			return guard.BlockMessage("manual approval not granted (user rejected or approval timed out)"), true
+		}
+	case "allow":
+		// Record a rule-approved test call, as the agent path records a rule allow.
+		ic.Log(ctx, intercept.ConvIDFromContext(ctx), dec, toolName, input, "allowed")
+	}
+	return "", false
 }
 
 // ---------- Python interpreter (detect + persist + override) ----------
@@ -229,6 +332,89 @@ type httpExec struct {
 	TimeoutMs         int               `json:"timeout_ms"`
 	Proxy             string            `json:"proxy"`
 	UseRecordingProxy bool              `json:"use_recording_proxy"`
+}
+
+// ---------- masked exec spec ----------
+
+// toolExecFlags are the response-only *_set flags of maskToolExec; never stored.
+var toolExecFlags = []string{"headers_set", "proxy_set", "body_set"}
+
+// maskToolExec is what the API shows of a custom tool's exec: every header
+// value, the proxy and the body become the placeholder, each with a *_set flag.
+// The rest of the spec (method, url, command, code, timeout) stays readable.
+func maskToolExec(raw json.RawMessage) json.RawMessage {
+	var e map[string]any
+	if json.Unmarshal(raw, &e) != nil || e == nil {
+		return raw
+	}
+	if h, ok := e["headers"].(map[string]any); ok {
+		set := false
+		for k, v := range h {
+			if v != "" {
+				h[k], set = notify.MaskedPrefix, true
+			}
+		}
+		e["headers_set"] = set
+	}
+	for _, k := range []string{"proxy", "body"} {
+		if s, ok := e[k].(string); ok {
+			e[k], e[k+"_set"] = maskedSecret(s), s != ""
+		}
+	}
+	out, _ := json.Marshal(e)
+	return out
+}
+
+// unmaskToolExec puts the stored value back for every header, proxy or body sent
+// as the placeholder, so a client echoing the list response keeps the stored
+// secret; an explicit value replaces it and "" clears it. A placeholder with
+// nothing stored to keep (stored nil on create) is refused. As for the MCP env,
+// a stored secret is only kept for the destination it was configured for: when
+// the url (exact string) or the kind changes, a placeholder is refused.
+func unmaskToolExec(storedKind string, stored json.RawMessage, kind string, in json.RawMessage) (json.RawMessage, error) {
+	var e, old map[string]any
+	if json.Unmarshal(in, &e) != nil || e == nil {
+		return in, nil // not an object: stored or refused as before
+	}
+	_ = json.Unmarshal(stored, &old)
+	changed, kept := false, false
+	for _, k := range toolExecFlags {
+		if _, ok := e[k]; ok {
+			delete(e, k)
+			changed = true
+		}
+	}
+	oldHeaders, _ := old["headers"].(map[string]any)
+	headers, _ := e["headers"].(map[string]any)
+	for k, v := range headers {
+		if s, ok := v.(string); !ok || !isMaskedSecret(s) {
+			continue
+		}
+		prev, ok := oldHeaders[k]
+		if !ok {
+			return nil, fmt.Errorf("header %q: masked value but nothing stored to keep", k)
+		}
+		headers[k], changed, kept = prev, true, true
+	}
+	for _, k := range []string{"proxy", "body"} {
+		if s, ok := e[k].(string); !ok || !isMaskedSecret(s) {
+			continue
+		}
+		prev, _ := old[k].(string)
+		if prev == "" {
+			return nil, fmt.Errorf("%s: masked value but nothing stored to keep", k)
+		}
+		e[k], changed, kept = prev, true, true
+	}
+	oldURL, _ := old["url"].(string)
+	newURL, _ := e["url"].(string)
+	if kept && (oldURL != newURL || storedKind != kind) {
+		return nil, fmt.Errorf("destination changed (url or kind) while a stored secret was kept: re-enter the masked header/proxy/body or clear it; stored secrets are not sent to a new destination")
+	}
+	if !changed {
+		return in, nil
+	}
+	return json.Marshal(e)
 }
 
 func timeoutOr(ms, def int) time.Duration {

@@ -38,6 +38,13 @@ func (d *DB) ListMCP() ([]*MCPServer, error) {
 			return nil, err
 		}
 		m.Args, m.Env = json.RawMessage(args), json.RawMessage(env)
+		// env carries API keys and auth headers: sealed at rest, clear to callers.
+		plainEnv, err := openSecret(colMCPEnv, string(env))
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		m.Env = json.RawMessage(plainEnv)
 		out = append(out, &m)
 	}
 	if err := rows.Err(); err != nil {
@@ -132,6 +139,10 @@ func (d *DB) SaveMCP(m *MCPServer) (int64, error) {
 	if env == "" {
 		env = "{}"
 	}
+	env, err := sealSecret(colMCPEnv, env)
+	if err != nil {
+		return 0, err
+	}
 	timeout := m.TimeoutSeconds
 	if timeout <= 0 {
 		timeout = 120
@@ -142,7 +153,7 @@ func (d *DB) SaveMCP(m *MCPServer) (int64, error) {
 			m.Name, m.Transport, m.Command, args, env, m.URL, m.Enabled, m.Insecure, timeout).Scan(&id)
 		return id, err
 	}
-	_, err := d.Exec(`UPDATE mcp_servers SET name=$1,transport=$2,command=NULLIF($3,''),args=$4,env=$5,url=NULLIF($6,''),enabled=$7,insecure=$8,timeout_seconds=$9 WHERE id=$10`,
+	_, err = d.Exec(`UPDATE mcp_servers SET name=$1,transport=$2,command=NULLIF($3,''),args=$4,env=$5,url=NULLIF($6,''),enabled=$7,insecure=$8,timeout_seconds=$9 WHERE id=$10`,
 		m.Name, m.Transport, m.Command, args, env, m.URL, m.Enabled, m.Insecure, timeout, m.ID)
 	return m.ID, err
 }

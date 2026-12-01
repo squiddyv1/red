@@ -19,6 +19,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
+	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -53,8 +54,16 @@ func run() int {
 		addr    = flag.String("addr", "127.0.0.1:8787", "HTTP listen address")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
+		// Offline/atomic secret rotation helper invoked by scripts/rotate-secrets.sh.
+		rotateSecrets       = flag.Bool("rotate-secrets", false, "re-encrypt database secrets from -rotate-old-secret-file to -rotate-new-secret-file, invalidate active JWT sessions, and exit")
+		rotateOldSecretFile = flag.String("rotate-old-secret-file", "", "path to the current secret.key (used with -rotate-secrets)")
+		rotateNewSecretFile = flag.String("rotate-new-secret-file", "", "path to the staged new secret.key (used with -rotate-secrets)")
 	)
 	flag.Parse()
+
+	if *rotateSecrets {
+		return runRotateSecrets(*rotateOldSecretFile, *rotateNewSecretFile)
+	}
 
 	// hand the build version to the server package so GET /api/health can report it
 	// to the frontend top bar.
@@ -98,15 +107,8 @@ func run() int {
 		skillDir = abs
 	}
 	log.Printf("[config] skill directory: %s", skillDir)
-	// JWT signing key directory: ARTEX_JWT_KEY_DIR (the Docker image points it at
-	// the /app/keys volume) or the base dir. Never the browsable data dir.
-	keyDir := strings.TrimSpace(os.Getenv("ARTEX_JWT_KEY_DIR"))
-	if keyDir == "" {
-		keyDir = config.BaseDir()
-	}
-	if abs, err := filepath.Abs(keyDir); err == nil {
-		keyDir = abs
-	}
+	// JWT signing key directory (it also holds secret.key, see db.InitSecrets).
+	keyDir := config.KeyDir()
 	log.Printf("[config] JWT key directory: %s", keyDir)
 	// Proxies whose X-Forwarded-For the login rate limit reads; empty trusts none.
 	trusted, err := server.ParseTrustedProxies(os.Getenv("ARTEX_TRUSTED_PROXIES"))
@@ -154,4 +156,57 @@ func shutdownContext(signalCtx context.Context) (context.Context, context.Cancel
 		}
 	}()
 	return ctx, shutdown
+}
+
+// runRotateSecrets re-encrypts every sealed database value from the old key to
+// the new one and bumps auth.password_version so existing sessions are refused
+// once the server restarts. It is driven by scripts/rotate-secrets.sh, which
+// moves the new key file into place only after this returns 0: a failure here
+// therefore leaves both the data and the key file as they were.
+func runRotateSecrets(oldPath, newPath string) int {
+	if strings.TrimSpace(oldPath) == "" || strings.TrimSpace(newPath) == "" {
+		log.Printf("[rotate-secrets] both -rotate-old-secret-file and -rotate-new-secret-file are required")
+		return 2
+	}
+	oldRaw, err := os.ReadFile(oldPath)
+	if err != nil {
+		log.Printf("[rotate-secrets] read old secret key failed: %v", err)
+		return 1
+	}
+	newRaw, err := os.ReadFile(newPath)
+	if err != nil {
+		log.Printf("[rotate-secrets] read new secret key failed: %v", err)
+		return 1
+	}
+	oldKey, err := db.ParseSecretKey(string(oldRaw))
+	if err != nil {
+		log.Printf("[rotate-secrets] invalid old secret key: %v", err)
+		return 1
+	}
+	newKey, err := db.ParseSecretKey(string(newRaw))
+	if err != nil {
+		log.Printf("[rotate-secrets] invalid new secret key: %v", err)
+		return 1
+	}
+	dsn, _, err := config.PostgresDSN()
+	if err != nil {
+		log.Printf("[rotate-secrets] database DSN unavailable: %v", err)
+		return 1
+	}
+	pg, err := db.Open(dsn)
+	if err != nil {
+		log.Printf("[rotate-secrets] open database failed: %v", err)
+		return 1
+	}
+	defer pg.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	rotated, pwdVer, err := pg.RotateSecretKey(ctx, oldKey, newKey, true)
+	if err != nil {
+		log.Printf("[rotate-secrets] database secret rotation failed: %v", err)
+		return 1
+	}
+	log.Printf("[rotate-secrets] completed: %d value(s) re-encrypted; auth.password_version=%d", rotated, pwdVer)
+	return 0
 }

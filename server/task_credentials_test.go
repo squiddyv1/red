@@ -63,8 +63,12 @@ func TestTaskCredentialsFlow(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("want 2 credentials, got %d: %s", len(list), resp.Body.String())
 	}
-	if list[0].Domain != "target.example.com" || list[0].Username != "alias@test" || list[0].Password != "s3cret!" || list[0].Note != "program alias account" {
+	if list[0].Domain != "target.example.com" || list[0].Username != "alias@test" || list[0].Password != "__masked__" || list[0].Note != "program alias account" {
 		t.Fatalf("declared credential mismatch: %+v", list[0])
+	}
+	// The API masks the password; the stored value is still the clear one.
+	if stored, err := s.m.PG().TaskCredentials(id); err != nil || len(stored) != 2 || stored[0].Password != "s3cret!" {
+		t.Fatalf("stored credential = %+v (%v)", stored, err)
 	}
 	if list[1].Password != "" {
 		t.Fatalf("agent-generates entry must keep an empty password until recorded, got %q", list[1].Password)

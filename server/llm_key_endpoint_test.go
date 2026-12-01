@@ -64,6 +64,7 @@ func TestLLMTestGlobalKeyOnlyForGlobalEndpoint(t *testing.T) {
 	saved, savedHits, savedKey := keyRecorder(t)
 	other, otherHits, _ := keyRecorder(t)
 	s := &Server{}
+	s.allowLoopbackModels = true // the fake endpoints listen on loopback (test-only guard seam)
 	s.llmCfg = agent.ConfigFrom("anthropic", "m", saved.URL, "global-secret", "")
 
 	resp := postJSON(t, s.testLLM, "/api/llm/test", map[string]any{
@@ -95,6 +96,7 @@ func TestLLMTestValidatesUserAgent(t *testing.T) {
 	}))
 	t.Cleanup(fake.Close)
 	s := &Server{}
+	s.allowLoopbackModels = true // the fake endpoint listens on loopback (test-only guard seam)
 	post := func(ua string) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(map[string]any{
 			"provider": "anthropic", "model": "m", "base_url": fake.URL, "api_key": "k", "streaming": false, "user_agent": ua,
@@ -130,6 +132,7 @@ func TestStoredProfileKeyOnlyForStoredEndpoint(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s.allowLoopbackModels = true // the fake endpoints listen on loopback (test-only guard seam)
 	s.cfgMu.Lock()
 	s.llmCfg = agent.Config{} // no global key to fall back on
 	s.cfgMu.Unlock()
@@ -160,6 +163,28 @@ func TestStoredProfileKeyOnlyForStoredEndpoint(t *testing.T) {
 		})
 		if k, _ := savedKey.Load().(string); savedHits.Load() == before || k != "profile-secret" {
 			t.Fatalf("%s: stored key not used for its own endpoint: key=%q", ep.path, k)
+		}
+	}
+}
+
+// A credential route is the provider/base URL pair plus the egress proxy: the
+// same gateway through a different proxy is a different route.
+func TestSameLLMRoute(t *testing.T) {
+	for _, tc := range []struct {
+		provA, baseA, proxyA string
+		provB, baseB, proxyB string
+		want                 bool
+	}{
+		{"anthropic", "https://gw.example", "", "anthropic", "https://gw.example/", "", true},
+		{"anthropic", "https://gw.example", "http://p:3128", "anthropic", "https://gw.example", " http://p:3128 ", true},
+		{"anthropic", "https://gw.example", "", "anthropic", "https://gw.example", "http://p:3128", false},
+		{"anthropic", "https://gw.example", "http://p:3128", "anthropic", "https://gw.example", "http://q:3128", false},
+		{"anthropic", "https://gw.example", "", "anthropic", "https://evil.example", "", false},
+		{"openai", "https://gw.example/v1", "", "anthropic", "https://gw.example/v1", "", false},
+	} {
+		if got := sameLLMRoute(tc.provA, tc.baseA, tc.proxyA, tc.provB, tc.baseB, tc.proxyB); got != tc.want {
+			t.Errorf("sameLLMRoute(%q,%q,%q,%q,%q,%q)=%v want %v",
+				tc.provA, tc.baseA, tc.proxyA, tc.provB, tc.baseB, tc.proxyB, got, tc.want)
 		}
 	}
 }

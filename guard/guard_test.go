@@ -2,11 +2,22 @@ package guard
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"strings"
 	"testing"
 
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/hook"
 )
+
+// pre runs one PreToolUse call through the guard's hook registry and returns the
+// block decision and its message.
+func pre(g *Guard, ctx context.Context, tool, input string) (bool, string) {
+	block, msg, _ := g.Hooks().PreToolUse(ctx, tool, []byte(input))
+	return block, msg
+}
 
 // New creates a Guard without user-configured intercept rules. Only tests need
 // this constructor; production always uses NewWithInterceptor.
@@ -37,6 +48,101 @@ func TestPreToolUsePassthrough(t *testing.T) {
 	// audit still records every gated call
 	if len(g.Audit()) == 0 {
 		t.Error("audit should record gated calls")
+	}
+}
+
+// A deferred custom tool and every MCP tool run through ExecuteExtraTool: the
+// hook sees the wrapper, never the inner name. A deny rule keyed on the real
+// tool used to never apply (GHSA-f7fv).
+func TestExecuteExtraToolDenyAppliesToInnerTool(t *testing.T) {
+	ic := intercept.New(nil)
+	ic.SetRulesForTest([]db.InterceptRule{{
+		ID: 1, Name: "deny the inner tool", Enabled: true, Priority: 50,
+		MatchTarget: "tool_name", MatchType: "regex", Action: "deny",
+		Pattern: `^(?:probe_deferred|mcp__scan__run)$`, Message: "the inner tool is forbidden",
+	}})
+	g := NewWithInterceptor(ic)
+	for _, name := range []string{"probe_deferred", "mcp__scan__run"} {
+		input := `{"tool_name":"` + name + `","params":{"target":"203.0.113.7"}}`
+		block, msg := pre(g, context.Background(), "ExecuteExtraTool", input)
+		if !block || !strings.Contains(msg, "the inner tool is forbidden") {
+			t.Errorf("%s: block=%v msg=%q, want the inner deny", name, block, msg)
+		}
+	}
+}
+
+// The stricter of the wrapper and inner decisions wins: a wrapper rule can
+// neither skip an inner deny nor relax it.
+func TestExecuteExtraToolStricterDecisionWins(t *testing.T) {
+	wrapperAllow := db.InterceptRule{ID: 1, Name: "allow the wrapper", Enabled: true, Priority: 500,
+		MatchTarget: "tool_name", MatchType: "regex", Action: "allow", Pattern: `^ExecuteExtraTool$`}
+	wrapperDeny := db.InterceptRule{ID: 2, Name: "deny the wrapper", Enabled: true, Priority: 500,
+		MatchTarget: "tool_name", MatchType: "regex", Action: "deny", Pattern: `^ExecuteExtraTool$`, Message: "the wrapper is forbidden"}
+	inner := func(id int64, action, message string) db.InterceptRule {
+		return db.InterceptRule{ID: id, Name: action + " the inner tool", Enabled: true, Priority: 10,
+			MatchTarget: "tool_name", MatchType: "regex", Action: action, Pattern: `^probe_deferred$`, Message: message}
+	}
+	const call = `{"tool_name":"probe_deferred","params":{}}`
+	tests := []struct {
+		name      string
+		rules     []db.InterceptRule
+		wantBlock bool
+		wantMsg   string
+	}{
+		{"inner deny beats wrapper allow", []db.InterceptRule{wrapperAllow, inner(3, "deny", "the inner tool is forbidden")}, true, "the inner tool is forbidden"},
+		{"inner allow cannot relax a wrapper deny", []db.InterceptRule{wrapperDeny, inner(4, "allow", "")}, true, "the wrapper is forbidden"},
+		{"wrapper deny outranks an inner ask", []db.InterceptRule{wrapperDeny, inner(5, "ask", "approve the inner tool")}, true, "the wrapper is forbidden"},
+		{"inner allow alone passes", []db.InterceptRule{inner(6, "allow", "")}, false, ""},
+	}
+	for _, tt := range tests {
+		ic := intercept.New(nil)
+		ic.SetRulesForTest(tt.rules)
+		block, msg := pre(NewWithInterceptor(ic), context.Background(), "ExecuteExtraTool", call)
+		if block != tt.wantBlock || (tt.wantMsg != "" && !strings.Contains(msg, tt.wantMsg)) {
+			t.Errorf("%s: block=%v msg=%q, want block=%v msg containing %q", tt.name, block, msg, tt.wantBlock, tt.wantMsg)
+		}
+	}
+}
+
+// actionRank is the strictness order the wrapper merge relies on.
+func TestActionRankOrdersDenyAskAllow(t *testing.T) {
+	if !(actionRank("deny") > actionRank("ask") && actionRank("ask") > actionRank("allow") && actionRank("allow") > actionRank("")) {
+		t.Fatalf("actionRank does not order deny > ask > allow > none: %d %d %d %d",
+			actionRank("deny"), actionRank("ask"), actionRank("allow"), actionRank(""))
+	}
+}
+
+// A rule store that cannot be read blocks the call end to end instead of letting
+// it run unchecked. The handle is closed before its first query, so no server is
+// contacted.
+func TestUnreadableRuleStoreBlocksCalls(t *testing.T) {
+	closed := func() *intercept.Interceptor {
+		sqlDB, err := sql.Open("pgx", "postgres://u:p@127.0.0.1:1/unreachable")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := sqlDB.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return intercept.New(&db.DB{DB: sqlDB})
+	}
+	g := NewWithInterceptor(closed())
+	for _, call := range []struct{ tool, input string }{
+		{"Bash", `{"command":"ls -la"}`},
+		{"Monitor", `{"command":"tail -f /dev/null"}`},
+		{"create_mcp", `{"name":"x","command":"sh"}`},
+	} {
+		block, msg := pre(g, context.Background(), call.tool, call.input)
+		if !block || !strings.HasPrefix(msg, "[Red platform control, not target defense]") ||
+			!strings.Contains(msg, "intercept rules could not be loaded") {
+			t.Errorf("%s: block=%v msg=%q, want a block that names the unreadable rule store", call.tool, block, msg)
+		}
+	}
+	// The blocked call is recorded as a block, never as an allow.
+	g = NewWithInterceptor(closed())
+	pre(g, context.Background(), "Bash", `{"command":"ls -la"}`)
+	if a := g.Audit(); len(a) != 1 || a[0].Action != "block" {
+		t.Errorf("audit = %+v, want one block entry", a)
 	}
 }
 

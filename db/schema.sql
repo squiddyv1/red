@@ -1333,8 +1333,8 @@ CREATE INDEX IF NOT EXISTS idx_task_intercept_task ON task_intercept_rules(task_
 -- Backfills old databases (an earlier revision created this table without the action column): add the column (with IF NOT EXISTS).
 -- Per-task test accounts (#3): user-declared (e.g. a program-provided alias
 -- account) or agent-registered and recorded so they are not forgotten. Passwords
--- are local-only, same trust domain as captured traffic evidence; the UI masks
--- them by default.
+-- are encrypted at rest by db/secrets.go (AAD task_credentials.password); the
+-- HTTP API masks them and the agent tools read the decrypted value.
 CREATE TABLE IF NOT EXISTS task_credentials (
     id         BIGSERIAL PRIMARY KEY,
     task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -1375,7 +1375,7 @@ CREATE TABLE IF NOT EXISTS notification_channels (
     -- dingtalk DingTalk / feishu Feishu (Lark) / wecom WeCom (WeChat Work) / webhook generic / telegram / email
     kind         TEXT NOT NULL,
     enabled      BOOLEAN NOT NULL DEFAULT true,
-    -- Credentials (stored in plaintext, masked when echoed to the UI; see maskChannelSecrets on the server side).
+    -- Credentials (encrypted at rest by db/secrets.go, masked when echoed to the UI; see notify.PrepareConfigUpdate).
     -- The six channel kinds differ wildly in fields, so one JSONB column + strict per-kind validation on the Go
     -- side avoids a pile of NULL columns per channel:
     --   dingtalk {webhook,secret}

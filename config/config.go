@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -50,6 +51,21 @@ func BaseDir() string {
 	dir := filepath.Dir(exe)
 	if isGoRunDir(dir) {
 		return "." // throwaway `go run` binary → use CWD
+	}
+	return dir
+}
+
+// KeyDir is the directory that holds the server's key material: jwt.key and
+// secret.key. ARTEX_JWT_KEY_DIR names it (the Docker image points it at the
+// /app/keys volume); otherwise it is BaseDir(). Never the browsable data dir,
+// which the workspace file API can read.
+func KeyDir() string {
+	dir := strings.TrimSpace(os.Getenv("ARTEX_JWT_KEY_DIR"))
+	if dir == "" {
+		dir = BaseDir()
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
 	}
 	return dir
 }
@@ -196,16 +212,90 @@ func (d Database) buildDSN() string {
 	return u.String()
 }
 
-// String is a redacted view of the resolved DSN (password masked) for logging.
+var libpqPassword = regexp.MustCompile(`(?i)\bpassword\s*=\s*`)
+
+// redactKeywordPasswords consumes escaped characters as part of the password,
+// including escaped whitespace and quotes. An unterminated quoted value consumes
+// the rest of the input: malformed configuration must not reveal its secret.
+func redactKeywordPasswords(dsn string) string {
+	var out strings.Builder
+	for {
+		loc := libpqPassword.FindStringIndex(dsn)
+		if loc == nil {
+			out.WriteString(dsn)
+			return out.String()
+		}
+		out.WriteString(dsn[:loc[0]])
+		out.WriteString("password=****")
+		i := loc[1]
+		var quote byte
+		if i < len(dsn) && (dsn[i] == '\'' || dsn[i] == '"') {
+			quote = dsn[i]
+			i++
+		}
+		for i < len(dsn) {
+			c := dsn[i]
+			if c == '\\' {
+				i++
+				if i < len(dsn) {
+					i++
+				}
+				continue
+			}
+			if quote != 0 {
+				i++
+				if c == quote {
+					break
+				}
+			} else {
+				if strings.ContainsRune(" \t\r\n\v\f", rune(c)) {
+					break
+				}
+				i++
+			}
+		}
+		dsn = dsn[i:]
+	}
+}
+
+// Redact is a log-safe view of a PostgreSQL DSN. It masks URL userinfo
+// passwords, `?password=` query values, and libpq `password=` keywords.
+// Unrecognised input still runs the userinfo and keyword masks so a parse
+// failure cannot print the secret.
 func Redact(dsn string) string {
-	u, err := url.Parse(dsn)
-	if err != nil {
+	if dsn == "" {
 		return dsn
 	}
-	if u.User != nil {
-		if _, hasPw := u.User.Password(); hasPw {
-			u.User = url.UserPassword(u.User.Username(), "****")
+	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+		if u.Opaque != "" {
+			return u.Scheme + ":[redacted]"
+		}
+		if u.User != nil {
+			if _, hasPw := u.User.Password(); hasPw {
+				u.User = url.UserPassword(u.User.Username(), "****")
+			}
+		}
+		q := u.Query()
+		if q.Has("password") {
+			q.Set("password", "****")
+			u.RawQuery = q.Encode()
+		}
+		return u.String()
+	}
+	// A URL whose password has an unencoded # / ? or % does not parse; its
+	// password still runs from the first : after the scheme to the last @.
+	if i := strings.Index(dsn, "://"); i >= 0 {
+		if at := strings.LastIndex(dsn, "@"); at > i {
+			if c := strings.Index(dsn[i+3:at], ":"); c >= 0 {
+				dsn = dsn[:i+3+c+1] + "****" + dsn[at:]
+			}
 		}
 	}
-	return fmt.Sprintf("%s", u.String())
+	lower := strings.ToLower(strings.TrimSpace(dsn))
+	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") {
+		// Fail closed: a malformed URL (e.g. raw '%' in password or bad port) may
+		// carry user:pass@ that keyword=value redaction will not match.
+		return "postgres://[redacted]"
+	}
+	return redactKeywordPasswords(dsn)
 }

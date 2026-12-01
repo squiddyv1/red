@@ -15,6 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import { api } from "@/lib/api";
 import { CHAT_SEND_MODE_OPTIONS, type ChatSendMode, setChatSendMode, useChatSendMode } from "@/lib/chat-send-mode";
 import type { Settings } from "@/lib/types";
+import { isMaskedSecret } from "@/lib/utils";
 
 export default function SystemSettingsPage() {
   const [trafficCapture, setTrafficCapture] = React.useState(false);
@@ -354,8 +355,12 @@ export default function SystemSettingsPage() {
               <Input
                 id="global-proxy"
                 autoComplete="off"
-                placeholder="socks5://user:pass@host:1080 or http://host:port (empty = direct)"
-                value={globalProxyInput}
+                placeholder={
+                  isMaskedSecret(globalProxyInput)
+                    ? "Stored · leave empty and Save to keep it, or type a new proxy"
+                    : "socks5://user:pass@host:1080 or http://host:port (empty = direct)"
+                }
+                value={isMaskedSecret(globalProxyInput) ? "" : globalProxyInput}
                 disabled={!loaded || savingGlobalProxy}
                 onChange={(e) => setGlobalProxyInput(e.target.value)}
               />
@@ -364,7 +369,7 @@ export default function SystemSettingsPage() {
               </Button>
             </div>
             <p className="text-muted-foreground text-xs">
-              {globalProxyInput.trim()
+              {globalProxyInput.trim() || isMaskedSecret(globalProxyInput)
                 ? "Configured · all target traffic egresses through this proxy"
                 : "Not configured · target traffic egresses directly"}
             </p>
@@ -603,8 +608,12 @@ export default function SystemSettingsPage() {
                   <Input
                     id="ws-proxy"
                     autoComplete="off"
-                    placeholder="http://host:port or socks5://host:port (empty = direct)"
-                    value={proxyInput}
+                    placeholder={
+                      isMaskedSecret(proxyInput)
+                        ? "Stored · leave empty and Save to keep it, or type a new proxy"
+                        : "http://host:port or socks5://host:port (empty = direct)"
+                    }
+                    value={isMaskedSecret(proxyInput) ? "" : proxyInput}
                     disabled={!loaded || savingProxy}
                     onChange={(e) => setProxyInput(e.target.value)}
                   />
