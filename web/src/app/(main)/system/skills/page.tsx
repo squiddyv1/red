@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -250,8 +251,8 @@ function SkillsOverview({
   if (skills.length === 0) {
     return (
       <div className="flex h-full items-center justify-center">
-        <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-[12px] border border-border border-dashed px-6 py-10 text-center">
-          <span className="flex size-9 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+        <div className="flex w-full max-w-sm flex-col items-center gap-3 rounded-[20px] bg-muted/40 px-6 py-10 text-center">
+          <span className="flex size-9 items-center justify-center rounded-full bg-background text-muted-foreground">
             <FolderIcon className="size-4" />
           </span>
           <p className="text-[13px] text-muted-foreground">
@@ -277,14 +278,14 @@ function SkillsOverview({
     {
       label: "Missed calls",
       value: agg.missingCalls,
-      hint: missing.length > 0 ? `${missing.length} missing skills` : "none",
+      hint: missing.length > 0 ? `${missing.length} missing ${missing.length === 1 ? "skill" : "skills"}` : "none",
     },
   ];
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-6">
       <div className="space-y-1">
-        <h2 className="font-medium text-base tracking-tight">Skill library overview</h2>
+        <h2 className="text-base font-medium">Skill library overview</h2>
         <p className="text-[13px] text-muted-foreground">
           Select a skill on the left to view details and call history, or get a quick picture of overall usage here.
         </p>
@@ -293,9 +294,9 @@ function SkillsOverview({
       {/* stat cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {stats.map((s) => (
-          <div key={s.label} className="rounded-[10px] border border-border p-3">
-            <p className="font-medium text-xl tabular-nums">{s.value}</p>
-            <p className="font-medium text-[11px] text-muted-foreground">{s.label}</p>
+          <div key={s.label} className="rounded-2xl bg-muted/40 p-4">
+            <p className="text-2xl leading-none font-medium tabular-nums">{s.value}</p>
+            <p className="mt-1 text-[11px] font-medium text-muted-foreground">{s.label}</p>
             {s.hint && <p className="mt-0.5 text-[11px] text-muted-foreground">{s.hint}</p>}
           </div>
         ))}
@@ -303,9 +304,9 @@ function SkillsOverview({
 
       {/* call ranking */}
       <div className="space-y-2">
-        <p className="label-caps">Call ranking</p>
+        <p className="text-xs font-medium text-muted-foreground">Call ranking</p>
         {agg.ranked.length === 0 ? (
-          <p className="rounded-[10px] border border-border border-dashed px-4 py-6 text-center text-[13px] text-muted-foreground">
+          <p className="rounded-2xl bg-muted/40 px-4 py-6 text-center text-[13px] text-muted-foreground">
             No skill call records yet.
           </p>
         ) : (
@@ -338,7 +339,7 @@ function SkillsOverview({
       <div className="grid gap-6 sm:grid-cols-2">
         {/* recent calls */}
         <div className="space-y-2">
-          <p className="label-caps">Recent calls</p>
+          <p className="text-xs font-medium text-muted-foreground">Recent calls</p>
           {agg.recent.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">No records yet.</p>
           ) : (
@@ -353,7 +354,7 @@ function SkillsOverview({
                   <span className="min-w-0 flex-1 truncate font-mono text-xs" title={s.name}>
                     {s.name}
                   </span>
-                  <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
                     {fmtTime(s.last_used)}
                   </span>
                 </button>
@@ -364,11 +365,9 @@ function SkillsOverview({
 
         {/* unused (candidates for cleanup / exposure) */}
         <div className="space-y-2">
-          <p className="label-caps">
+          <p className="text-xs font-medium text-muted-foreground">
             Unused skills
-            {agg.neverUsed.length > 0 && (
-              <span className="ml-1 font-normal normal-case tracking-normal"> ({agg.neverUsed.length})</span>
-            )}
+            {agg.neverUsed.length > 0 && <span className="ml-1 font-normal"> ({agg.neverUsed.length})</span>}
           </p>
           {agg.neverUsed.length === 0 ? (
             <p className="text-[13px] text-muted-foreground">All skills have been called.</p>
@@ -878,7 +877,7 @@ export default function SkillsPage() {
     return (
       <div key="__inline_create__" className="flex items-center gap-1 py-0.5 pr-2" style={{ paddingLeft: indent }}>
         {creating?.kind === "dir" ? (
-          <FolderIcon className="size-3.5 shrink-0 text-ochre" />
+          <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
         ) : (
           <FileTextIcon className="size-3.5 shrink-0 text-muted-foreground" />
         )}
@@ -931,9 +930,9 @@ export default function SkillsPage() {
             >
               <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
               {open ? (
-                <FolderOpenIcon className="size-3.5 shrink-0 text-ochre" />
+                <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
-                <FolderIcon className="size-3.5 shrink-0 text-ochre" />
+                <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
               )}
               <span className="min-w-0 flex-1 truncate" title={node.path}>
                 {node.name}
@@ -998,7 +997,7 @@ export default function SkillsPage() {
           tabIndex={0}
           className={cn(
             "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg pr-1 text-sm transition-colors",
-            isSelected ? "bg-primary/8 text-primary" : "hover:bg-muted/50",
+            isSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
           )}
           style={{ paddingLeft: baseIndent + 16 }}
           onClick={() => setSelected({ skill, path: node.path })}
@@ -1010,14 +1009,16 @@ export default function SkillsPage() {
             }
           }}
         >
-          <FileTextIcon className={cn("size-3.5 shrink-0", isSelected ? "text-primary/70" : "text-muted-foreground")} />
+          <FileTextIcon
+            className={cn("size-3.5 shrink-0", isSelected ? "text-accent-foreground/70" : "text-muted-foreground")}
+          />
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>
             {node.name}
           </span>
           <span
             className={cn(
               "absolute inset-y-0 right-1 hidden items-center rounded-md pl-1 group-hover:flex",
-              isSelected ? "bg-primary/8" : "bg-muted/70",
+              isSelected ? "bg-accent" : "bg-muted/70",
             )}
           >
             <Button
@@ -1042,45 +1043,48 @@ export default function SkillsPage() {
 
   return (
     <div data-content-padding="false" className="flex flex-1 flex-col overflow-hidden">
-      <div className="flex items-center gap-3 border-border border-b px-5 py-4 lg:px-6">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="label-caps">System</span>
-          <h1 className="font-medium text-xl leading-tight tracking-tight">Skill</h1>
-          <p className="text-muted-foreground text-xs">
-            Skill library · agentskills.io spec · visibility granted per agent
-          </p>
-        </div>
-        {/* Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add. */}
-        {missing.length > 0 && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button size="sm" variant="outline" className="ml-auto shrink-0">
-                <AlertTriangleIcon className="size-3.5 text-ochre-strong" />
-                {missing.length} missed calls
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80">
-              <p className="mb-2 text-muted-foreground text-xs">
-                Skills agents invoke by name that do not exist in the library. Sorted by invocation count.
-              </p>
-              <div className="space-y-1">
-                {missing.map((m) => (
-                  <div key={m.skill} className="flex items-center gap-2 text-sm">
-                    <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
-                      {m.skill}
-                    </code>
-                    <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{m.calls} calls</span>
-                    <span className="shrink-0 text-muted-foreground text-xs">{fmtTime(m.last_used)}</span>
+      <div className="px-4 py-4 lg:px-6">
+        <PageHeader
+          title="Skills"
+          subtitle="Skill library · agentskills.io spec · visibility granted per agent"
+          actions={
+            // Gap list: skills agents invoke by name but missing from the library — direct evidence of what to add.
+            missing.length > 0 && (
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button size="sm" variant="outline" className="shrink-0">
+                    <AlertTriangleIcon className="size-3.5 text-ochre-strong" />
+                    <span className="tabular-nums">
+                      {missing.length} missed {missing.length === 1 ? "call" : "calls"}
+                    </span>
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent align="end" className="w-80">
+                  <p className="mb-2 text-muted-foreground text-xs">
+                    Skills agents invoke by name that do not exist in the library. Sorted by invocation count.
+                  </p>
+                  <div className="space-y-1">
+                    {missing.map((m) => (
+                      <div key={m.skill} className="flex items-center gap-2 text-sm">
+                        <code className="min-w-0 flex-1 truncate font-mono text-xs" title={m.skill}>
+                          {m.skill}
+                        </code>
+                        <span className="shrink-0 text-muted-foreground text-xs tabular-nums">{m.calls} calls</span>
+                        <span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
+                          {fmtTime(m.last_used)}
+                        </span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-        )}
+                </PopoverContent>
+              </Popover>
+            )
+          }
+        />
       </div>
-      <div className="flex flex-1 gap-5 overflow-hidden px-5 py-4">
+      <div className="flex flex-1 flex-col gap-4 overflow-y-auto px-4 py-4 lg:flex-row lg:gap-5 lg:overflow-hidden lg:px-5">
         {/* ── left file tree ── */}
-        <div className="flex w-64 shrink-0 flex-col overflow-hidden rounded-[12px] border border-border bg-card">
+        <div className="flex max-h-[45vh] w-full shrink-0 flex-col overflow-hidden rounded-[20px] bg-card lg:max-h-none lg:w-64">
           <div className="flex flex-col gap-2 border-border border-b p-3">
             <Button size="sm" variant="outline" className="w-full" onClick={() => setNewOpen(true)}>
               <PlusIcon className="size-3.5" />
@@ -1112,7 +1116,7 @@ export default function SkillsPage() {
           {/* Radix viewport wraps children in a display:table div that grows with
               content — force it to block so long names truncate instead of
               widening the rows past the sidebar. */}
-          <ScrollArea className="[&>[data-slot=scroll-area-viewport]>div]:!block flex-1">
+          <ScrollArea className="[&>[data-slot=scroll-area-viewport]>div]:!block min-h-0 flex-1">
             <div className="p-1.5">
               {skills.map((s) => {
                 const isOpen = expanded.has(s.name);
@@ -1127,7 +1131,7 @@ export default function SkillsPage() {
                       tabIndex={0}
                       className={cn(
                         "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg px-2 text-sm transition-colors",
-                        isSkillSelected ? "bg-primary/8 text-primary" : "hover:bg-muted/50",
+                        isSkillSelected ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
                       )}
                       onClick={() => {
                         toggleExpanded(s.name);
@@ -1143,15 +1147,15 @@ export default function SkillsPage() {
                       }}
                     >
                       {isSkillSelected && (
-                        <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary" />
+                        <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-accent-foreground" />
                       )}
                       <ChevronRightIcon
                         className={cn("size-3.5 shrink-0 transition-transform", isOpen && "rotate-90")}
                       />
                       {isOpen ? (
-                        <FolderOpenIcon className="size-3.5 shrink-0 text-steel" />
+                        <FolderOpenIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       ) : (
-                        <FolderIcon className="size-3.5 shrink-0 text-steel" />
+                        <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" />
                       )}
                       <span className="min-w-0 flex-1 truncate font-medium" title={s.name}>
                         {s.name}
@@ -1167,7 +1171,7 @@ export default function SkillsPage() {
                       <span
                         className={cn(
                           "absolute inset-y-0 right-1 hidden items-center gap-0.5 rounded-md pl-1 group-hover:flex",
-                          isSkillSelected ? "bg-primary/8" : "bg-muted/70",
+                          isSkillSelected ? "bg-accent" : "bg-muted/70",
                         )}
                       >
                         <Button
@@ -1237,7 +1241,7 @@ export default function SkillsPage() {
         </div>
 
         {/* ── right panel ── */}
-        <div className="flex flex-1 flex-col overflow-auto rounded-[12px] border border-border bg-card p-5">
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto rounded-[20px] bg-card p-4 lg:p-5">
           {!selected && (
             <SkillsOverview
               skills={skills}
@@ -1276,18 +1280,21 @@ export default function SkillsPage() {
               <div className="flex flex-col gap-6 lg:flex-row-reverse lg:items-start">
                 {/* ── right: call stats ── */}
                 <div className="space-y-2 lg:w-80 lg:shrink-0">
-                  <p className="label-caps">Call stats</p>
-                  <div className="grid grid-cols-3 gap-2">
-                    <div className="rounded-[10px] border border-border p-3">
-                      <p className="font-medium text-lg tabular-nums">{selectedSkill.calls}</p>
+                  <p className="text-xs font-medium text-muted-foreground">Call stats</p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="rounded-2xl bg-muted/40 p-3">
+                      <p className="text-lg font-medium tabular-nums">{selectedSkill.calls}</p>
                       <p className="text-[11px] text-muted-foreground">Total calls</p>
                     </div>
-                    <div className="rounded-[10px] border border-border p-3">
-                      <p className="font-medium text-lg tabular-nums">{selectedSkill.tasks}</p>
+                    <div className="rounded-2xl bg-muted/40 p-3">
+                      <p className="text-lg font-medium tabular-nums">{selectedSkill.tasks}</p>
                       <p className="text-[11px] text-muted-foreground">Tasks covered</p>
                     </div>
-                    <div className="rounded-[10px] border border-border p-3">
-                      <p className="truncate font-medium text-[13px]" title={fmtTime(selectedSkill.last_used)}>
+                    <div className="col-span-2 rounded-2xl bg-muted/40 p-3">
+                      <p
+                        className="truncate font-mono text-[13px] tabular-nums"
+                        title={fmtTime(selectedSkill.last_used)}
+                      >
                         {fmtTime(selectedSkill.last_used)}
                       </p>
                       <p className="text-[11px] text-muted-foreground">Last called</p>
@@ -1297,7 +1304,7 @@ export default function SkillsPage() {
                     <div className="flex flex-wrap items-center gap-1">
                       <span className="text-[11px] text-muted-foreground">Called by:</span>
                       {selectedSkill.usage_agents.map((k) => (
-                        <Badge key={k} variant="secondary" className="font-normal text-[11px]">
+                        <Badge key={k} variant="outline" className="font-mono font-normal">
                           {k}
                         </Badge>
                       ))}
@@ -1306,8 +1313,8 @@ export default function SkillsPage() {
                   {usageLoading ? (
                     <p className="text-[13px] text-muted-foreground">Loading call details…</p>
                   ) : usageCalls.length > 0 ? (
-                    <div className="rounded-[10px] border border-border">
-                      <div className="border-border border-b px-3 py-2 text-[11px] text-muted-foreground uppercase tracking-wide">
+                    <div className="rounded-2xl bg-muted/40">
+                      <div className="border-border border-b px-3 py-2 text-[11px] font-medium text-muted-foreground">
                         Last {usageCalls.length} calls
                       </div>
                       <div className="max-h-56 overflow-y-auto">
@@ -1316,11 +1323,11 @@ export default function SkillsPage() {
                             key={`${c.ts}-${i}`}
                             className="flex items-center gap-2 border-border border-b px-3 py-1.5 text-[11px] last:border-b-0"
                           >
-                            <span className="text-muted-foreground tabular-nums">{fmtTime(c.ts)}</span>
-                            <Badge variant="outline" className="font-normal text-[11px]">
+                            <span className="font-mono text-muted-foreground tabular-nums">{fmtTime(c.ts)}</span>
+                            <Badge variant="outline" className="font-mono font-normal">
                               {c.agent_key || "—"}
                             </Badge>
-                            <span className="ml-auto text-muted-foreground">
+                            <span className="ml-auto text-muted-foreground tabular-nums">
                               {c.task_id > 0 ? `Task #${c.task_id}` : c.session_id ? "Chat session" : "—"}
                             </span>
                           </div>
@@ -1336,7 +1343,7 @@ export default function SkillsPage() {
                 <div className="space-y-6 lg:min-w-0 lg:flex-1">
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-baseline gap-1.5">
-                      <p className="label-caps">Linked MCP</p>
+                      <p className="text-xs font-medium text-muted-foreground">Linked MCP</p>
                       <span className="text-[11px] text-muted-foreground">
                         (tools are disclosed/unlocked only when the skill loads)
                       </span>
@@ -1366,7 +1373,7 @@ export default function SkillsPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <p className="label-caps">Visibility (granted per agent)</p>
+                    <p className="text-xs font-medium text-muted-foreground">Visibility (granted per agent)</p>
                     <div className="space-y-2">
                       {agents.map((a) => (
                         <label
@@ -1446,8 +1453,8 @@ export default function SkillsPage() {
               onClick={() => importRef.current?.click()}
               aria-label="Choose a skill file to import"
               className={cn(
-                "flex w-full flex-col items-center justify-center gap-1.5 rounded-[12px] border border-dashed px-4 py-7 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
-                importDragging ? "border-primary bg-primary/8" : "border-border bg-muted/20 hover:bg-muted/40",
+                "flex w-full flex-col items-center justify-center gap-1.5 rounded-[20px] border border-dashed px-4 py-7 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                importDragging ? "border-primary bg-accent" : "border-border bg-muted/20 hover:bg-muted/40",
               )}
             >
               <span
@@ -1465,7 +1472,7 @@ export default function SkillsPage() {
             </button>
 
             {importFile && (
-              <div className="rounded-[12px] border border-border bg-card p-3">
+              <div className="rounded-2xl bg-muted/40 p-3">
                 <div className="flex items-start gap-2">
                   <FileTextIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
@@ -1535,7 +1542,7 @@ export default function SkillsPage() {
             )}
 
             {importFile && (importKind === "zip" || importExists || importConflict) && (
-              <div className="rounded-[12px] border border-border p-3">
+              <div className="rounded-2xl bg-muted/40 p-3">
                 <label htmlFor="import-overwrite" className="flex cursor-pointer items-start gap-2">
                   <Checkbox
                     id="import-overwrite"
@@ -1563,7 +1570,7 @@ export default function SkillsPage() {
             {importError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-[12px] border border-destructive/30 bg-destructive/5 px-3 py-2 text-[12px] text-destructive leading-relaxed"
+                className="flex items-start gap-2 rounded-2xl bg-accent px-3 py-2 text-[12px] text-accent-foreground leading-relaxed"
               >
                 <AlertTriangleIcon className="mt-0.5 size-3.5 shrink-0" />
                 <span>{importError}</span>

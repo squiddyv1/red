@@ -29,7 +29,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
@@ -87,8 +86,6 @@ export function fmtTime(ts: string) {
   });
 }
 
-const COLUMN_COUNT = 9;
-
 interface FindingsTableProps {
   items: Finding[];
   selectedIds: Set<string>;
@@ -109,6 +106,8 @@ interface FindingsTableProps {
   onDelete: (finding: Finding) => void;
   /** The select-all checkbox's accessibility label; the flat and grouped views word it differently. */
   selectAllLabel?: string;
+  /** Asset view: the tree already carries the context, so drop the task column and compact the actions. */
+  dense?: boolean;
 }
 
 // FindingsTable is the findings list's table body; the flat view and the grouped-by-task view share the same row rendering
@@ -131,7 +130,9 @@ export function FindingsTable({
   onDeepen,
   onDelete,
   selectAllLabel = "Select all on this page",
+  dense = false,
 }: FindingsTableProps) {
+  const columnCount = dense ? 8 : 9;
   const selectableIds = items.map((finding) => finding.finding_id).filter((id): id is string => Boolean(id));
   const selectedCount = selectableIds.filter((id) => selectedIds.has(id)).length;
   let headerChecked: boolean | "indeterminate" = false;
@@ -143,7 +144,7 @@ export function FindingsTable({
 
   return (
     /* Fixed column widths keep expanded content from stretching the table; narrow screens scroll horizontally inside the table only. */
-    <Table className="min-w-[60rem] table-fixed">
+    <Table className={cn("table-fixed", dense ? "min-w-[46rem]" : "min-w-[60rem]")}>
       <TableHeader>
         <TableRow>
           <TableHead className="w-8">
@@ -156,11 +157,11 @@ export function FindingsTable({
           <TableHead className="w-8" />
           <TableHead className="w-20">Severity</TableHead>
           <TableHead>Vulnerability</TableHead>
-          <TableHead className="w-44">Asset</TableHead>
-          <TableHead className="w-28">Status</TableHead>
-          <TableHead className="w-32">Task</TableHead>
-          <TableHead className="w-24">Time</TableHead>
-          <TableHead className="w-48">Actions</TableHead>
+          <TableHead className={dense ? "w-36" : "w-44"}>Asset</TableHead>
+          <TableHead className={dense ? "w-24" : "w-28"}>Status</TableHead>
+          {!dense && <TableHead className="w-32">Task</TableHead>}
+          <TableHead className={dense ? "w-20" : "w-24"}>Time</TableHead>
+          <TableHead className={dense ? "w-24" : "w-48"}>Actions</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -214,9 +215,10 @@ export function FindingsTable({
                       <span className="truncate font-medium">{f.name || f.vulnclass || "Uncategorized"}</span>
                     )}
                     <span className="truncate text-xs text-muted-foreground">{f.summary}</span>
-                    <Badge variant="outline" className="text-[11px] text-muted-foreground">
-                      Traffic evidence: {f.traffic_count ?? 0}
-                    </Badge>
+                    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground tabular-nums">
+                      <ShieldAlertIcon className="size-3" aria-hidden="true" />
+                      {f.traffic_count ?? 0} evidence
+                    </span>
                   </div>
                 </TableCell>
                 <TableCell>
@@ -225,7 +227,7 @@ export function FindingsTable({
                       {f.assets.slice(0, 3).map((a) => (
                         <code
                           key={a.id}
-                          className="max-w-full truncate rounded bg-muted px-1.5 py-0.5 font-mono text-xs"
+                          className="max-w-full truncate rounded-full bg-muted px-2 py-0.5 font-mono text-xs"
                           title={`${a.type} · ${a.label}`}
                         >
                           {a.label}
@@ -242,7 +244,10 @@ export function FindingsTable({
                 <TableCell onClick={(e) => e.stopPropagation()}>
                   {f.finding_id ? (
                     <Select value={f.status} onValueChange={(v) => onStatusChange(f, v as FindingStatus)}>
-                      <SelectTrigger size="sm" className="h-7 w-full border-none px-1 shadow-none focus-visible:ring-0">
+                      <SelectTrigger
+                        size="sm"
+                        className="h-6 w-fit gap-1 rounded-full bg-transparent px-0 shadow-none hover:bg-transparent focus-visible:ring-2 [&_svg]:size-3"
+                      >
                         <StatusBadge domain="finding" value={f.status} dot />
                       </SelectTrigger>
                       <SelectContent position="popper" align="end">
@@ -257,22 +262,24 @@ export function FindingsTable({
                     <StatusBadge domain="finding" value={f.status} dot />
                   )}
                 </TableCell>
-                <TableCell>
-                  {f.task_id ? (
-                    <Link
-                      href={`/function/tasks/detail?id=${f.task_id}`}
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex max-w-full items-center gap-1 text-primary hover:underline"
-                      title={f.task_description}
-                    >
-                      <span className="truncate">{f.task_description}</span>
-                      <ArrowUpRightIcon className="size-3 shrink-0" />
-                    </Link>
-                  ) : (
-                    <span className="text-muted-foreground">—</span>
-                  )}
-                </TableCell>
-                <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(f.ts)}</TableCell>
+                {!dense && (
+                  <TableCell>
+                    {f.task_id ? (
+                      <Link
+                        href={`/function/tasks/detail?id=${f.task_id}`}
+                        onClick={(e) => e.stopPropagation()}
+                        className="text-primary inline-flex max-w-full items-center gap-1 hover:underline"
+                        title={f.task_description}
+                      >
+                        <span className="truncate">{f.task_description}</span>
+                        <ArrowUpRightIcon className="size-3 shrink-0" />
+                      </Link>
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </TableCell>
+                )}
+                <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">{fmtTime(f.ts)}</TableCell>
                 <TableCell onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center gap-1">
                     {retest ? (
@@ -285,19 +292,28 @@ export function FindingsTable({
                     ) : null}
                     {!retest && f.finding_id && !f.inherited ? (
                       <Button
-                        size="sm"
+                        size={dense ? "icon" : "sm"}
                         variant="ghost"
+                        className={dense ? "size-7" : undefined}
                         onClick={() => onRetest(f)}
                         title="Retest this vulnerability in a separate conversation"
+                        aria-label="Retest this vulnerability"
                       >
-                        <RotateCcwIcon data-icon="inline-start" />
-                        Retest
+                        <RotateCcwIcon data-icon={dense ? undefined : "inline-start"} />
+                        {!dense && "Retest"}
                       </Button>
                     ) : null}
                     {f.finding_id && f.task_id && (
-                      <Button size="sm" variant="ghost" onClick={() => onDeepen(f)}>
-                        <FlaskConicalIcon data-icon="inline-start" />
-                        Deepen
+                      <Button
+                        size={dense ? "icon" : "sm"}
+                        variant="ghost"
+                        className={dense ? "size-7" : undefined}
+                        onClick={() => onDeepen(f)}
+                        title="Deepen exploitation"
+                        aria-label="Deepen exploitation"
+                      >
+                        <FlaskConicalIcon data-icon={dense ? undefined : "inline-start"} />
+                        {!dense && "Deepen"}
                       </Button>
                     )}
                     {f.finding_id && (
@@ -338,11 +354,11 @@ export function FindingsTable({
                 <TableRow className="hover:bg-transparent">
                   {/* whitespace-normal overrides TableCell's default nowrap, otherwise the expanded area's text
                       is forced onto one line and overflows the cell. */}
-                  <TableCell colSpan={COLUMN_COUNT} className="bg-muted/30 whitespace-normal">
+                  <TableCell colSpan={columnCount} className="bg-muted/30 whitespace-normal">
                     <div className="flex flex-col gap-2 px-2 py-1">
                       {/* Inline edit: name/category/severity, editable and savable (standalone finding rows only). */}
                       {f.finding_id && edit && (
-                        <div className="flex flex-wrap items-end gap-3 rounded-md border bg-background px-3 py-2.5">
+                        <div className="flex flex-wrap items-end gap-3 rounded-xl bg-card px-3 py-2.5">
                           <div className="flex min-w-[12rem] flex-1 flex-col gap-1">
                             <Label className="text-xs text-muted-foreground">Vulnerability</Label>
                             <Input
@@ -436,7 +452,7 @@ export function FindingsTable({
                               // break-words inherits into paragraphs/lists; pre additionally gets
                               // whitespace-pre-wrap so code blocks wrap too — otherwise long code lines/URLs
                               // would stretch the colSpan cell and push the whole table into horizontal scrolling.
-                              <div className="min-w-0 break-words rounded-md border bg-background px-3 py-2 [&_pre]:whitespace-pre-wrap">
+                              <div className="min-w-0 break-words rounded-xl bg-card px-3 py-2 [&_pre]:whitespace-pre-wrap">
                                 <Markdown text={rep.text} />
                               </div>
                             );
@@ -452,7 +468,7 @@ export function FindingsTable({
         })}
         {items.length === 0 && (
           <TableRow>
-            <TableCell colSpan={COLUMN_COUNT} className="py-10 text-center">
+            <TableCell colSpan={columnCount} className="py-10 text-center">
               <div className="flex flex-col items-center gap-2 text-muted-foreground">
                 <SearchIcon className="size-4" aria-hidden="true" />
                 <span className="text-sm">No matching findings.</span>

@@ -5,6 +5,7 @@ import * as React from "react";
 import { PlusIcon, RefreshCwIcon, ServerIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -377,55 +378,46 @@ export default function MCPPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">MCP</h1>
-        <p className="text-muted-foreground text-sm">External MCP tool servers · visibility granted per agent</p>
-      </div>
+      <PageHeader
+        title="MCP"
+        subtitle="External MCP tool servers · visibility granted per agent"
+        actions={
+          <Button size="sm" onClick={openAdd}>
+            <PlusIcon /> Add MCP server
+          </Button>
+        }
+      />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <button
-          type="button"
-          onClick={openAdd}
-          className="text-foreground/70 border-foreground/70 hover:bg-muted/60 hover:shadow-sm flex min-h-[116px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed transition"
-        >
-          <PlusIcon className="size-6" />
-          <span className="text-sm">Add MCP</span>
-        </button>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+        {servers.length === 0 && (
+          <div className="col-span-full flex flex-col items-center gap-3 rounded-[20px] bg-muted/40 px-6 py-10 text-center">
+            <span className="flex size-9 items-center justify-center rounded-full bg-background text-muted-foreground">
+              <ServerIcon className="size-4" />
+            </span>
+            <p className="text-sm text-muted-foreground">No MCP servers yet. Add one to expose its tools to agents.</p>
+            <Button size="sm" variant="outline" onClick={openAdd}>
+              <PlusIcon /> Add MCP server
+            </Button>
+          </div>
+        )}
 
         {servers.map((s) => (
           <Card
             key={s.id}
             onClick={() => openEdit(s)}
-            className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
+            className="cursor-pointer gap-3 transition-colors hover:bg-muted/40"
           >
             <CardHeader>
               <div className="flex items-center gap-2">
                 <ServerIcon className="text-muted-foreground size-4 shrink-0" />
-                <CardTitle className="truncate text-base">{s.name}</CardTitle>
-                <Badge variant="outline" className="uppercase">
+                <CardTitle className="min-w-0 flex-1 truncate text-base">{s.name}</CardTitle>
+                <Badge variant="outline" className="font-mono font-normal">
                   {s.transport}
                 </Badge>
-                {s.last_connect_ok === false ? (
-                  <Badge
-                    variant="destructive"
-                    className="max-w-55 truncate font-normal"
-                    title={s.last_connect_err ?? "connect failed"}
-                  >
-                    down: {s.last_connect_err ? s.last_connect_err.slice(0, 60) : "connect failed"}
-                  </Badge>
-                ) : s.last_connect_ok === true ? (
-                  <Badge variant="secondary" className="font-normal">
-                    ok {s.last_connect_at ? new Date(s.last_connect_at).toLocaleTimeString() : ""}
-                  </Badge>
-                ) : (
-                  <Badge variant="outline" className="text-muted-foreground font-normal">
-                    not connected yet
-                  </Badge>
-                )}
                 {/* biome-ignore lint/a11y/noStaticElementInteractions: this wrapper only stops click/key propagation from the switch and delete controls; it has no interactive role of its own */}
                 <div
                   role="presentation"
-                  className="ml-auto flex items-center gap-2"
+                  className="flex shrink-0 items-center gap-1.5"
                   onClick={(e) => e.stopPropagation()}
                   onKeyDown={(e) => e.stopPropagation()}
                 >
@@ -437,9 +429,31 @@ export default function MCPPage() {
               </div>
             </CardHeader>
             <CardContent className="grid gap-3">
-              <p className="text-muted-foreground text-sm">
-                {s.tools && s.tools.length > 0 ? `${s.tools.length} tools` : "No tools discovered yet"}
-              </p>
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+                {s.last_connect_ok === false ? (
+                  <Badge
+                    variant="destructive"
+                    className="min-w-0 max-w-full truncate font-normal"
+                    title={s.last_connect_err ?? "connect failed"}
+                  >
+                    down: {s.last_connect_err ? s.last_connect_err.slice(0, 60) : "connect failed"}
+                  </Badge>
+                ) : s.last_connect_ok === true ? (
+                  <Badge variant="secondary" className="font-normal">
+                    ok{" "}
+                    <span className="font-mono tabular-nums">
+                      {s.last_connect_at ? new Date(s.last_connect_at).toLocaleTimeString() : ""}
+                    </span>
+                  </Badge>
+                ) : (
+                  <Badge variant="outline" className="text-muted-foreground font-normal">
+                    not connected yet
+                  </Badge>
+                )}
+                <span className="text-muted-foreground tabular-nums">
+                  {s.tools && s.tools.length > 0 ? `${s.tools.length} tools` : "No tools discovered yet"}
+                </span>
+              </div>
               {/* biome-ignore lint/a11y/noStaticElementInteractions: this wrapper only stops click/key propagation from the visibility checkboxes; it has no interactive role of its own */}
               <div
                 role="presentation"

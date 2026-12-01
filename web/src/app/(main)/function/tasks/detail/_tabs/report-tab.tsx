@@ -51,7 +51,7 @@ export function ReportTab({ taskId }: { taskId: string }) {
   if (loading) {
     content = (
       <div className="flex flex-col items-center justify-center gap-2 py-16 text-muted-foreground text-sm">
-        <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+        <span className="bg-muted text-muted-foreground flex size-8 items-center justify-center rounded-full">
           <FileTextIcon className="size-4" />
         </span>
         Loading…
@@ -59,14 +59,14 @@ export function ReportTab({ taskId }: { taskId: string }) {
     );
   } else if (report) {
     content = (
-      <div className="max-h-[60vh] overflow-auto rounded-lg border bg-muted/20 p-4">
+      <div className="bg-muted/40 max-h-[60vh] overflow-auto rounded-2xl p-4">
         <Markdown text={report} />
       </div>
     );
   } else {
     content = (
       <div className="flex flex-col items-center justify-center gap-2 py-16 text-muted-foreground text-sm">
-        <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+        <span className="bg-muted text-muted-foreground flex size-8 items-center justify-center rounded-full">
           <FileTextIcon className="size-4" />
         </span>
         No report yet
@@ -76,14 +76,14 @@ export function ReportTab({ taskId }: { taskId: string }) {
 
   return (
     <Card>
-      <CardHeader className="flex-row items-center justify-between">
-        <CardTitle className="flex items-center gap-2 text-sm">
-          <FileTextIcon className="size-4" /> Penetration test report (Markdown)
-        </CardTitle>
-        <div className="flex gap-2">
+      <CardHeader>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <CardTitle className="flex items-center gap-2">
+            <FileTextIcon className="size-4 text-muted-foreground" /> Penetration test report
+          </CardTitle>
           {report && (
             <Button size="sm" variant="outline" onClick={copy}>
-              {copied ? <CheckIcon /> : <CopyIcon />} Copy
+              {copied ? <CheckIcon /> : <CopyIcon />} Copy Markdown
             </Button>
           )}
         </div>

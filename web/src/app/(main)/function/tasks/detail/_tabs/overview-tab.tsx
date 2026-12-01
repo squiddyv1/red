@@ -494,7 +494,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <div className="flex flex-col gap-1.5">
               {goals.map((g) =>
                 editingGoalId === g.id ? (
-                  <div key={g.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
+                  <div key={g.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-1.5">
                     <Input
                       className="h-7 min-w-56 flex-1 text-sm"
                       value={editText}
@@ -537,11 +537,11 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     </Button>
                   </div>
                 ) : (
-                  <div key={g.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
+                  <div key={g.id} className="flex items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-1.5 text-sm">
                     <StatusBadge domain="goal" value={g.state} />
                     <span className="min-w-0 flex-1 break-words">{g.text}</span>
                     {g.vulnclass && (
-                      <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-xs">
+                      <span className="bg-muted text-muted-foreground shrink-0 rounded-full px-1.5 py-0.5 text-xs">
                         {g.vulnclass}
                       </span>
                     )}
@@ -623,7 +623,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <div className="flex flex-col gap-1.5">
               {constraints.map((c) =>
                 editingConId === c.id ? (
-                  <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
+                  <div key={c.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-1.5">
                     <NativeSelect
                       size="sm"
                       value={editConKind}
@@ -663,9 +663,9 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                     </Button>
                   </div>
                 ) : (
-                  <div key={c.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
+                  <div key={c.id} className="flex items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-1.5 text-sm">
                     <span
-                      className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
+                      className={`shrink-0 rounded-full px-1.5 py-0.5 text-xs ${
                         c.kind === "allow" ? "bg-sage/12 text-sage-strong" : "bg-destructive/10 text-destructive"
                       }`}
                     >
@@ -724,7 +724,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             {coverage.by_type.length > 0 && (
               <div className="flex flex-wrap gap-1.5 text-xs">
                 {coverage.by_type.map((b) => (
-                  <span key={b.type} className="bg-muted rounded px-1.5 py-0.5">
+                  <span key={b.type} className="bg-muted rounded-full px-1.5 py-0.5">
                     <span className="text-muted-foreground">{b.type}</span>{" "}
                     <span className="tabular-nums font-medium">
                       {b.tested}/{b.total}
@@ -869,8 +869,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           {scope.length > 0 ? (
             <div className="flex flex-col gap-1.5">
               {scope.map((row) => (
-                <div key={row.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
-                  <span className="bg-muted text-muted-foreground shrink-0 rounded px-1.5 py-0.5 text-xs">
+                <div key={row.id} className="flex items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-1.5 text-sm">
+                  <span className="bg-muted text-muted-foreground shrink-0 rounded-full px-1.5 py-0.5 text-xs">
                     {SCOPE_KIND_LABELS[row.kind]}
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeValue(row)}</span>
@@ -920,7 +920,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </div>
           <div>
             <div className="text-xs text-muted-foreground">Last activity</div>
-            <div className="mt-1 inline-flex items-center gap-1 text-sm">
+            <div className="mt-1 inline-flex items-center gap-1 font-mono text-sm tabular-nums">
               <ClockIcon className="size-3.5" />
               {task?.last_activity ? new Date(task.last_activity).toLocaleTimeString("zh-CN") : "—"}
             </div>
@@ -934,7 +934,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           {task?.completed_unix && task.completed_unix > 0 ? (
             <div>
               <div className="text-xs text-muted-foreground">Completed at</div>
-              <div className="mt-1 inline-flex items-center gap-1 text-sm">
+              <div className="mt-1 inline-flex items-center gap-1 font-mono text-sm tabular-nums">
                 <ClockIcon className="size-3.5" />
                 {new Date(task.completed_unix * 1000).toLocaleString("zh-CN")}
               </div>
@@ -1228,7 +1228,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
           <div className="flex flex-col gap-1.5">
             {rules.map((r) =>
               editId === r.id ? (
-                <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-1.5">
+                <div key={r.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-1.5">
                   <NativeSelect
                     size="sm"
                     value={editAction}
@@ -1286,16 +1286,18 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
                   </Button>
                 </div>
               ) : (
-                <div key={r.id} className="flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-sm">
+                <div key={r.id} className="flex items-center gap-2 rounded-xl bg-muted/40 px-2.5 py-1.5 text-sm">
                   <span
-                    className={`shrink-0 rounded px-1.5 py-0.5 text-xs ${
+                    className={`shrink-0 rounded-full px-1.5 py-0.5 text-xs ${
                       r.action === "allow" ? "bg-sage/12 text-sage-strong" : "bg-destructive/10 text-destructive"
                     }`}
                   >
                     {r.action === "allow" ? "Allow" : "Block"}
                   </span>
                   <span className="text-muted-foreground shrink-0 text-xs">{TASK_RULE_KIND_LABEL[r.kind]}</span>
-                  <code className="bg-muted min-w-0 flex-1 truncate rounded px-1.5 py-0.5 text-xs">{r.pattern}</code>
+                  <code className="bg-muted min-w-0 flex-1 truncate rounded-md px-1.5 py-0.5 font-mono text-xs">
+                    {r.pattern}
+                  </code>
                   {r.note && (
                     <span className="text-muted-foreground max-w-[120px] shrink-0 truncate text-xs">{r.note}</span>
                   )}

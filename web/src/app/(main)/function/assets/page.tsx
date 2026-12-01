@@ -19,6 +19,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetDslSearch } from "@/components/asset-dsl-search";
+import { PageHeader } from "@/components/page-header";
 import { ScopeTextEditor } from "@/components/scope-text-editor";
 import {
   AlertDialog,
@@ -64,12 +65,12 @@ import type { Asset, Company, CompanyScopeRule } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 const METHOD_COLOR: Record<string, string> = {
-  GET: "bg-sage/14 text-sage-strong",
-  POST: "bg-steel/12 text-steel-strong",
-  PUT: "bg-ochre/14 text-ochre-strong",
-  PATCH: "bg-sand/25 text-ochre-strong",
-  DELETE: "bg-destructive/10 text-destructive",
-  HEAD: "bg-steel/10 text-steel-strong",
+  GET: "bg-sage text-sage-strong",
+  POST: "bg-steel text-steel-strong",
+  PUT: "bg-ochre text-ochre-strong",
+  PATCH: "bg-ochre text-ochre-strong",
+  DELETE: "bg-accent text-accent-foreground",
+  HEAD: "bg-steel text-steel-strong",
   OPTIONS: "bg-muted text-muted-foreground",
 };
 
@@ -78,7 +79,7 @@ function MethodBadge({ method }: { method: string }) {
   return (
     <span
       className={cn(
-        "inline-block rounded border border-transparent px-1.5 py-0.5 font-mono text-[11px] font-medium leading-none",
+        "inline-block rounded-full px-2 py-0.5 font-mono text-[11px] font-medium leading-none",
         METHOD_COLOR[m] ?? "bg-muted text-muted-foreground",
       )}
     >
@@ -88,12 +89,12 @@ function MethodBadge({ method }: { method: string }) {
 }
 
 // Response-code tone: 2xx sage, 3xx steel, 4xx ochre, 5xx destructive.
-function statusColor(code: number) {
-  if (code >= 500) return "text-destructive";
-  if (code >= 400) return "text-ochre-strong";
-  if (code >= 300) return "text-steel-strong";
-  if (code >= 200) return "text-sage-strong";
-  return "text-muted-foreground";
+function statusChipClass(code: number) {
+  if (code >= 500) return "bg-accent text-accent-foreground";
+  if (code >= 400) return "bg-ochre text-ochre-strong";
+  if (code >= 300) return "bg-steel text-steel-strong";
+  if (code >= 200) return "bg-sage text-sage-strong";
+  return "bg-muted text-muted-foreground";
 }
 
 const PAGE_SIZES = [25, 50, 100, 200];
@@ -314,27 +315,28 @@ export default function AssetsPage() {
   );
 
   return (
-    <div className="flex h-[calc(100vh-6rem)] min-h-0 flex-col gap-5">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <span className="label-caps">Functions</span>
-          <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 className="text-xl font-medium tracking-tight">Assets</h1>
-            <span className="text-sm text-muted-foreground tabular-nums">{totalAssets} assets in total</span>
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-2">
-          {selected.size > 0 && (
-            <Button variant="destructive" onClick={() => openDelete(Array.from(selected) as number[])}>
-              <Trash2Icon className="size-3.5" /> Delete selected ({selected.size})
+    <div className="flex h-[calc(100vh-8rem)] min-h-0 flex-col gap-5">
+      <PageHeader
+        title="Assets"
+        subtitle={
+          <>
+            <span className="tabular-nums">{totalAssets}</span> assets in total
+          </>
+        }
+        actions={
+          <>
+            {selected.size > 0 && (
+              <Button variant="destructive" onClick={() => openDelete(Array.from(selected) as number[])}>
+                <Trash2Icon className="size-3.5" /> Delete selected ({selected.size})
+              </Button>
+            )}
+            <Button variant="outline" onClick={refresh} disabled={loading}>
+              <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> Refresh
             </Button>
-          )}
-          <Button variant="outline" onClick={refresh} disabled={loading}>
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} /> Refresh
-          </Button>
-          <CompanyDialog onSaved={refresh} />
-        </div>
-      </div>
+            <CompanyDialog onSaved={refresh} />
+          </>
+        }
+      />
 
       <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-4">
         <div className="overflow-x-auto overflow-y-hidden">
@@ -376,11 +378,7 @@ export default function AssetsPage() {
                         {c.scope?.length ? (
                           <div className="flex flex-wrap gap-1">
                             {c.scope.map((s, i) => (
-                              <Badge
-                                key={i}
-                                variant="outline"
-                                className="border-border/70 bg-muted/40 font-mono text-muted-foreground"
-                              >
+                              <Badge key={i} variant="secondary" className="bg-muted font-mono text-muted-foreground">
                                 {s.raw}
                               </Badge>
                             ))}
@@ -627,7 +625,7 @@ export default function AssetsPage() {
                     <Checkbox checked={selected.has(a.id)} onCheckedChange={() => toggleSelect(a.id)} />
                   </TableCell>
                   <TableCell className="text-xs">
-                    <Badge variant="outline" className="border-border/70 bg-muted/40 font-mono text-muted-foreground">
+                    <Badge variant="secondary" className="bg-muted font-mono text-muted-foreground">
                       {svc || "—"}
                     </Badge>
                   </TableCell>
@@ -638,7 +636,12 @@ export default function AssetsPage() {
                   <TableCell className="font-mono text-xs tabular-nums">{a.port || "—"}</TableCell>
                   <TableCell>
                     {a.status_code != null ? (
-                      <span className={cn("font-mono text-xs font-medium tabular-nums", statusColor(a.status_code))}>
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+                          statusChipClass(a.status_code),
+                        )}
+                      >
                         {a.status_code}
                       </span>
                     ) : (
@@ -781,7 +784,7 @@ export default function AssetsPage() {
                 </p>
                 <label
                   htmlFor="delete-assets-opt"
-                  className="flex cursor-pointer items-center gap-2.5 rounded-md border p-3 hover:bg-muted/50"
+                  className="flex cursor-pointer items-center gap-2.5 rounded-2xl bg-muted/40 p-3 hover:bg-muted/60"
                 >
                   <Checkbox
                     id="delete-assets-opt"
@@ -940,11 +943,7 @@ function Chips({ items, mono }: { items: string[]; mono?: boolean }) {
   return (
     <div className="flex flex-wrap gap-1">
       {clean.map((s, i) => (
-        <Badge
-          key={i}
-          variant="outline"
-          className={cn("border-border/70 bg-muted/40 text-muted-foreground", mono && "font-mono")}
-        >
+        <Badge key={i} variant="secondary" className={cn("bg-muted text-muted-foreground", mono && "font-mono")}>
           {s}
         </Badge>
       ))}

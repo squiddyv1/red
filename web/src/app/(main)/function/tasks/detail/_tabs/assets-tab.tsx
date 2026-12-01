@@ -94,7 +94,7 @@ function MethodBadge({ method }: { method: string }) {
   return (
     <span
       className={cn(
-        "inline-block rounded px-1.5 py-0.5 font-mono font-semibold text-[10px] leading-none",
+        "inline-block rounded-full px-1.5 py-0.5 font-mono font-semibold text-[10px] leading-none",
         METHOD_COLOR[normalized] ?? "bg-muted text-muted-foreground",
       )}
     >
@@ -197,7 +197,7 @@ function AssetCard({
       <TableRow>
         <TableCell colSpan={cols.length} className="py-10 text-center">
           <div className="flex flex-col items-center gap-2">
-            <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+            <span className="bg-muted text-muted-foreground flex size-8 items-center justify-center rounded-full">
               <InboxIcon className="size-4" />
             </span>
             <span className="text-muted-foreground text-sm">No test assets in this category yet</span>
@@ -229,7 +229,7 @@ function AssetCard({
               onPage(0);
             }}
           >
-            <SelectTrigger size="sm" className="w-24">
+            <SelectTrigger size="sm" className="w-28">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -487,7 +487,7 @@ export function AssetsTab({ taskId }: { taskId: string }) {
     <div className="flex min-h-0 flex-1 flex-col gap-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="font-medium text-sm">Test assets</h2>
+          <h2 className="text-[15px] font-medium">Test assets</h2>
           <p className="text-muted-foreground text-xs">This task is linked to {totalAll} assets in total</p>
         </div>
         <Button size="sm" onClick={() => setAddOpen(true)}>

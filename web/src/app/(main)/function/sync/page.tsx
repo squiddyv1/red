@@ -5,6 +5,7 @@ import * as React from "react";
 import { AlertCircleIcon, CheckCircle2Icon, DownloadIcon, PlugZapIcon, RefreshCwIcon, SearchIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,16 +36,13 @@ const ASSET_TYPES: { key: string; label: string }[] = [
 
 export default function AssetSyncPage() {
   return (
-    <div className="p-4 md:p-6">
-      <div className="mb-4">
-        <h1 className="font-semibold text-xl">Asset sync</h1>
-        <p className="text-muted-foreground text-sm">Sync assets into the store from external data sources</p>
-      </div>
-      <Tabs defaultValue="scopesentry">
+    <div className="flex flex-1 flex-col gap-5">
+      <PageHeader title="Asset sync" subtitle="Sync assets into the store from external data sources" />
+      <Tabs defaultValue="scopesentry" className="flex flex-1 flex-col gap-4">
         <TabsList>
           <TabsTrigger value="scopesentry">ScopeSentry</TabsTrigger>
         </TabsList>
-        <TabsContent value="scopesentry" className="mt-4">
+        <TabsContent value="scopesentry" className="mt-0">
           <ScopeSentryPanel />
         </TabsContent>
       </Tabs>
@@ -158,12 +156,12 @@ function DataSourceCard({
         ) : (
           <>
             {!status.configured && (
-              <p className="text-amber-600 text-sm dark:text-amber-500">
+              <p className="text-ochre-strong text-sm">
                 The data source is created but not configured; fill in the MCP URL and API key, then enable it.
               </p>
             )}
             {status.configured && !status.enabled && (
-              <p className="text-amber-600 text-sm dark:text-amber-500">
+              <p className="text-ochre-strong text-sm">
                 The data source is configured but not enabled; it will be enabled automatically on save.
               </p>
             )}
@@ -199,17 +197,17 @@ function DataSourceCard({
 
 function StatusBadge({ status, loading }: { status: SSStatus | null; loading: boolean }) {
   if (loading || !status) return <Badge variant="secondary">Checking…</Badge>;
-  if (!status.exists) return <Badge variant="destructive">Not created</Badge>;
-  if (!status.configured) return <Badge variant="outline">Not configured</Badge>;
-  if (!status.enabled) return <Badge variant="outline">Not enabled</Badge>;
+  if (!status.exists) return <Badge className="bg-accent text-accent-foreground">Not created</Badge>;
+  if (!status.configured) return <Badge className="bg-ochre text-ochre-strong">Not configured</Badge>;
+  if (!status.enabled) return <Badge className="bg-ochre text-ochre-strong">Not enabled</Badge>;
   if (status.reachable)
     return (
-      <Badge className="bg-emerald-600 hover:bg-emerald-600">
+      <Badge className="bg-sage text-sage-strong">
         <CheckCircle2Icon className="mr-1 size-3" /> Connected
       </Badge>
     );
   return (
-    <Badge variant="destructive">
+    <Badge className="bg-accent text-accent-foreground">
       <AlertCircleIcon className="mr-1 size-3" /> Unreachable
     </Badge>
   );
@@ -316,7 +314,7 @@ function SyncWorkbench() {
           </TableCell>
           <TableCell className="font-medium">{p.name}</TableCell>
           <TableCell>{p.tag ? <Badge variant="secondary">{p.tag}</Badge> : "—"}</TableCell>
-          <TableCell className="text-right">{p.AssetCount ?? 0}</TableCell>
+          <TableCell className="text-right tabular-nums">{p.AssetCount ?? 0}</TableCell>
         </TableRow>
       ));
     }
@@ -331,7 +329,9 @@ function SyncWorkbench() {
             {t.progress != null ? `${t.progress}%` : "—"}
           </Badge>
         </TableCell>
-        <TableCell className="text-muted-foreground text-xs">{t.endTime || t.creatTime || "—"}</TableCell>
+        <TableCell className="text-muted-foreground font-mono text-xs tabular-nums">
+          {t.endTime || t.creatTime || "—"}
+        </TableCell>
       </TableRow>
     ));
   };
@@ -405,7 +405,7 @@ function SyncWorkbench() {
         </div>
 
         {/* List */}
-        <div className="rounded-md border">
+        <div className="overflow-hidden rounded-2xl bg-muted/40">
           <Table>
             <TableHeader>
               <TableRow>
@@ -457,7 +457,7 @@ function SyncResult({ result }: { result: Awaited<ReturnType<typeof api.ssSync>>
   const synced = result.synced ?? {};
   const labels: Record<string, string> = { subdomain: "Subdomain", service: "Service", app: "App", ip: "IP" };
   return (
-    <div className="space-y-2 rounded-md border bg-muted/40 p-3 text-sm">
+    <div className="space-y-2 rounded-2xl bg-muted/50 p-4 text-sm">
       <div className="flex flex-wrap gap-3">
         {Object.entries(synced).map(([k, v]) => (
           <Badge key={k} variant="secondary">
@@ -469,7 +469,7 @@ function SyncResult({ result }: { result: Awaited<ReturnType<typeof api.ssSync>>
         <p className="text-muted-foreground">Companies created/updated: {result.companies.join(", ")}</p>
       )}
       {result.warnings && result.warnings.length > 0 && (
-        <ul className="list-inside list-disc text-amber-600 dark:text-amber-500">
+        <ul className="list-inside list-disc text-ochre-strong">
           {result.warnings.map((wm) => (
             <li key={wm}>{wm}</li>
           ))}

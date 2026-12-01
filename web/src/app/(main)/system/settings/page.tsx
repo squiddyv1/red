@@ -5,6 +5,7 @@ import * as React from "react";
 import { CpuIcon, FlaskConicalIcon, KeyboardIcon, RadioTowerIcon, SearchIcon, ShieldAlertIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -258,10 +259,7 @@ export default function SystemSettingsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">System settings</h1>
-        <p className="text-muted-foreground text-sm">Global runtime switches</p>
-      </div>
+      <PageHeader title="System settings" subtitle="Global runtime switches" />
 
       {/* Multi-column instead of grid: the web search card is several times taller than the others and
           its height varies with the selected backend (brave/tavily key inputs are conditional). A grid
@@ -507,7 +505,7 @@ export default function SystemSettingsPage() {
             )}
 
             {webSearch && backend === "deepseek" && (
-              <div className="border-border/60 bg-muted/30 flex flex-col gap-2 rounded-md border p-3">
+              <div className="flex flex-col gap-2 rounded-2xl bg-muted/50 p-3.5">
                 <p className="text-sm font-medium">DeepSeek official web search</p>
                 <p className="text-muted-foreground text-xs leading-relaxed">
                   This source directly reuses the <b>currently active LLM config</b>. It therefore supports{" "}
@@ -532,7 +530,7 @@ export default function SystemSettingsPage() {
               <div className="flex flex-col gap-2">
                 <Label htmlFor="brave-key" className="text-sm font-normal text-muted-foreground">
                   Brave Search API Key
-                  {braveKeySet && <span className="ml-2 text-xs text-emerald-500">Configured</span>}
+                  {braveKeySet && <span className="text-sage-strong ml-2 text-xs">Configured</span>}
                 </Label>
                 <div className="flex items-center gap-2">
                   <Input
@@ -553,7 +551,7 @@ export default function SystemSettingsPage() {
                   </Button>
                 </div>
                 {braveNeedsKey && (
-                  <p className="text-xs text-amber-500">
+                  <p className="text-ochre-strong text-xs">
                     Brave is selected but no key is configured — the search tool stays disabled until you save one.
                   </p>
                 )}
@@ -567,7 +565,7 @@ export default function SystemSettingsPage() {
               <div className="flex flex-col gap-2">
                 <Label htmlFor="tavily-key" className="text-sm font-normal text-muted-foreground">
                   Tavily Search API Key
-                  {tavilyKeySet && <span className="ml-2 text-xs text-emerald-500">Configured</span>}
+                  {tavilyKeySet && <span className="text-sage-strong ml-2 text-xs">Configured</span>}
                 </Label>
                 <div className="flex items-center gap-2">
                   <Input
@@ -588,7 +586,7 @@ export default function SystemSettingsPage() {
                   </Button>
                 </div>
                 {webSearch && backend === "tavily" && !tavilyKeySet && (
-                  <p className="text-xs text-amber-500">
+                  <p className="text-ochre-strong text-xs">
                     Tavily is selected but no key is configured — the search tool stays disabled until you save one.
                   </p>
                 )}

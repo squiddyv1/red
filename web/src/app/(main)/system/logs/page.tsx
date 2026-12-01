@@ -2,10 +2,14 @@
 
 import * as React from "react";
 
+import { PageHeader } from "@/components/page-header";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { sseUrl } from "@/lib/api";
 import { MOCK } from "@/lib/mock/enabled";
+import { toneClasses } from "@/lib/status";
 import type { LogLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -57,13 +61,14 @@ const MOCK_LOGS: LogLine[] = [
 
 const levelTone: Record<LogLine["level"], string> = {
   info: "text-foreground/80",
-  warn: "text-amber-600 dark:text-amber-400",
-  error: "text-red-600 dark:text-red-400",
+  warn: "text-ochre-strong",
+  error: "text-accent-foreground",
 };
-const levelDot: Record<LogLine["level"], string> = {
-  info: "bg-muted-foreground/40",
-  warn: "bg-amber-500",
-  error: "bg-red-500",
+// Level chips use the shared status tones: warn = ochre, error = accent tint, info = quiet neutral.
+const levelChip: Record<LogLine["level"], string> = {
+  info: toneClasses.neutral,
+  warn: toneClasses.amber,
+  error: toneClasses.red,
 };
 
 function fmtTime(ts: string) {
@@ -178,48 +183,51 @@ export default function LogsPage() {
   }, [lines]);
 
   return (
-    <div className="flex flex-1 flex-col gap-3">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">System logs</h1>
-        <p className="text-muted-foreground text-sm">
-          Live backend log stream (planner / worker / database / traffic …)
-        </p>
-      </div>
+    <div className="flex flex-1 flex-col gap-4 md:gap-6">
+      <PageHeader title="System logs" subtitle="Live backend log stream (planner / worker / database / traffic …)" />
       <div className="flex flex-1 flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/50 p-2">
           <Input
             placeholder="Filter (text / tag)…"
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            className="h-8 max-w-xs"
+            className="h-[38px] max-w-xs"
+            aria-label="Filter logs"
           />
-          <div className="flex gap-1">
+          <ToggleGroup
+            type="single"
+            value={level}
+            onValueChange={(value) => value && setLevel(value as "all" | LogLine["level"])}
+            variant="outline"
+            spacing={0}
+          >
             {(["all", "info", "warn", "error"] as const).map((lv) => (
-              <Button
-                key={lv}
-                size="sm"
-                variant={level === lv ? "default" : "outline"}
-                className="h-8"
-                onClick={() => setLevel(lv)}
-              >
+              <ToggleGroupItem key={lv} value={lv} className="h-[38px] px-3" aria-label={`Show ${lv} logs`}>
                 {lv === "all" ? "All" : lv}
-              </Button>
+              </ToggleGroupItem>
             ))}
-          </div>
+          </ToggleGroup>
           <Button
             size="sm"
             variant={paused ? "default" : "outline"}
-            className="h-8"
+            className="h-[38px]"
             onClick={() => setPaused((p) => !p)}
           >
             {paused ? "Paused" : "Pause"}
           </Button>
-          <Button size="sm" variant="outline" className="h-8" onClick={() => setLines([])}>
+          <Button size="sm" variant="outline" className="h-[38px]" onClick={() => setLines([])}>
             Clear
           </Button>
-          <span className="ml-auto text-xs text-muted-foreground">
-            {counts.total} lines · <span className="text-amber-600 dark:text-amber-400">{counts.warn} warnings</span> ·{" "}
-            <span className="text-red-600 dark:text-red-400">{counts.error} errors</span>
+          <span className="ml-auto flex items-center gap-1.5 text-xs">
+            <span className="text-muted-foreground rounded-full bg-background px-2.5 py-1 tabular-nums">
+              {counts.total} lines
+            </span>
+            <span className={cn("rounded-full px-2.5 py-1 tabular-nums", toneClasses.amber)}>
+              {counts.warn} {counts.warn === 1 ? "warning" : "warnings"}
+            </span>
+            <span className={cn("rounded-full px-2.5 py-1 tabular-nums", toneClasses.red)}>
+              {counts.error} {counts.error === 1 ? "error" : "errors"}
+            </span>
           </span>
         </div>
 
@@ -228,7 +236,7 @@ export default function LogsPage() {
             const el = e.currentTarget;
             stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
           }}
-          className="h-[calc(100vh-14rem)] overflow-auto rounded-lg border bg-card p-2 font-mono text-xs leading-relaxed"
+          className="bg-card h-[calc(100vh-16rem)] overflow-auto rounded-[20px] p-3 font-mono text-xs leading-relaxed"
         >
           {hasMore && (
             <div className="flex justify-center py-2">
@@ -250,13 +258,25 @@ export default function LogsPage() {
               const body =
                 l.tag && l.text.startsWith("[" + l.tag + "]") ? l.text.slice(l.tag.length + 2).trimStart() : l.text;
               return (
-                <div key={l.seq} className="flex items-start gap-2 px-1 py-0.5 hover:bg-muted/40">
-                  <span className={cn("mt-1.5 size-1.5 shrink-0 rounded-full", levelDot[l.level])} />
-                  <span className="shrink-0 tabular-nums text-muted-foreground">{fmtTime(l.ts)}</span>
-                  {l.tag && (
-                    <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-foreground/70">{l.tag}</span>
-                  )}
-                  <span className={cn("min-w-0 whitespace-pre-wrap break-words", levelTone[l.level])}>{body}</span>
+                <div
+                  key={l.seq}
+                  className="flex flex-col gap-1 rounded-lg px-2 py-1.5 transition-colors hover:bg-muted/40 sm:flex-row sm:items-start sm:gap-2"
+                >
+                  <div className="flex shrink-0 items-center gap-2">
+                    <span className="text-muted-foreground tabular-nums">{fmtTime(l.ts)}</span>
+                    <Badge
+                      variant="outline"
+                      className={cn("h-4 shrink-0 px-1.5 text-[10px] font-medium", levelChip[l.level])}
+                    >
+                      {l.level}
+                    </Badge>
+                    {l.tag && (
+                      <span className="text-foreground/70 shrink-0 rounded-full bg-muted px-2 text-[11px]">
+                        {l.tag}
+                      </span>
+                    )}
+                  </div>
+                  <span className={cn("min-w-0 break-words whitespace-pre-wrap", levelTone[l.level])}>{body}</span>
                 </div>
               );
             })

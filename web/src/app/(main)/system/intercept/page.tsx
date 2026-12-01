@@ -5,6 +5,7 @@ import * as React from "react";
 import { BotIcon, ListFilterIcon, PencilIcon, PlusIcon, ShieldAlertIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { toneClasses } from "@/lib/status";
 import type {
   InterceptAction,
   InterceptRule,
@@ -39,9 +41,9 @@ function fmtTokens(n: number): string {
 // JudgeStat is one stat tile (label + value).
 function JudgeStat({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-lg border bg-muted/20 px-3 py-2">
-      <div className="text-[10px] text-muted-foreground">{label}</div>
-      <div className="mt-0.5 text-lg font-semibold tabular-nums">{value}</div>
+    <div className="rounded-2xl bg-muted/50 px-3 py-2">
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-lg font-medium tabular-nums">{value}</div>
     </div>
   );
 }
@@ -58,7 +60,7 @@ function JudgeSparkbars({ daily }: { daily: JudgeDayUsage[] }) {
           <div
             key={d.date}
             title={`${d.date} · ${d.calls} calls · ${fmtTokens(total)} tokens`}
-            className="min-w-[2px] flex-1 rounded-sm bg-violet-500/60 hover:bg-violet-500"
+            className="min-w-[2px] flex-1 rounded-sm bg-muted-foreground/30 hover:bg-muted-foreground/60"
             style={{ height: `${h}%` }}
           />
         );
@@ -144,19 +146,15 @@ const defaultForm = (): RuleForm => ({
 // ---- small components ----
 
 function ActionBadge({ action }: { action: InterceptAction }) {
-  if (action === "allow") return <Badge variant="secondary">Allow</Badge>;
-  if (action === "deny") return <Badge variant="destructive">Block</Badge>;
-  return (
-    <Badge variant="outline" className="border-amber-400 text-amber-600">
-      Ask
-    </Badge>
-  );
+  if (action === "allow") return <Badge variant="outline">Allow</Badge>;
+  if (action === "deny") return <Badge className={toneClasses.red}>Block</Badge>;
+  return <Badge className={toneClasses.amber}>Ask</Badge>;
 }
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{label}</Label>
+      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
       {children}
     </div>
   );
@@ -250,12 +248,12 @@ function JudgeCard() {
     <div className="space-y-4">
       {/* Enable switch — standalone highlighted bar */}
       <div
-        className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-3 ${
-          cfg.enabled ? "border-violet-400/50 bg-violet-50/40 dark:bg-violet-950/20" : "bg-muted/40"
+        className={`flex items-center justify-between gap-3 rounded-[20px] px-4 py-3.5 ${
+          cfg.enabled ? "bg-accent" : "bg-muted/50"
         }`}
       >
         <div className="flex items-center gap-2.5">
-          <BotIcon className={`h-5 w-5 shrink-0 ${cfg.enabled ? "text-violet-600" : "text-muted-foreground"}`} />
+          <BotIcon className={`size-5 shrink-0 ${cfg.enabled ? "text-accent-foreground" : "text-muted-foreground"}`} />
           <div>
             <p className="text-sm font-semibold leading-tight">Model fallback approval</p>
             <p className="text-xs text-muted-foreground mt-0.5">
@@ -296,7 +294,7 @@ function JudgeCard() {
             </div>
             {usage.daily.length > 0 && (
               <div className="mt-4">
-                <p className="mb-2 text-[10px] uppercase tracking-wider text-muted-foreground">
+                <p className="mb-2 text-xs text-muted-foreground">
                   Daily consumption over the last 30 days (input + output)
                 </p>
                 <JudgeSparkbars daily={usage.daily} />
@@ -337,9 +335,7 @@ function JudgeCard() {
           <Card className="lg:col-span-2">
             <CardContent className="space-y-5 p-4">
               <div className="space-y-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                  Judge model and policy
-                </p>
+                <p className="text-xs font-medium text-muted-foreground">Judge model and policy</p>
                 <Field label="Approval model">
                   <Select value={String(cfg.profile_id || 0)} onValueChange={(v) => patch({ profile_id: Number(v) })}>
                     <SelectTrigger>
@@ -386,7 +382,7 @@ function JudgeCard() {
               <Separator />
 
               <div className="space-y-4">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                <p className="text-xs font-medium text-muted-foreground">
                   Human approval (when the model decides "ask")
                 </p>
                 <Field label="Approval wait timeout (seconds)">
@@ -620,35 +616,28 @@ export default function InterceptPage() {
   // ---- render ----
 
   return (
-    <div className="flex flex-1 flex-col gap-5 p-6">
-      {/* ---- header ---- */}
-      <div className="flex items-center gap-2.5">
-        <ShieldAlertIcon className="h-5 w-5 shrink-0" />
-        <div>
-          <h1 className="text-lg font-semibold leading-tight">Command interception</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Tools are matched against interception rules before execution; unmatched commands can be judged by the model
-            fallback
-          </p>
-        </div>
-      </div>
+    <div className="flex flex-1 flex-col gap-4 md:gap-6">
+      <PageHeader
+        title="Command interception"
+        subtitle="Tools are matched against interception rules before execution; unmatched commands can be judged by the model fallback"
+      />
 
       {/* ---- interception scope info bar (shared by rule matching and the model fallback: tools outside the scope are handled by neither) ---- */}
       <div
-        className={`flex items-center justify-between gap-3 rounded-lg border px-4 py-2.5 ${
-          scopeTools.length === 0 ? "border-amber-400/60 bg-amber-50/50 dark:bg-amber-950/20" : "bg-muted/40"
+        className={`flex items-center justify-between gap-3 rounded-[20px] px-4 py-3 ${
+          scopeTools.length === 0 ? "bg-ochre/60" : "bg-muted/50"
         }`}
       >
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <ListFilterIcon className="h-4 w-4 shrink-0 text-muted-foreground" />
           <span className="shrink-0 font-medium">Interception scope</span>
           {scopeTools.length === 0 ? (
-            <span className="text-amber-700 dark:text-amber-500">
+            <span className="text-ochre-strong">
               No tools enabled — neither interception rules nor the model fallback take effect
             </span>
           ) : (
             <>
-              <Badge variant="secondary" className="shrink-0">
+              <Badge variant="outline" className="shrink-0 tabular-nums">
                 {scopeTools.length} tools
               </Badge>
               <span className="truncate text-muted-foreground" title={scopeTools.join(", ")}>
@@ -686,7 +675,7 @@ export default function InterceptPage() {
             </Button>
           </div>
 
-          <Card>
+          <Card className="py-0">
             <CardContent className="p-0">
               {loading ? (
                 <p className="p-6 text-sm text-muted-foreground">Loading…</p>
@@ -731,7 +720,7 @@ export default function InterceptPage() {
                           </span>
                         </TableCell>
                         <TableCell className="max-w-[220px]">
-                          <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
+                          <code className="inline-block max-w-full truncate rounded-full bg-muted px-2.5 py-0.5 font-mono text-xs">
                             {rule.pattern}
                           </code>
                         </TableCell>
@@ -773,8 +762,8 @@ export default function InterceptPage() {
 
       {/* ---- editor sheet ---- */}
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
-          <SheetHeader className="border-b px-6 py-4">
+        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
+          <SheetHeader className="px-6">
             <SheetTitle>{editing ? "Edit rule" : "Create rule"}</SheetTitle>
             <SheetDescription className="text-xs">
               Higher priority matches first; the first matching rule wins and the rest are skipped
@@ -836,7 +825,7 @@ export default function InterceptPage() {
               />
               {regexErr && <p className="text-xs text-destructive mt-1">{regexErr}</p>}
               {regexWarn && (
-                <p className="text-xs text-amber-600 mt-1">
+                <p className="mt-1 text-xs text-ochre-strong">
                   Contains Go RE2 extended syntax (e.g. <code className="font-mono">(?i)</code>); the browser cannot
                   preview it, and the server validates on submission
                 </p>
@@ -927,7 +916,7 @@ export default function InterceptPage() {
             </div>
           </div>
 
-          <SheetFooter className="border-t px-6 py-4 flex-row justify-end gap-2">
+          <SheetFooter className="flex-row justify-end gap-2 px-6 pb-6">
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>
@@ -944,7 +933,7 @@ export default function InterceptPage() {
           className="sm:max-w-lg flex flex-col overflow-hidden p-0 gap-0"
           style={{ maxHeight: "min(80vh, 560px)" }}
         >
-          <DialogHeader className="shrink-0 border-b px-6 py-4">
+          <DialogHeader className="shrink-0 px-6 pt-6">
             <DialogTitle className="flex items-center gap-2">
               <ListFilterIcon className="h-4 w-4" />
               Interception scope
@@ -961,12 +950,10 @@ export default function InterceptPage() {
               toolGroups.map((group, gi) => (
                 <div key={group.label}>
                   {gi > 0 && <Separator className="mb-5" />}
-                  <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider mb-2">
-                    {group.label}
-                  </p>
+                  <p className="mb-2 text-xs font-medium text-muted-foreground">{group.label}</p>
                   <div className="space-y-0.5">
                     {group.tools.map((t) => (
-                      <div key={t.key} className="flex items-center gap-3 rounded-md px-2 py-1.5 hover:bg-muted/50">
+                      <div key={t.key} className="flex items-center gap-3 rounded-2xl px-2.5 py-2 hover:bg-muted/50">
                         <Switch
                           id={`scope-${t.key}`}
                           checked={enabledTools.has(t.key)}
@@ -976,13 +963,13 @@ export default function InterceptPage() {
                           <div className="flex items-center gap-1.5">
                             <span className="font-mono text-sm">{t.key}</span>
                             {t.kind && t.kind !== "builtin" && (
-                              <Badge variant="outline" className="px-1 py-0 text-[10px]">
+                              <Badge variant="outline" className="px-1.5 py-0 text-[11px]">
                                 {t.kind}
                               </Badge>
                             )}
                           </div>
                           {t.description && (
-                            <p className="text-[11px] text-muted-foreground line-clamp-1">{t.description}</p>
+                            <p className="text-muted-foreground line-clamp-1 text-xs">{t.description}</p>
                           )}
                         </label>
                       </div>
@@ -993,7 +980,7 @@ export default function InterceptPage() {
             )}
           </div>
 
-          <div className="shrink-0 border-t px-6 py-3 flex justify-end gap-2">
+          <div className="flex shrink-0 justify-end gap-2 px-6 pb-6">
             <Button variant="outline" size="sm" onClick={() => setScopeOpen(false)}>
               Cancel
             </Button>

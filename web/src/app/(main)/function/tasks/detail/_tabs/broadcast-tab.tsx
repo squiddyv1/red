@@ -45,50 +45,50 @@ const KIND_META: Record<string, KindMeta> = {
   begin: {
     label: "Start",
     icon: FlagIcon,
-    dot: "bg-steel",
-    chip: "bg-steel/10 text-steel-strong",
+    dot: "bg-steel-strong",
+    chip: "bg-steel text-steel-strong",
   },
   task: {
     label: "Root task",
     icon: FlagIcon,
-    dot: "bg-steel",
-    chip: "bg-steel/10 text-steel-strong",
+    dot: "bg-steel-strong",
+    chip: "bg-steel text-steel-strong",
   },
   goal: {
     label: "Goal",
     icon: TargetIcon,
-    dot: "bg-sage",
-    chip: "bg-sage/12 text-sage-strong",
+    dot: "bg-sage-strong",
+    chip: "bg-sage text-sage-strong",
   },
   intent: {
     label: "Intent",
     icon: CompassIcon,
-    dot: "bg-steel",
-    chip: "bg-steel/10 text-steel-strong",
+    dot: "bg-steel-strong",
+    chip: "bg-steel text-steel-strong",
   },
   fact: {
     label: "Fact",
     icon: FlaskConicalIcon,
-    dot: "bg-ochre",
-    chip: "bg-ochre/12 text-ochre-strong",
+    dot: "bg-ochre-strong",
+    chip: "bg-ochre text-ochre-strong",
   },
   finding: {
     label: "Vulnerability",
     icon: BugIcon,
-    dot: "bg-destructive",
+    dot: "bg-primary",
     chip: "bg-destructive/10 text-destructive",
   },
   hint: {
     label: "Hint",
     icon: LightbulbIcon,
-    dot: "bg-ochre",
-    chip: "bg-sand/25 text-ochre-strong",
+    dot: "bg-ochre-strong",
+    chip: "bg-ochre text-ochre-strong",
   },
   digest: {
     label: "Digest",
     icon: LayersIcon,
-    dot: "bg-sage",
-    chip: "bg-sage/12 text-sage-strong",
+    dot: "bg-chart-2",
+    chip: "bg-sage text-sage-strong",
   },
 };
 
@@ -192,7 +192,7 @@ function NodeStateBadge({ node }: { node: TaskNode }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium whitespace-nowrap",
+        "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap",
         toneClasses[meta.tone],
       )}
     >
@@ -205,7 +205,9 @@ function NodeStateBadge({ node }: { node: TaskNode }) {
 function KindChip({ kind }: { kind: string }) {
   const meta = KIND_META[kind] ?? KIND_META.fact;
   return (
-    <span className={cn("rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap", meta.chip)}>{meta.label}</span>
+    <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium whitespace-nowrap", meta.chip)}>
+      {meta.label}
+    </span>
   );
 }
 
@@ -225,12 +227,14 @@ function AssetList({ assets, dense = false }: { assets: FindingAsset[]; dense?: 
             <li
               key={a.id}
               className={cn(
-                "inline-flex max-w-full items-center gap-1.5 rounded-md border bg-background px-2 py-0.5",
+                "inline-flex max-w-full items-center gap-1.5 rounded-full bg-muted px-2 py-0.5",
                 dense && "text-xs",
               )}
               title={`${typeLabel} · ${a.label}`}
             >
-              <span className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">{typeLabel}</span>
+              <span className="bg-card text-muted-foreground shrink-0 rounded-full px-1.5 text-[10px]">
+                {typeLabel}
+              </span>
               <code className="truncate font-mono text-xs">{a.label}</code>
             </li>
           );
@@ -251,10 +255,14 @@ function RelatedNodeCard({ node, assets }: { node: TaskNode; assets: FindingAsse
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-1.5">
         <KindChip kind={kind} />
-        <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">#{node.id}</code>
+        <code className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 font-mono text-[11px]">
+          #{node.id}
+        </code>
         <NodeStateBadge node={node} />
         {node.priority > 0 && (kind === "goal" || kind === "intent") && (
-          <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">P{node.priority}</span>
+          <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] tabular-nums">
+            P{node.priority}
+          </span>
         )}
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
@@ -264,7 +272,7 @@ function RelatedNodeCard({ node, assets }: { node: TaskNode; assets: FindingAsse
       </div>
       <p className="line-clamp-4 text-xs break-words">{summary || "(no summary)"}</p>
       <AssetList assets={assets} dense />
-      <pre className="max-h-40 overflow-auto rounded border bg-muted/40 p-2 font-mono text-[11px] whitespace-pre-wrap">
+      <pre className="bg-muted/60 max-h-40 overflow-auto rounded-lg p-2 font-mono text-[11px] whitespace-pre-wrap">
         {prettyPayload(node.payload)}
       </pre>
     </div>
@@ -292,7 +300,7 @@ function RelatedList({
           const node = refs[row.id];
           return (
             <li key={`${row.rel}-${row.id}`} className="flex min-w-0 items-center gap-2 text-xs">
-              <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+              <span className="bg-muted text-muted-foreground shrink-0 rounded-full px-2 py-0.5">
                 {REL_LABEL[row.rel] ?? row.rel}
               </span>
               {node ? (
@@ -358,7 +366,7 @@ function BroadcastRow({
         <span className="absolute inset-y-0 w-px bg-border" />
         <span
           className={cn(
-            "relative mt-3.5 flex size-6 items-center justify-center rounded-full text-background ring-4 ring-background",
+            "relative mt-3.5 flex size-6 items-center justify-center rounded-full text-card ring-4 ring-background",
             meta.dot,
           )}
         >
@@ -379,13 +387,17 @@ function BroadcastRow({
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 flex-wrap items-center gap-1.5">
               <KindChip kind={kind} />
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">#{node.id}</code>
+              <code className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 font-mono text-[11px]">
+                #{node.id}
+              </code>
               <NodeStateBadge node={node} />
               {node.priority > 0 && (kind === "goal" || kind === "intent") && (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">P{node.priority}</span>
+                <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 text-[11px] tabular-nums">
+                  P{node.priority}
+                </span>
               )}
               {fresh && (
-                <span className="rounded bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                <span className="bg-primary text-primary-foreground rounded-full px-2 py-0.5 text-[10px] font-semibold">
                   New
                 </span>
               )}
@@ -396,7 +408,7 @@ function BroadcastRow({
         </button>
 
         {open && (
-          <div className="mt-2 ml-5 flex flex-col gap-3 rounded-md border bg-muted/30 p-3">
+          <div className="bg-muted/50 mt-2 ml-5 flex flex-col gap-3 rounded-xl p-3">
             <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
               <span>
                 Node <code className="font-mono">#{node.id}</code>
@@ -406,9 +418,9 @@ function BroadcastRow({
               <span>{Number.isNaN(ts) ? node.ts : new Date(ts).toLocaleString("zh-CN")}</span>
             </div>
             {node.state === "deleted" && node.delete_reason && (
-              <div className="rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs">
-                <span className="font-medium text-destructive">Deletion reason</span>
-                <span className="ml-2 break-words text-muted-foreground">{node.delete_reason}</span>
+              <div className="bg-accent text-accent-foreground rounded-xl px-3 py-2 text-xs">
+                <span className="font-medium">Deletion reason</span>
+                <span className="ml-2 break-words opacity-80">{node.delete_reason}</span>
               </div>
             )}
             <AssetList assets={assets[node.id] ?? []} />
@@ -419,8 +431,8 @@ function BroadcastRow({
               </div>
             )}
             <div>
-              <div className="mb-1.5 text-xs font-medium text-muted-foreground">payload</div>
-              <pre className="max-h-64 overflow-auto rounded-md border bg-background p-3 font-mono text-xs whitespace-pre-wrap">
+              <div className="mb-1.5 text-xs font-medium text-muted-foreground">Payload</div>
+              <pre className="bg-card max-h-64 overflow-auto rounded-lg p-3 font-mono text-xs whitespace-pre-wrap">
                 {prettyPayload(node.payload)}
               </pre>
             </div>
@@ -589,7 +601,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
                 onClick={() => toggleKind(kind)}
                 aria-pressed={active}
                 className={cn(
-                  "rounded-md border px-2 py-0.5 text-xs font-medium transition-colors",
+                  "rounded-full px-2.5 py-0.5 text-xs font-medium transition-colors",
                   active ? meta.chip : "border-transparent text-muted-foreground hover:bg-accent",
                 )}
               >
@@ -647,7 +659,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
         <button
           type="button"
           onClick={backToLive}
-          className="flex w-full items-center justify-center gap-1.5 border-b bg-primary/10 py-1.5 text-xs font-medium text-primary hover:bg-primary/15"
+          className="bg-accent text-accent-foreground hover:bg-accent/80 flex w-full items-center justify-center gap-1.5 py-1.5 text-xs font-medium"
         >
           <ArrowUpToLineIcon className="size-3.5" />
           {pending > 99 ? "99+" : pending} new broadcasts · Back to latest
@@ -663,7 +675,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
           </div>
         ) : items.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-10">
-            <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+            <span className="bg-muted text-muted-foreground flex size-8 items-center justify-center rounded-full">
               <CompassIcon className="size-4" />
             </span>
             <p className="text-center text-muted-foreground text-sm">
@@ -700,7 +712,7 @@ export function BroadcastTab({ taskId }: { taskId: string }) {
             setPage(1);
           }}
         >
-          <SelectTrigger size="sm" className="h-7 w-24">
+          <SelectTrigger size="sm" className="h-7 w-28">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

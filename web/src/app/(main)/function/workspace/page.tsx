@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -154,39 +155,42 @@ export default function WorkspacePage() {
   };
 
   return (
-    <div className="flex flex-col gap-4">
-      {/* Header: breadcrumb + actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 items-center gap-1 text-sm">
-          <HardDriveIcon className="text-muted-foreground mr-1 size-4 shrink-0" />
-          {crumbs.map((c, i) => (
-            <React.Fragment key={c.path}>
-              {i > 0 && <span className="text-muted-foreground">/</span>}
-              <button
-                type="button"
-                onClick={() => load(c.path)}
-                className={cn(
-                  "max-w-[160px] truncate rounded px-1.5 py-0.5 hover:bg-accent",
-                  i === crumbs.length - 1 ? "text-foreground font-medium" : "text-muted-foreground",
-                )}
-              >
-                {c.name}
-              </button>
-            </React.Fragment>
-          ))}
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setMkdirOpen(true)}>
-            <FolderPlusIcon /> New folder
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => uploadRef.current?.click()}>
-            <UploadIcon /> Upload
-          </Button>
-          <Button variant="ghost" size="icon" className="size-8" onClick={() => load(path)} title="Refresh">
-            <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
-          </Button>
-          <input ref={uploadRef} type="file" multiple className="hidden" onChange={(e) => doUpload(e.target.files)} />
-        </div>
+    <div className="flex flex-1 flex-col gap-5">
+      <PageHeader
+        title="Workspace"
+        subtitle="Working files the agent can read, write and run"
+        actions={
+          <>
+            <Button variant="outline" size="sm" onClick={() => setMkdirOpen(true)}>
+              <FolderPlusIcon /> New folder
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => uploadRef.current?.click()}>
+              <UploadIcon /> Upload
+            </Button>
+            <Button variant="ghost" size="icon" className="size-8" onClick={() => load(path)} title="Refresh">
+              <RefreshCwIcon className={cn("size-4", loading && "animate-spin")} />
+            </Button>
+            <input ref={uploadRef} type="file" multiple className="hidden" onChange={(e) => doUpload(e.target.files)} />
+          </>
+        }
+      />
+      <div className="flex min-w-0 flex-wrap items-center gap-1 text-sm">
+        <HardDriveIcon className="text-muted-foreground mr-1 size-4 shrink-0" />
+        {crumbs.map((c, i) => (
+          <React.Fragment key={c.path}>
+            {i > 0 && <span className="text-muted-foreground">/</span>}
+            <button
+              type="button"
+              onClick={() => load(c.path)}
+              className={cn(
+                "max-w-[160px] truncate rounded-full px-2 py-0.5 font-mono transition-colors hover:bg-accent",
+                i === crumbs.length - 1 ? "text-foreground font-medium" : "text-muted-foreground",
+              )}
+            >
+              {c.name}
+            </button>
+          </React.Fragment>
+        ))}
       </div>
 
       <Card>
@@ -217,17 +221,19 @@ export default function WorkspacePage() {
                       className="flex items-center gap-2 text-left hover:underline"
                     >
                       {e.dir ? (
-                        <FolderIcon className="size-4 shrink-0 text-blue-500" />
+                        <FolderIcon className="text-steel-strong size-4 shrink-0" />
                       ) : (
                         <FileIcon className="text-muted-foreground size-4 shrink-0" />
                       )}
                       <span className="truncate font-mono text-sm">{e.name}</span>
                     </button>
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-right font-mono text-xs">
+                  <TableCell className="text-muted-foreground text-right font-mono text-xs tabular-nums">
                     {e.dir ? "—" : fmtSize(e.size)}
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-xs">{fmtTime(e.mtime)}</TableCell>
+                  <TableCell className="text-muted-foreground font-mono text-xs tabular-nums">
+                    {fmtTime(e.mtime)}
+                  </TableCell>
                   <TableCell>
                     <div className="flex items-center justify-end gap-1">
                       {!e.dir && (

@@ -8,6 +8,7 @@ import { useSearchParams } from "next/navigation";
 import { ArrowLeftIcon } from "lucide-react";
 
 import { AgentEditor } from "@/components/agent-editor";
+import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 
 // Deep-link editor page for one agent. The primary flow is the drawer on
@@ -19,18 +20,18 @@ function AgentDetailInner() {
 
   return (
     <div className="flex flex-1 flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <Button asChild variant="ghost" size="icon-sm">
-          <Link href="/system/agents">
+      <div className="flex items-start gap-2">
+        <Button asChild variant="ghost" size="icon-sm" className="mt-1">
+          <Link href="/system/agents" aria-label="Back to agents">
             <ArrowLeftIcon className="size-4" />
           </Link>
         </Button>
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Agent</h1>
-          <p className="text-muted-foreground font-mono text-xs">{key}</p>
-        </div>
+        <PageHeader
+          title="Agent"
+          subtitle={key ? <span className="font-mono text-xs">{key}</span> : "Agent not specified"}
+        />
       </div>
-      <div className="flex min-h-0 flex-1 flex-col rounded-lg border">
+      <div className="flex min-h-0 flex-1 flex-col rounded-[20px] bg-card">
         <AgentEditor agentKey={key} />
       </div>
     </div>

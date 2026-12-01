@@ -16,9 +16,9 @@ import {
 } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Tooltip as RechartsTooltip, XAxis, YAxis } from "recharts";
 
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
@@ -45,8 +45,8 @@ import { cn } from "@/lib/utils";
 
 const dailyTrendConfig = {
   input: { label: "Input", color: "var(--chart-1)" },
-  output: { label: "Output", color: "var(--chart-4)" },
-  cacheRead: { label: "Cache read", color: "var(--chart-3)" },
+  cacheRead: { label: "Cache read", color: "var(--chart-2)" },
+  output: { label: "Output", color: "var(--chart-3)" },
 } satisfies ChartConfig;
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -118,11 +118,11 @@ function SectionTitle({
 }) {
   return (
     <div className="mb-3 flex items-center justify-between">
-      <div className="flex items-center gap-1.5 text-[13px] font-medium">
+      <div className="flex items-center gap-1.5 text-[15px] font-medium">
         <Icon className="size-3.5 text-muted-foreground" />
         {children}
       </div>
-      {sub && <span className="text-[11px] text-muted-foreground">{sub}</span>}
+      {sub && <span className="text-xs text-muted-foreground">{sub}</span>}
     </div>
   );
 }
@@ -484,9 +484,9 @@ export default function DashboardPage() {
   }
 
   function workerBg(w: string): string {
-    if (w === "planner") return "bg-ochre/12 text-ochre-strong border-ochre/20";
-    if (w === "mainagent") return "bg-steel/10 text-steel-strong border-steel/20";
-    return "bg-primary/10 text-primary border-primary/20";
+    if (w === "planner") return "bg-ochre text-ochre-strong";
+    if (w === "mainagent") return "bg-steel text-steel-strong";
+    return "bg-accent text-accent-foreground";
   }
 
   // ── render ────────────────────────────────────────────────────────────────
@@ -494,73 +494,96 @@ export default function DashboardPage() {
   return (
     <div className="flex flex-1 flex-col gap-5 pb-6">
       {/* ── Header ── */}
-      <div className="space-y-1">
-        <div className="label-caps">Functions</div>
-        <h1 className="text-xl font-medium tracking-tight">Overview</h1>
-        <p className="text-sm text-muted-foreground">System-wide status · live refresh</p>
-      </div>
+      <PageHeader title="Overview" subtitle="System-wide status · live refresh" />
 
       {/* ── Row 1: 5 stat cards ── */}
       <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
         {/* Active tasks */}
         <Card className="gap-1">
           <CardHeader className="pb-0">
-            <div className="label-caps flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <TargetIcon className="size-3.5" /> Active tasks
             </div>
             <div className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-medium tabular-nums">{tasksByStatus.running ?? 0}</span>
-              <span className="text-[11px] text-muted-foreground">/ {tasks.length}</span>
+              <span className="text-[30px] leading-none font-medium tabular-nums tracking-[-0.02em]">
+                {tasksByStatus.running ?? 0}
+              </span>
+              <span className="text-xs text-muted-foreground">/ {tasks.length}</span>
             </div>
           </CardHeader>
-          <CardContent className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
+          <CardContent className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
             {(tasksByStatus.running ?? 0) > 0 && (
-              <span className="text-sage-strong">Exploring {tasksByStatus.running}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-1.5 rounded-full bg-sage-strong" />
+                Exploring {tasksByStatus.running}
+              </span>
             )}
             {(tasksByStatus.paused ?? 0) > 0 && (
-              <span className="text-ochre-strong">Paused {tasksByStatus.paused}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-1.5 rounded-full bg-ochre-strong" />
+                Paused {tasksByStatus.paused}
+              </span>
             )}
-            {(tasksByStatus.done ?? 0) > 0 && <span className="text-sage-strong">Completed {tasksByStatus.done}</span>}
-            {tasks.length === 0 && <span className="text-muted-foreground">No tasks</span>}
+            {(tasksByStatus.done ?? 0) > 0 && (
+              <span className="inline-flex items-center gap-1.5">
+                <span className="size-1.5 rounded-full bg-sage-strong" />
+                Completed {tasksByStatus.done}
+              </span>
+            )}
+            {tasks.length === 0 && <span>No tasks</span>}
           </CardContent>
         </Card>
 
         {/* Confirmed findings */}
         <Card className="gap-1">
           <CardHeader className="pb-0">
-            <div className="label-caps flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <BugIcon className="size-3.5" /> Confirmed findings
             </div>
-            <div className="text-2xl font-medium tabular-nums">{findings.length}</div>
+            <div className="text-[30px] leading-none font-medium tabular-nums tracking-[-0.02em]">
+              {findings.length}
+            </div>
           </CardHeader>
-          <CardContent className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">
-            <span className="text-destructive">Critical {findingsBySev.critical}</span>
-            <span className="text-primary">High {findingsBySev.high}</span>
-            <span className="text-ochre-strong">Medium {findingsBySev.medium}</span>
-            <span className="text-steel-strong">Low {findingsBySev.low}</span>
+          <CardContent className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-1.5 rounded-full bg-primary" />
+              Critical {findingsBySev.critical}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-1.5 rounded-full bg-sev-high-strong" />
+              High {findingsBySev.high}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-1.5 rounded-full bg-ochre-strong" />
+              Medium {findingsBySev.medium}
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="size-1.5 rounded-full bg-steel-strong" />
+              Low {findingsBySev.low}
+            </span>
           </CardContent>
         </Card>
 
         {/* Asset nodes */}
         <Card className="gap-1">
           <CardHeader className="pb-0">
-            <div className="label-caps flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <NetworkIcon className="size-3.5" /> Asset nodes
             </div>
-            <div className="text-2xl font-medium tabular-nums">{totalAssets}</div>
+            <div className="text-[30px] leading-none font-medium tabular-nums tracking-[-0.02em]">{totalAssets}</div>
           </CardHeader>
-          <CardContent className="text-[11px] text-muted-foreground">Shared across tasks</CardContent>
+          <CardContent className="text-xs text-muted-foreground">Shared across tasks</CardContent>
         </Card>
 
         {/* Traffic exchanges */}
         <Card className="gap-1">
           <CardHeader className="pb-0">
-            <div className="label-caps flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <ActivityIcon className="size-3.5" /> Traffic exchanges
             </div>
-            <div className="text-2xl font-medium tabular-nums">{traffic.length}</div>
+            <div className="text-[30px] leading-none font-medium tabular-nums tracking-[-0.02em]">{traffic.length}</div>
           </CardHeader>
-          <CardContent className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <CardContent className="flex items-center gap-1.5 text-xs text-muted-foreground">
             {settings?.traffic_capture ? (
               <>
                 <LiveDot />
@@ -575,14 +598,14 @@ export default function DashboardPage() {
         {/* LLM usage */}
         <Card className="gap-1">
           <CardHeader className="pb-0">
-            <div className="label-caps flex items-center gap-1.5">
+            <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <ZapIcon className="size-3.5" /> Token usage
             </div>
-            <div className="text-2xl font-medium tabular-nums">
+            <div className="text-[30px] leading-none font-medium tabular-nums tracking-[-0.02em]">
               {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
             </div>
           </CardHeader>
-          <CardContent className="text-[11px] text-muted-foreground">
+          <CardContent className="text-xs text-muted-foreground">
             In {fmtTokens(displayedTokens.input)} (incl. cache {fmtTokens(displayedTokens.cacheRead)}) · Out{" "}
             {fmtTokens(displayedTokens.output)}
           </CardContent>
@@ -593,11 +616,11 @@ export default function DashboardPage() {
       <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
         {/* Header */}
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-sm font-medium">
+          <div className="flex flex-wrap items-center gap-2 text-[15px] font-medium">
             <ZapIcon className="size-3.5 text-muted-foreground" />
             LLM token usage
             {/* Data source toggle: old = activity stats (includes historical tasks), new = the llm_usage metering ledger (more accurate, only covers data since it was enabled) */}
-            <div className="ml-1 flex gap-0.5 rounded-md bg-muted/60 p-0.5">
+            <div className="flex gap-0.5 rounded-full bg-muted p-0.5">
               {(
                 [
                   { v: "old", label: "Old" },
@@ -614,10 +637,10 @@ export default function DashboardPage() {
                       : "Old: from activity stats (includes historical tasks); aborted runs are not counted and it cannot break down by model"
                   }
                   className={cn(
-                    "rounded border px-2 py-0.5 text-[11px] font-medium transition-colors",
+                    "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
                     tokenVersion === v
-                      ? "border-border bg-card text-foreground"
-                      : "border-transparent text-muted-foreground hover:text-foreground",
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {label}
@@ -634,10 +657,10 @@ export default function DashboardPage() {
               type="button"
               onClick={() => setTokenTab("all")}
               className={cn(
-                "rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                "rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
                 tokenTab === "all"
-                  ? "border-border bg-card text-foreground"
-                  : "border-transparent bg-muted/60 text-muted-foreground hover:text-foreground",
+                  ? "bg-accent text-accent-foreground"
+                  : "bg-muted text-muted-foreground hover:text-foreground",
               )}
             >
               All
@@ -652,16 +675,16 @@ export default function DashboardPage() {
                   key={p.id}
                   onClick={() => setTokenTab(resolvedKey)}
                   className={cn(
-                    "flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors",
+                    "flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors",
                     tokenTab === resolvedKey
-                      ? "border-border bg-card text-foreground"
-                      : "border-transparent bg-muted/60 text-muted-foreground hover:text-foreground",
+                      ? "bg-accent text-accent-foreground"
+                      : "bg-muted text-muted-foreground hover:text-foreground",
                     !hasData && "opacity-40",
                   )}
                 >
                   {p.name}
                   {p.is_default && (
-                    <span className="rounded bg-sage/12 px-1 py-0 text-[10px] text-sage-strong">Default</span>
+                    <span className="rounded-full bg-sage px-1.5 py-0 text-[10px] text-sage-strong">Default</span>
                   )}
                 </button>
               );
@@ -675,11 +698,11 @@ export default function DashboardPage() {
           <div className="flex flex-col gap-4">
             {/* Total */}
             <div>
-              <div className="text-[11px] text-muted-foreground">Total (input+output)</div>
-              <div className="mt-1 text-3xl font-medium tabular-nums tracking-tight">
+              <div className="text-xs text-muted-foreground">Total (input+output)</div>
+              <div className="mt-1 text-[30px] leading-none font-medium tabular-nums tracking-[-0.02em]">
                 {fmtTokens(displayedTokens.input + displayedTokens.output) || "—"}
               </div>
-              <div className="mt-0.5 text-[11px] text-muted-foreground">{displayedTokens.taskCount} tasks</div>
+              <div className="mt-1 text-xs text-muted-foreground">{displayedTokens.taskCount} tasks</div>
             </div>
 
             {/* Per-type bars */}
@@ -692,19 +715,19 @@ export default function DashboardPage() {
                     label: "Input (uncached)",
                     value: displayedTokens.input - displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.input.color!,
-                    text: "text-primary",
+                    text: "text-foreground",
                   },
                   {
                     label: "Cache hits",
                     value: displayedTokens.cacheRead,
                     barColor: dailyTrendConfig.cacheRead.color!,
-                    text: "text-ochre-strong",
+                    text: "text-muted-foreground",
                   },
                   {
                     label: "Output",
                     value: displayedTokens.output,
                     barColor: dailyTrendConfig.output.color!,
-                    text: "text-steel-strong",
+                    text: "text-primary",
                   },
                 ].map(({ label, value, barColor, text }) => {
                   const pct = total > 0 ? (value / total) * 100 : 0;
@@ -732,7 +755,7 @@ export default function DashboardPage() {
               const denominator = displayedTokens.input;
               const hitPct = denominator > 0 ? Math.round((displayedTokens.cacheRead / denominator) * 100) : 0;
               return (
-                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2 text-[11px]">
+                <div className="flex items-center justify-between rounded-2xl bg-muted px-3 py-2 text-[11px]">
                   <span className="text-muted-foreground">Cache hit rate</span>
                   <span
                     className={cn("font-medium tabular-nums", hitPct > 50 ? "text-sage-strong" : "text-ochre-strong")}
@@ -746,9 +769,9 @@ export default function DashboardPage() {
 
           {/* Right: daily bar chart */}
           <div className="flex min-h-0 flex-col">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="flex gap-3 text-[11px] text-muted-foreground">
-                {(["input", "output", "cacheRead"] as const).map((k) => (
+                {(["input", "cacheRead", "output"] as const).map((k) => (
                   <span key={k} className="flex items-center gap-1">
                     <span
                       className="inline-block size-2 rounded-sm"
@@ -758,7 +781,7 @@ export default function DashboardPage() {
                   </span>
                 ))}
               </div>
-              <div className="flex gap-0.5 rounded-md bg-muted/60 p-0.5">
+              <div className="flex gap-0.5 rounded-full bg-muted p-0.5">
                 {(
                   [
                     { days: 7, label: "7d" },
@@ -773,10 +796,10 @@ export default function DashboardPage() {
                     key={days}
                     onClick={() => setTokenDays(days)}
                     className={cn(
-                      "rounded border px-2.5 py-0.5 text-[11px] font-medium transition-colors",
+                      "rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors",
                       tokenDays === days
-                        ? "border-border bg-card text-foreground"
-                        : "border-transparent text-muted-foreground hover:text-foreground",
+                        ? "bg-accent text-accent-foreground"
+                        : "text-muted-foreground hover:text-foreground",
                     )}
                   >
                     {label}
@@ -787,7 +810,7 @@ export default function DashboardPage() {
 
             {dailyTokenData.length === 0 ? (
               <div
-                className="flex flex-1 flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border/70 text-center text-[11px] text-muted-foreground"
+                className="flex flex-1 flex-col items-center justify-center gap-1.5 rounded-2xl bg-muted/60 text-center text-[11px] text-muted-foreground"
                 style={{ minHeight: 180 }}
               >
                 <ZapIcon className="size-4 opacity-60" />
@@ -830,8 +853,8 @@ export default function DashboardPage() {
                     }
                   />
                   <Bar dataKey="input" stackId="1" fill="var(--color-input)" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="output" stackId="1" fill="var(--color-output)" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="cacheRead" stackId="1" fill="var(--color-cacheRead)" radius={[4, 4, 0, 0]} />
+                  <Bar dataKey="cacheRead" stackId="1" fill="var(--color-cacheRead)" radius={[0, 0, 0, 0]} />
+                  <Bar dataKey="output" stackId="1" fill="var(--color-output)" radius={[4, 4, 0, 0]} />
                 </BarChart>
               </ChartContainer>
             )}
@@ -844,7 +867,7 @@ export default function DashboardPage() {
         {/* Activity feed */}
         <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
           <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[13px] font-medium">
+            <div className="flex items-center gap-1.5 text-[15px] font-medium">
               <ActivityIcon className="size-3.5 text-muted-foreground" />
               Activity feed
             </div>
@@ -868,9 +891,9 @@ export default function DashboardPage() {
               return (
                 <span
                   key={kind}
-                  className="rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                  className="rounded-full bg-muted px-2 py-0.5 font-mono text-[10px] text-muted-foreground"
                 >
-                  {kind} <strong className="font-medium text-foreground/70">{count}</strong>
+                  {kind} <strong className="font-medium text-foreground">{count}</strong>
                 </span>
               );
             })}
@@ -887,7 +910,7 @@ export default function DashboardPage() {
                 <div key={a.seq} className="flex gap-2.5 py-2.5">
                   <span
                     className={cn(
-                      "shrink-0 self-start rounded border px-1.5 py-0.5 font-mono text-[10px]",
+                      "shrink-0 self-start rounded-full px-2 py-0.5 font-mono text-[10px]",
                       workerBg(a.worker),
                     )}
                   >
@@ -898,12 +921,9 @@ export default function DashboardPage() {
                     <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{a.summary}</div>
                   </div>
                   <div className="shrink-0 text-right">
-                    <Badge
-                      variant="outline"
-                      className="border-border/70 bg-muted/40 px-1.5 py-0 text-[10px] text-muted-foreground"
-                    >
+                    <span className="inline-flex rounded-full bg-muted px-2 py-0.5 text-[10px] text-muted-foreground">
                       {a.kind}
-                    </Badge>
+                    </span>
                     <div className="mt-0.5 text-[11px] tabular-nums text-muted-foreground">{fmtRel(a.ts)}</div>
                   </div>
                 </div>
@@ -915,7 +935,7 @@ export default function DashboardPage() {
         {/* Findings */}
         <Card className="px-(--card-spacing) [--card-spacing:--spacing(5)]">
           <div className="mb-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[13px] font-medium">
+            <div className="flex items-center gap-1.5 text-[15px] font-medium">
               <BugIcon className="size-3.5 text-muted-foreground" />
               Findings
             </div>
@@ -965,7 +985,7 @@ export default function DashboardPage() {
       {/* ── Row 4: Task table ── */}
       <Card className="[--card-spacing:0]">
         <div className="flex items-center justify-between border-b px-4 py-3">
-          <div className="flex items-center gap-1.5 text-[13px] font-medium">
+          <div className="flex items-center gap-1.5 text-[15px] font-medium">
             <ClockIcon className="size-3.5 text-muted-foreground" />
             Tasks
           </div>
@@ -983,7 +1003,7 @@ export default function DashboardPage() {
           <thead>
             <tr className="border-b">
               {["Task", "Status", "Engine", "Goal progress", "In flight", "Last activity"].map((h) => (
-                <th key={h} className="label-caps px-4 py-2 text-left first:pl-4">
+                <th key={h} className="px-4 py-2.5 text-left text-xs font-normal text-muted-foreground first:pl-4">
                   {h}
                 </th>
               ))}
@@ -1079,9 +1099,7 @@ export default function DashboardPage() {
             </div>
           )}
 
-          <div className="mt-3 border-t border-border/70 pt-3 text-[11px] text-muted-foreground">
-            {totalAssets} nodes in total
-          </div>
+          <div className="mt-3 text-[11px] text-muted-foreground">{totalAssets} nodes in total</div>
         </Card>
 
         {/* Traffic status codes */}
@@ -1103,7 +1121,7 @@ export default function DashboardPage() {
                   <div key={code} className="flex flex-1 flex-col items-center gap-1">
                     <span className="text-[10px] tabular-nums text-muted-foreground">{n}</span>
                     <div
-                      className={cn("w-full min-h-1 rounded-sm", statusBg(code), "opacity-80")}
+                      className={cn("w-full min-h-1 rounded-sm", statusBg(code))}
                       style={{ height: Math.max(4, (n / trafficMax) * 36) }}
                     />
                     <span className={cn("font-mono text-[10px]", statusColor(code))}>{code}</span>
@@ -1111,17 +1129,15 @@ export default function DashboardPage() {
                 ))}
               </div>
 
-              <div className="border-t border-border/70 pt-2.5">
+              <div className="mt-3">
                 <div className="mb-1.5 text-[11px] text-muted-foreground">Recent requests</div>
                 <div className="flex flex-col gap-1.5">
                   {recentTraffic.map((e) => (
                     <div key={e.id} className="flex items-center gap-1.5 text-[11px]">
                       <span
                         className={cn(
-                          "shrink-0 rounded border px-1 py-0 font-mono text-[10px]",
-                          e.method === "GET"
-                            ? "border-sage/25 bg-sage/12 text-sage-strong"
-                            : "border-steel/25 bg-steel/10 text-steel-strong",
+                          "shrink-0 rounded-full px-1.5 py-0 font-mono text-[10px]",
+                          e.method === "GET" ? "bg-sage text-sage-strong" : "bg-steel text-steel-strong",
                         )}
                       >
                         {e.method}
@@ -1144,38 +1160,34 @@ export default function DashboardPage() {
           <SectionTitle icon={ShieldCheckIcon}>System status</SectionTitle>
 
           <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+            <div className="flex items-center justify-between rounded-2xl bg-muted px-3 py-2">
               <div className="text-xs text-muted-foreground">LLM config</div>
-              <Badge
-                variant="outline"
+              <span
                 className={cn(
-                  "text-[10px]",
-                  stats?.llm_configured
-                    ? "border-sage/25 bg-sage/12 text-sage-strong"
-                    : "border-destructive/25 bg-destructive/10 text-destructive",
+                  "rounded-full px-2.5 py-0.5 text-[10px] font-medium",
+                  stats?.llm_configured ? "bg-sage text-sage-strong" : "bg-accent text-accent-foreground",
                 )}
               >
                 {stats?.llm_configured ? "Configured" : "Not configured"}
-              </Badge>
+              </span>
             </div>
 
-            <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+            <div className="flex items-center justify-between rounded-2xl bg-muted px-3 py-2">
               <div className="text-xs text-muted-foreground">Traffic capture</div>
-              <Badge
-                variant="outline"
+              <span
                 className={cn(
-                  "text-[10px]",
+                  "rounded-full px-2.5 py-0.5 text-[10px] font-medium",
                   settings?.traffic_capture
-                    ? "border-steel/25 bg-steel/10 text-steel-strong"
-                    : "border-border/70 text-muted-foreground",
+                    ? "bg-steel text-steel-strong"
+                    : "bg-muted text-muted-foreground ring-1 ring-border",
                 )}
               >
                 {settings?.traffic_capture ? "On" : "Off"}
-              </Badge>
+              </span>
             </div>
 
             {activeProfile && (
-              <div className="flex items-center justify-between rounded-lg border border-border/70 bg-muted/30 px-3 py-2">
+              <div className="flex items-center justify-between rounded-2xl bg-muted px-3 py-2">
                 <div className="text-xs text-muted-foreground">Active model</div>
                 <span className="font-mono text-[11px]">{activeProfile.model}</span>
               </div>
@@ -1185,16 +1197,18 @@ export default function DashboardPage() {
           {/* pending approvals */}
           {pendingCount > 0 && (
             <div className="mt-3">
-              <div className="mb-1.5 text-[11px] font-medium text-ochre-strong">Pending approvals ({pendingCount})</div>
+              <div className="mb-1.5 text-[11px] font-medium text-ochre-strong">
+                Pending approvals (<span className="tabular-nums">{pendingCount}</span>)
+              </div>
               <div className="flex flex-col gap-1.5">
                 {pending.slice(0, 3).map((p) => (
                   <Link
                     key={p.id}
                     href="/system/intercept/approvals"
-                    className="flex items-center justify-between rounded-lg border border-ochre/20 bg-ochre/10 px-2.5 py-2 transition-colors hover:bg-ochre/12"
+                    className="flex items-center justify-between rounded-2xl bg-ochre px-3 py-2 transition-colors hover:bg-ochre/70"
                   >
                     <div className="min-w-0">
-                      <div className="text-[11px] font-medium">{p.tool_name}</div>
+                      <div className="font-mono text-[11px] font-medium">{p.tool_name}</div>
                       <div className="text-[10px] text-muted-foreground">{p.agent_name}</div>
                     </div>
                     <ArrowUpRightIcon className="size-3 shrink-0 text-ochre-strong" />
@@ -1213,7 +1227,7 @@ export default function DashboardPage() {
           )}
 
           {pendingCount === 0 && (
-            <div className="mt-3 flex flex-col items-center gap-1.5 rounded-lg border border-dashed border-border/70 px-3 py-4 text-center text-[11px] text-muted-foreground">
+            <div className="mt-3 flex flex-col items-center gap-1.5 rounded-2xl bg-muted/60 px-3 py-4 text-center text-[11px] text-muted-foreground">
               <ShieldCheckIcon className="size-4 opacity-60" />
               No pending interception approvals
             </div>

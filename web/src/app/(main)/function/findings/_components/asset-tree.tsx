@@ -359,16 +359,16 @@ function AssetTreeRow({
         title={`${KIND_LABEL[node.kind] ?? node.kind} · ${node.label}`}
       >
         <Icon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className={cn("min-w-0 truncate", selected && "font-medium")}>{node.display}</span>
+        <span className={cn("min-w-0 truncate font-mono", selected && "font-medium")}>{node.display}</span>
       </button>
       <span className="flex shrink-0 items-center gap-1.5 pr-1 text-[11px] tabular-nums">
         {node.critical > 0 && (
-          <span className="text-destructive" title={`Critical ${node.critical}`}>
+          <span className="text-primary" title={`Critical ${node.critical}`}>
             {node.critical}
           </span>
         )}
         {node.high > 0 && (
-          <span className="text-primary" title={`High ${node.high}`}>
+          <span className="text-sev-high-strong" title={`High ${node.high}`}>
             {node.high}
           </span>
         )}

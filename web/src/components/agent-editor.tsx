@@ -332,7 +332,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       <TabsContent value="prompt" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <div className="grid gap-4">
           {(showLLM || showConfig || showWebSearch || showInteractiveShell) && (
-            <div className="grid gap-3 rounded-md border p-3">
+            <div className="grid gap-3 rounded-[20px] bg-muted/30 p-3">
               {showLLM && (
                 <div className="grid gap-1.5">
                   <Label htmlFor="llm-profile" className="text-xs">
@@ -445,10 +445,10 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                     <button
                       type="button"
                       onClick={() => setPrompt((p) => `${p}{{.${v.name}}}`)}
-                      className="hover:bg-muted inline-flex items-center gap-1 rounded-md border bg-muted/40 px-2 py-1 font-mono text-xs"
+                      className="hover:bg-secondary inline-flex items-center gap-1 rounded-full bg-secondary px-2 py-1 font-mono text-xs"
                     >
                       {`{{.${v.name}}}`}
-                      <Badge variant="secondary" className="px-1 py-0 text-[10px]">
+                      <Badge variant="secondary" className="px-1.5 py-0.5 text-[11px]">
                         {v.source}
                       </Badge>
                     </button>
@@ -485,7 +485,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                     All {`{{.Var}}`} have been replaced by the backend with sample values.
                   </DialogDescription>
                 </DialogHeader>
-                <div className="max-h-[60vh] overflow-auto rounded-md border bg-muted/30 p-3">
+                <div className="max-h-[60vh] overflow-auto rounded-xl bg-muted/40 p-3">
                   <Markdown text={preview} />
                 </div>
               </DialogContent>
@@ -684,7 +684,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               <Separator />
               <div className="grid gap-1.5">
                 <Label className="text-muted-foreground text-xs">Built-in default (read-only, for reference)</Label>
-                <pre className="text-muted-foreground max-h-40 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs whitespace-pre-wrap">
+                <pre className="text-muted-foreground max-h-40 overflow-y-auto rounded-xl bg-muted/40 p-2 text-xs whitespace-pre-wrap">
                   {wrapupDefault}
                 </pre>
               </div>
@@ -743,7 +743,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               {ttWrapupDefault && (
                 <div className="grid gap-1.5">
                   <Label className="text-muted-foreground text-xs">Built-in default (read-only, for reference)</Label>
-                  <pre className="text-muted-foreground max-h-40 overflow-y-auto rounded-md border bg-muted/30 p-2 text-xs whitespace-pre-wrap">
+                  <pre className="text-muted-foreground max-h-40 overflow-y-auto rounded-xl bg-muted/40 p-2 text-xs whitespace-pre-wrap">
                     {ttWrapupDefault}
                   </pre>
                 </div>
@@ -761,7 +761,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
             <label
               key={m.id}
               htmlFor={`${uid}-mcp-${m.id}`}
-              className="flex items-center gap-2 rounded-md border p-2 text-sm"
+              className="flex items-center gap-2 rounded-xl bg-muted/40 p-2.5 text-sm"
             >
               <Checkbox
                 id={`${uid}-mcp-${m.id}`}
@@ -784,7 +784,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
             <label
               key={s.name}
               htmlFor={`${uid}-skill-${i}`}
-              className="flex items-center gap-2 rounded-md border p-2 text-sm"
+              className="flex items-center gap-2 rounded-xl bg-muted/40 p-2.5 text-sm"
             >
               <Checkbox
                 id={`${uid}-skill-${i}`}
@@ -810,7 +810,7 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
               <label
                 key={t.key}
                 htmlFor={`${uid}-tool-${i}`}
-                className={cn("flex items-center gap-2 rounded-md border p-2 text-sm", gated && "opacity-60")}
+                className={cn("flex items-center gap-2 rounded-xl bg-muted/40 p-2.5 text-sm", gated && "opacity-60")}
               >
                 <Checkbox
                   id={`${uid}-tool-${i}`}
@@ -820,12 +820,12 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
                 />
                 <span className="font-mono text-xs">{t.key}</span>
                 {isTraffic && (
-                  <Badge variant="secondary" className="px-1 py-0 text-[9px]">
+                  <Badge variant="secondary" className="px-1.5 py-0.5 text-[11px]">
                     Traffic
                   </Badge>
                 )}
                 {!t.enabled && (
-                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">
+                  <Badge variant="outline" className="text-destructive px-1.5 py-0.5 text-[11px]">
                     Disabled
                   </Badge>
                 )}
@@ -890,7 +890,7 @@ function computeDiff(oldText: string, newText: string): DiffLine[] {
 function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
   const lines = React.useMemo(() => computeDiff(oldText, newText), [oldText, newText]);
   return (
-    <pre className="max-h-[60vh] overflow-auto rounded-md border bg-muted/30 p-2 font-mono text-xs leading-5">
+    <pre className="max-h-[60vh] overflow-auto rounded-xl bg-muted/40 p-2 font-mono text-xs leading-5">
       {lines.map((l, idx) => (
         <div
           key={idx}
@@ -1110,7 +1110,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
       </p>
 
       {/* post-trigger handling policy */}
-      <div className="grid gap-3 rounded-md border p-3">
+      <div className="grid gap-3 rounded-[20px] bg-muted/30 p-3">
         <Label className="text-muted-foreground text-xs">
           Post-trigger handling policy (how triggers are queued/merged to run)
         </Label>
@@ -1190,7 +1190,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
       </div>
 
       {/* create / edit trigger */}
-      <div className="grid gap-3 rounded-md border p-3">
+      <div className="grid gap-3 rounded-[20px] bg-muted/30 p-3">
         <Label className="text-muted-foreground text-xs">
           {editingId != null
             ? `Edit trigger #${editingId} (click "Save changes" when done)`
@@ -1297,7 +1297,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
                 Select the tools to watch (at least one); each time these tools finish a <b>call</b> during task
                 execution, a trigger fires. {toolNames.length} selected.
               </div>
-              <div className="max-h-40 overflow-y-auto rounded-md border p-2">
+              <div className="max-h-40 overflow-y-auto rounded-xl bg-muted/40 p-2">
                 {tools.length === 0 && <span className="text-muted-foreground text-xs">(tool list is empty)</span>}
                 <div className="grid gap-1">
                   {tools.map((tool, i) => (
@@ -1366,8 +1366,8 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
           <div
             key={t.id}
             className={cn(
-              "flex items-start gap-2 rounded-md border p-2 text-sm",
-              editingId === t.id && "border-primary bg-primary/5",
+              "flex items-start gap-2 rounded-xl bg-muted/40 p-2.5 text-sm",
+              editingId === t.id && "bg-accent",
             )}
           >
             <Switch checked={t.enabled} onCheckedChange={() => toggleEnabled(t)} className="mt-0.5" />
@@ -1375,7 +1375,7 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="font-medium">{condLabel(t)}</span>
                 {!t.enabled && (
-                  <Badge variant="outline" className="text-destructive px-1 py-0 text-[9px]">
+                  <Badge variant="outline" className="text-destructive px-1.5 py-0.5 text-[11px]">
                     Disabled
                   </Badge>
                 )}

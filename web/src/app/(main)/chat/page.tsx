@@ -135,8 +135,8 @@ function groupByAgent(conversations: Conversation[], agentByKey: Map<string, Age
 // console — shown while a turn is streaming.
 function LiveBadge() {
   return (
-    <span className="inline-flex items-center gap-1 rounded bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:text-blue-400">
-      <span className="size-1 animate-pulse rounded-full bg-blue-500" />
+    <span className="inline-flex items-center gap-1 rounded-full bg-steel px-2 py-0.5 text-[10px] font-medium text-steel-strong">
+      <span className="size-1 animate-pulse rounded-full bg-steel-strong" />
       Live
     </span>
   );
@@ -186,13 +186,13 @@ function Composer({
     onSend();
   }
   return (
-    <div className="border-t p-3">
+    <div className="p-3">
       {atts.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-1.5">
           {atts.map((a) => (
             <div
               key={a.path}
-              className="flex items-center gap-1.5 rounded-md border bg-muted/50 px-2 py-1 text-xs"
+              className="flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-xs"
               title={a.path}
             >
               <PaperclipIcon className="size-3 shrink-0 text-primary" />
@@ -323,14 +323,14 @@ function LLMProfileRow({
               setOpen(false);
             }}
             className={cn(
-              "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
+              "flex w-full flex-col rounded-2xl px-2 py-1.5 text-left hover:bg-accent",
               selected == null && "bg-accent",
             )}
           >
             <span className="text-sm">Default{activeDefault ? ` (${activeDefault.name})` : ""}</span>
             {activeDefault && (
               <span className="text-muted-foreground text-[11px]">
-                {activeDefault.format} · {activeDefault.model}
+                {activeDefault.format} · <span className="font-mono">{activeDefault.model}</span>
               </span>
             )}
           </button>
@@ -343,13 +343,13 @@ function LLMProfileRow({
                 setOpen(false);
               }}
               className={cn(
-                "flex w-full flex-col rounded px-2 py-1.5 text-left hover:bg-accent",
+                "flex w-full flex-col rounded-2xl px-2 py-1.5 text-left hover:bg-accent",
                 selected === Number(p.id) && "bg-accent",
               )}
             >
               <span className="text-sm">{p.name}</span>
               <span className="text-muted-foreground text-[11px]">
-                {p.format} · {p.model}
+                {p.format} · <span className="font-mono">{p.model}</span>
               </span>
             </button>
           ))}
@@ -771,7 +771,7 @@ function ChatView({
   return (
     <SideQuestionWorkspace side={side} label={agent?.name ?? conv.agent_key} composerLayout="inline">
       {/* header: which agent + live + token meta */}
-      <div className="flex min-w-0 flex-wrap items-center gap-2 border-b px-4 py-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 px-4 py-3">
         <Bot className="text-muted-foreground size-4 shrink-0" />
         <span className="min-w-0 max-w-48 truncate text-sm font-medium">{agent?.name ?? conv.agent_key}</span>
         <span className="text-muted-foreground hidden shrink-0 font-mono text-xs sm:inline">{conv.agent_key}</span>
@@ -910,7 +910,7 @@ const ConversationItem = React.memo(function ConversationItem({
   return (
     <div
       className={cn(
-        "group flex min-w-0 items-center gap-1 rounded-md pr-1 transition-colors",
+        "group flex min-w-0 items-center gap-1 rounded-2xl pr-1 transition-colors",
         active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
       )}
     >
@@ -938,7 +938,7 @@ const ConversationItem = React.memo(function ConversationItem({
               onCancelRename();
             }
           }}
-          className="border-input bg-background min-w-0 flex-1 rounded-md border px-2 py-1 text-sm"
+          className="min-w-0 flex-1 rounded-full border border-transparent bg-secondary px-3 py-1 text-sm"
         />
       ) : (
         <button
@@ -946,7 +946,7 @@ const ConversationItem = React.memo(function ConversationItem({
           onClick={() => onSelect(conv.id)}
           onDoubleClick={() => onStartRename(conv)}
           title="Double-click to rename"
-          className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left"
+          className="min-w-0 flex-1 rounded-2xl px-2 py-1.5 text-left"
         >
           <div className="flex min-w-0 items-center gap-1.5">
             {pinned && <PinIcon className="text-primary size-3 shrink-0" aria-label="Pinned" />}
@@ -966,7 +966,7 @@ const ConversationItem = React.memo(function ConversationItem({
                 <span className="shrink-0">·</span>
               </>
             )}
-            <span className="shrink-0">
+            <span className="shrink-0 font-mono tabular-nums">
               {new Date(conv.created_at).toLocaleDateString("zh-CN", {
                 month: "numeric",
                 day: "numeric",
@@ -974,7 +974,7 @@ const ConversationItem = React.memo(function ConversationItem({
                 minute: "2-digit",
               })}
             </span>
-            <span className="shrink-0 opacity-60">#{conv.id}</span>
+            <span className="shrink-0 font-mono tabular-nums opacity-60">#{conv.id}</span>
           </div>
         </button>
       )}
@@ -1045,7 +1045,7 @@ function AgentGroupHeader({
       aria-expanded={!collapsed}
       title={collapsed ? `Expand "${group.name}"` : `Collapse "${group.name}"`}
       className={cn(
-        "sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-md bg-card px-1.5 py-1 text-left font-medium text-[11px] transition-colors hover:bg-accent/50",
+        "sticky top-0 z-10 flex min-w-0 items-center gap-1.5 rounded-full bg-card px-2 py-1 text-left font-medium text-[11px] transition-colors hover:bg-accent/50",
         collapsed && hasActive ? "text-foreground" : "text-muted-foreground",
       )}
     >
@@ -1379,8 +1379,8 @@ export default function ChatPage() {
     >
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,15rem)_minmax(0,1fr)] gap-3 md:grid-cols-[18rem_minmax(0,1fr)] md:grid-rows-[minmax(0,1fr)] md:gap-4">
         {/* left: conversation list */}
-        <div className="bg-card flex flex-col overflow-hidden rounded-lg border">
-          <div className="flex flex-col gap-2 border-b p-2">
+        <div className="bg-card flex flex-col overflow-hidden rounded-[20px]">
+          <div className="flex flex-col gap-2 p-2.5">
             <Button size="sm" className="w-full" onClick={() => selectConversation(null)}>
               <PlusIcon /> New conversation
             </Button>
@@ -1531,7 +1531,7 @@ export default function ChatPage() {
         </div>
 
         {/* right: chat view */}
-        <div className="bg-card flex min-w-0 flex-col overflow-hidden rounded-lg border">
+        <div className="bg-card flex min-w-0 flex-col overflow-hidden rounded-[20px]">
           {selected ? (
             <ChatView
               key={selected.id}

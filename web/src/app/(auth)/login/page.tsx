@@ -71,8 +71,8 @@ export default function LoginPage() {
       const { token } = await api.login("Red", password);
       auth.setToken(token);
       window.location.replace("/function/tasks");
-    } catch {
-      setError("Incorrect username or password");
+    } catch (e) {
+      setError((e as Error).message || "Incorrect username or password");
     } finally {
       setLoading(false);
     }
@@ -80,86 +80,73 @@ export default function LoginPage() {
 
   if (checking) {
     return (
-      <div role="status" className="flex min-h-dvh items-center justify-center text-muted-foreground">
+      <div role="status" className="flex items-center justify-center py-12 text-muted-foreground text-sm">
         Checking login state…
       </div>
     );
   }
 
   return (
-    <div className="flex h-dvh">
-      {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-[var(--panel-ink)] lg:flex lg:w-[38%]">
-        <div className="flex flex-col items-center gap-6">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="Red" width={32} height={32} className="size-8 brightness-0 invert" />
-          <div className="flex flex-col items-center gap-1.5">
-            <span className="font-medium text-[var(--panel-ink-foreground)] text-lg tracking-tight">Red</span>
-            <span className="text-[var(--panel-ink-foreground)]/55 text-xs">Security testing workspace</span>
-          </div>
+    <>
+      <div className="space-y-6">
+        <div className="space-y-1.5">
+          <h1 className="font-heading font-medium text-[30px] leading-[1.15] tracking-[-0.01em]">Sign in</h1>
+          <p className="text-muted-foreground text-sm">Welcome back — enter your password to continue using Red</p>
         </div>
-      </div>
-
-      {/* Right panel */}
-      <div className="flex w-full items-center justify-center bg-background px-6 py-12 lg:w-[62%]">
-        <div className="w-full max-w-sm space-y-8">
-          <div className="space-y-1.5">
-            <h1 className="font-medium text-xl tracking-tight">Sign in</h1>
-            <p className="text-[13px] text-muted-foreground">
-              Welcome back — enter your password to continue using Red
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="username">Username</Label>
+            <Input id="username" value="Red" readOnly className="bg-secondary/60 text-muted-foreground" />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="password">Password</Label>
+            <Input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="Enter your password"
+              autoFocus
+              autoComplete="current-password"
+            />
+          </div>
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="agree-terms"
+              checked={agreed}
+              onCheckedChange={(v) => setAgreed(v === true)}
+              className="mt-0.5"
+            />
+            <Label htmlFor="agree-terms" className="font-normal text-[13px] text-muted-foreground leading-relaxed">
+              I have read and agree to
+              <button
+                type="button"
+                onClick={() => setTermsOpen(true)}
+                className="mx-0.5 font-medium text-primary underline-offset-4 hover:underline"
+              >
+                Terms of Use
+              </button>
+            </Label>
+          </div>
+          {error && (
+            <p role="alert" className="rounded-2xl bg-accent px-4 py-3 text-accent-foreground text-sm">
+              {error}
             </p>
-          </div>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label htmlFor="username">Username</Label>
-              <Input id="username" value="Red" readOnly className="bg-muted/60 text-muted-foreground" />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter your password"
-                autoFocus
-                autoComplete="current-password"
-              />
-            </div>
-            <div className="flex items-start gap-2">
-              <Checkbox
-                id="agree-terms"
-                checked={agreed}
-                onCheckedChange={(v) => setAgreed(v === true)}
-                className="mt-0.5"
-              />
-              <Label htmlFor="agree-terms" className="font-normal text-[13px] text-muted-foreground leading-relaxed">
-                I have read and agree to
-                <button
-                  type="button"
-                  onClick={() => setTermsOpen(true)}
-                  className="mx-0.5 font-medium text-primary underline-offset-4 hover:underline"
-                >
-                  Terms of Use
-                </button>
-              </Label>
-            </div>
-            {error && <p className="text-[13px] text-destructive">{error}</p>}
-            <Button type="submit" className="h-10 w-full" disabled={loading || !password || !agreed}>
-              {loading ? "Signing in..." : "Sign in"}
-            </Button>
-          </form>
-        </div>
+          )}
+          <Button type="submit" className="h-10 w-full" disabled={loading || !password || !agreed}>
+            {loading ? "Signing in..." : "Sign in"}
+          </Button>
+        </form>
       </div>
 
       <Dialog open={termsOpen} onOpenChange={setTermsOpen}>
-        <DialogContent className="gap-0 overflow-hidden rounded-[12px] border border-border p-0 shadow-lg ring-0 sm:max-w-2xl">
-          <DialogHeader className="flex-row items-center gap-3 border-border border-b px-6 py-5">
-            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <DialogContent className="gap-0 overflow-hidden rounded-[24px] border-0 p-0 shadow-xl ring-0 sm:max-w-2xl">
+          <DialogHeader className="flex-row items-center gap-3 px-6 pt-6 pb-4">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-accent text-accent-foreground">
               <ShieldCheck className="size-4" />
             </div>
             <div className="space-y-1">
-              <DialogTitle className="font-medium text-sm">Red Terms of Use and Disclaimer</DialogTitle>
+              <DialogTitle className="font-medium text-base">Red Terms of Use and Disclaimer</DialogTitle>
               <p className="text-muted-foreground text-xs">
                 Version v1.1 · Effective 2026-10-11 · Please read all the following terms in full before signing in
               </p>
@@ -169,9 +156,9 @@ export default function LoginPage() {
           <div
             ref={termsBodyRef}
             onScroll={handleTermsScroll}
-            className="max-h-[60vh] space-y-5 overflow-y-auto px-6 py-6 text-muted-foreground text-sm leading-relaxed"
+            className="max-h-[60vh] space-y-5 overflow-y-auto px-6 py-2 text-muted-foreground text-sm leading-relaxed"
           >
-            <p className="rounded-[10px] border border-border bg-muted/40 p-4 text-foreground/80">
+            <p className="rounded-[16px] bg-secondary p-4 text-foreground/80">
               This Terms of Use and Disclaimer (the "Statement") is the agreement between you and the Red project
               authors and contributors regarding your use of this software. Please read it carefully and fully
               understand each provision before use, especially the disclaimer, liability-limitation, and prohibition
@@ -185,7 +172,7 @@ export default function LoginPage() {
 
             <section className="space-y-1.5">
               <h4 className="flex items-center gap-2 font-medium text-foreground text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-secondary font-semibold text-muted-foreground text-xs tabular-nums">
                   1
                 </span>
                 Article 1 · Definitions and Open-Source License
@@ -201,7 +188,7 @@ export default function LoginPage() {
 
             <section className="space-y-1.5">
               <h4 className="flex items-center gap-2 font-medium text-foreground text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-secondary font-semibold text-muted-foreground text-xs tabular-nums">
                   2
                 </span>
                 Article 2 · Permitted Scope of Use
@@ -219,13 +206,13 @@ export default function LoginPage() {
 
             <section className="space-y-2">
               <h4 className="flex items-center gap-2 font-medium text-destructive text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-destructive/10 font-semibold text-destructive text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-accent font-semibold text-accent-foreground text-xs tabular-nums">
                   3
                 </span>
                 <AlertTriangle className="size-4" />
                 Article 3 · Prohibited Conduct
               </h4>
-              <ul className="ml-7 list-decimal space-y-1.5 rounded-[10px] border border-destructive/20 bg-destructive/5 p-3 pl-8 text-foreground/80 marker:text-destructive/70">
+              <ul className="ml-7 list-decimal space-y-1.5 rounded-[16px] bg-accent/70 p-3 pl-8 text-foreground/80 marker:text-accent-foreground/70">
                 <li>
                   Strictly forbidden: scanning, probing, exploiting, or attacking any system whose owner has not
                   explicitly authorized you to test it, or exceeding the authorized scope or a program's rules of
@@ -248,7 +235,7 @@ export default function LoginPage() {
 
             <section className="space-y-1.5">
               <h4 className="flex items-center gap-2 font-medium text-foreground text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-secondary font-semibold text-muted-foreground text-xs tabular-nums">
                   4
                 </span>
                 Article 4 · Intellectual Property
@@ -263,7 +250,7 @@ export default function LoginPage() {
 
             <section className="space-y-1.5">
               <h4 className="flex items-center gap-2 font-medium text-foreground text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-secondary font-semibold text-muted-foreground text-xs tabular-nums">
                   5
                 </span>
                 Article 5 · Data and Privacy
@@ -278,7 +265,7 @@ export default function LoginPage() {
 
             <section className="space-y-1.5">
               <h4 className="flex items-center gap-2 font-medium text-foreground text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-secondary font-semibold text-muted-foreground text-xs tabular-nums">
                   6
                 </span>
                 Article 6 · Compliance and Legal Liability
@@ -299,7 +286,7 @@ export default function LoginPage() {
 
             <section className="space-y-1.5">
               <h4 className="flex items-center gap-2 font-medium text-foreground text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-secondary font-semibold text-muted-foreground text-xs tabular-nums">
                   7
                 </span>
                 Article 7 · Disclaimer and Limitation of Liability
@@ -317,7 +304,7 @@ export default function LoginPage() {
 
             <section className="space-y-1.5">
               <h4 className="flex items-center gap-2 font-medium text-foreground text-sm">
-                <span className="flex size-5 items-center justify-center rounded-md bg-muted font-semibold text-muted-foreground text-xs tabular-nums">
+                <span className="flex size-5 items-center justify-center rounded-full bg-secondary font-semibold text-muted-foreground text-xs tabular-nums">
                   8
                 </span>
                 Article 8 · Changes to the Terms and Final Interpretation
@@ -332,7 +319,7 @@ export default function LoginPage() {
             </section>
           </div>
 
-          <DialogFooter className="mx-0 mb-0 flex-col items-stretch gap-2 rounded-b-[12px] border-border border-t bg-transparent px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+          <DialogFooter className="mx-0 mb-0 flex-col items-stretch gap-3 rounded-b-[24px] border-0 bg-transparent px-6 pt-2 pb-6 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-muted-foreground text-xs">
               {readToEnd ? "You have read all the terms" : "Scroll the terms to the bottom to confirm"}
             </p>
@@ -351,6 +338,6 @@ export default function LoginPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    </div>
+    </>
   );
 }

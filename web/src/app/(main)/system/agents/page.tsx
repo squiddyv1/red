@@ -6,6 +6,7 @@ import { Bot, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
 import { AgentEditor } from "@/components/agent-editor";
+import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,7 +18,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -49,25 +49,21 @@ function AgentGridCard({ agent, onOpen, onDeleted }: { agent: Agent; onOpen: () 
     }
   }
   return (
-    <div className="hover:border-primary/50 group relative flex flex-col gap-2 rounded-lg border p-4 transition-colors">
+    <div className="group relative flex flex-col gap-2 rounded-2xl bg-muted/40 p-4 transition-colors hover:bg-muted/60">
       <button type="button" onClick={onOpen} className="flex flex-col gap-2 text-left">
         <div className="flex flex-wrap items-center gap-2">
           <Bot className="text-muted-foreground size-4" />
           <span className="text-sm font-medium">{agent.name}</span>
-          <span className="text-muted-foreground font-mono text-xs">{agent.key}</span>
+          <span className="text-muted-foreground font-mono text-[11px]">{agent.key}</span>
           {agent.builtin ? (
-            <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
-              Built-in
-            </Badge>
+            <span className="rounded-full bg-background px-2 py-0.5 text-[11px] text-muted-foreground">Built-in</span>
           ) : (
-            <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+            <span className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground">
               Custom
-            </Badge>
+            </span>
           )}
           {!agent.enabled && (
-            <Badge variant="outline" className="text-destructive px-1.5 py-0 text-[10px]">
-              Disabled
-            </Badge>
+            <span className="rounded-full bg-accent px-2 py-0.5 text-[11px] text-accent-foreground">Disabled</span>
           )}
         </div>
         <p className="text-muted-foreground line-clamp-2 min-h-8 text-xs">
@@ -76,10 +72,10 @@ function AgentGridCard({ agent, onOpen, onDeleted }: { agent: Agent; onOpen: () 
             agent.description || "(no description)"
           }
         </p>
-        <div className="text-muted-foreground flex flex-wrap gap-1.5 text-[10px]">
-          <span className="rounded border px-1.5 py-0.5">MCP {agent.mcp_count ?? 0}</span>
-          <span className="rounded border px-1.5 py-0.5">Skill {agent.skill_count ?? 0}</span>
-          <span className="rounded border px-1.5 py-0.5">Tools {agent.tool_count ?? 0}</span>
+        <div className="text-muted-foreground flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+          <span className="rounded-full bg-background px-2 py-0.5">MCP {agent.mcp_count ?? 0}</span>
+          <span className="rounded-full bg-background px-2 py-0.5">Skill {agent.skill_count ?? 0}</span>
+          <span className="rounded-full bg-background px-2 py-0.5">Tools {agent.tool_count ?? 0}</span>
         </div>
       </button>
       {!agent.builtin && (
@@ -217,20 +213,18 @@ export default function AgentsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Agent</h1>
-          <p className="text-muted-foreground text-sm">
-            Prompts/configs for built-in agents, plus creating and managing custom conversational agents
-          </p>
-        </div>
-        <CreateAgentDialog
-          onCreated={(key) => {
-            reload();
-            setEditKey(key);
-          }}
-        />
-      </div>
+      <PageHeader
+        title="Agents"
+        subtitle="Prompts and configs for built-in agents, plus custom conversational agents"
+        actions={
+          <CreateAgentDialog
+            onCreated={(key) => {
+              reload();
+              setEditKey(key);
+            }}
+          />
+        }
+      />
 
       <Card>
         <CardHeader>
@@ -262,9 +256,9 @@ export default function AgentsPage() {
                   {editing.name}
                   <span className="text-muted-foreground font-mono text-xs">{editing.key}</span>
                   {!editing.builtin && (
-                    <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                    <span className="rounded-full border border-border px-2 py-0.5 text-[11px] font-normal text-muted-foreground">
                       Custom
-                    </Badge>
+                    </span>
                   )}
                 </SheetTitle>
                 <SheetDescription>

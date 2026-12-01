@@ -43,7 +43,7 @@ function FindingRef({ finding, contextTaskId }: { finding: FindingDuplicateSumma
         {findingLabel(finding)}
       </Link>
       <StatusBadge domain="severity" value={finding.severity} dot />
-      <span className="text-muted-foreground text-xs">{relativeTime(finding.created_at)}</span>
+      <span className="text-muted-foreground text-xs tabular-nums">{relativeTime(finding.created_at)}</span>
     </span>
   );
 }
@@ -75,20 +75,22 @@ export function DuplicateReviewCard({
   };
 
   return (
-    <Card className="border-primary/25 bg-primary/[0.03] py-0" aria-busy={pending !== null}>
-      <CardContent className="flex flex-col gap-2.5 px-4 py-3">
+    <Card className="bg-accent/40 py-0" aria-busy={pending !== null}>
+      <CardContent className="flex flex-col gap-2.5 px-5 py-4">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
+          <span className="bg-primary/10 text-primary flex size-6 shrink-0 items-center justify-center rounded-full">
             <CopyIcon className="size-3.5" />
           </span>
-          <span className="font-medium">Possible duplicate</span>
-          <Badge variant="secondary">{Math.round(review.score * 100)}% match</Badge>
+          <span className="text-[15px] font-medium">Possible duplicate</span>
+          <Badge variant="outline" className="bg-card border-transparent tabular-nums">
+            {Math.round(review.score * 100)}% match
+          </Badge>
         </div>
         <p className="text-muted-foreground text-sm">
           <FindingRef finding={review.duplicate} contextTaskId={contextTaskId} /> looks like{" "}
           <FindingRef finding={review.primary} contextTaskId={contextTaskId} />.
         </p>
-        {review.reason ? <p className="break-words text-sm">{review.reason}</p> : null}
+        {review.reason ? <p className="text-muted-foreground break-words text-sm">{review.reason}</p> : null}
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-muted-foreground text-sm">Consolidate into the older finding?</span>
           <div className="flex flex-wrap gap-2">
