@@ -136,7 +136,7 @@ COPY --from=build /out/artex /app/artex
 COPY start.sh /app/start.sh
 # Secrets-at-rest key rotation (README: "Rotating the keys").
 COPY scripts/rotate-secrets.sh /app/scripts/rotate-secrets.sh
-RUN chmod +x /app/artex /app/start.sh /app/scripts/rotate-secrets.sh && mkdir -p /app/keys
+RUN chmod +x /app/artex /app/start.sh /app/scripts/rotate-secrets.sh && mkdir -p -m 0700 /app/keys
 COPY skills/ /app/skills/
 # persistence points: data/ (SQLite, task files) and keys/ (jwt.key, via ARTEX_JWT_KEY_DIR)
 VOLUME ["/app/data", "/app/keys"]

@@ -46,6 +46,12 @@ func printBanner(addr string) {
 // main maps run's result onto the process exit code. The body lives in a
 // function that can *return* rather than os.Exit, so its own defers still run.
 func main() {
+	// Started as the Bash PATH shim or as an MCP stdio command wrapper: rebuild the
+	// agent environment and exec the real program. It returns only for an ordinary
+	// start.
+	server.RunAgentEnvShimIfRequested(os.Args)
+	// Before any listener or child exists: keep the secrets out of /proc/<pid>/environ.
+	server.SealProcessEnv()
 	os.Exit(run())
 }
 
@@ -110,6 +116,19 @@ func run() int {
 	// JWT signing key directory (it also holds secret.key, see db.InitSecrets).
 	keyDir := config.KeyDir()
 	log.Printf("[config] JWT key directory: %s", keyDir)
+	// The key files and the config file (which can carry the database DSN) are
+	// owner-only before anything reads or spawns: an agent process must not be able
+	// to read them, or plant one for the next start (secret_perms.go).
+	if err := server.PrepareSecretPermissions(keyDir, cfgPath); err != nil {
+		log.Printf("[config] %v", err)
+		return 1
+	}
+	// Agent processes get a fixed allowlisted environment (agent_env.go). The PATH
+	// shim must be in place before anything can start a shell or a stdio MCP server.
+	if err := server.InstallAgentEnvShim(); err != nil {
+		log.Printf("[exec] %v", err)
+		return 1
+	}
 	// Proxies whose X-Forwarded-For the login rate limit reads; empty trusts none.
 	trusted, err := server.ParseTrustedProxies(os.Getenv("ARTEX_TRUSTED_PROXIES"))
 	if err != nil {
@@ -119,7 +138,7 @@ func run() int {
 	if len(trusted) > 0 {
 		log.Printf("[config] trusted proxies: %v", trusted)
 	}
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted))
+	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithAgentEnv(), server.WithTrustedProxies(trusted))
 	// ReadTimeout bounds how long the request headers and body may take to
 	// arrive. It does not limit how long a handler runs, so the event streams
 	// stay open. WriteTimeout is left unset: a write deadline would cut them.
