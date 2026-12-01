@@ -190,11 +190,13 @@ export default function LLMRecordsPage() {
   }, [session]);
 
   // Reset page on filter change.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the filters are the trigger — any change must reset to page 0
   React.useEffect(() => {
     setPage(0);
   }, [sessionQ, model, size, pickedTask]);
 
   // Load list.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick is the manual-refresh trigger
   React.useEffect(() => {
     let alive = true;
     setLoading(true);
