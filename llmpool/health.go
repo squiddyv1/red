@@ -10,6 +10,8 @@
 package llmpool
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -158,6 +160,50 @@ func (r *Registry) Trip(id int64, errMsg string, hard bool) (tripped bool) {
 		r.persist(id, *st)
 	}
 	return tripped
+}
+
+// RecordCall applies the failover health policy to one provider call. The Pool
+// calls it for every member attempt, and a caller that runs a provider directly
+// (a task selection that bypasses the Pool) calls it too, so a profile's state
+// does not depend on which path the request took.
+//
+// stream tells a streaming call from an atomic one; committed says whether any
+// event already reached the caller (streaming only). The rules are the ones the
+// Pool applies:
+//
+//   - a completed call (err == nil) clears the state with Pass;
+//   - a deterministic failure that does not trigger failover (a 4xx the provider
+//     would repeat everywhere) clears the state on both transports, so a profile
+//     is not blamed for a malformed request — our fork's fix for the old
+//     Stream/Complete asymmetry (ticket 31);
+//   - a cancelled or timed-out call is ignored: it says nothing about the profile;
+//   - a failover-eligible stream failure trips only before the first event: after
+//     that the caller already has output and the state is left alone;
+//   - a failover-eligible atomic failure trips.
+//
+// id 0 is a no-op (no profile to key, e.g. an environment-only configuration). It
+// returns whether this call opened the breaker, and the shortened error stored
+// with it.
+func (r *Registry) RecordCall(ctx context.Context, id int64, stream, committed bool, err error) (tripped bool, errMsg string) {
+	if id == 0 {
+		return false, ""
+	}
+	if err == nil {
+		r.Pass(id)
+		return false, ""
+	}
+	if !shouldFailover(ctx, err) {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, "" // the caller stopped it; not a health signal
+		}
+		r.Pass(id)
+		return false, ""
+	}
+	if stream && committed {
+		return false, ""
+	}
+	msg := trimErr(err)
+	return r.Trip(id, msg, isHardFailure(err)), msg
 }
 
 // Reset clears one profile's state — the UI's "Recover now" action.

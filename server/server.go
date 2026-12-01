@@ -69,6 +69,10 @@ type Server struct {
 	llmCfg    agent.Config // current LLM config (key not exposed)
 	llmOn     bool
 	llmProf   string // active LLM profile name (for llmrec tagging)
+	// llmProfileID is the llm_profiles row the global provider was built from
+	// (0 = environment-only configuration), used to key breaker health for the
+	// global path when failover is off and no Pool records it.
+	llmProfileID int64
 
 	// taskChatRuns guards the per-task main-agent run: the chat handler launches
 	// the agent on the server's background ctx (not the request ctx) and returns
