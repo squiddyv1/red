@@ -26,6 +26,7 @@ var noTargetTools = toolSet(
 	"get_worker_output", "get_worker_trace", "list_worker_traces", "search_all_worker_traces",
 	"add_hint", "add_intent", "steer_work", "kill_work",
 	"set_goals", "set_constraints", "list_goals", "prove_goal", "goal_met",
+	"report_planning_wait", "list_planning_continuations",
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
 	"list_untested_assets", "list_companies", "report_finding", "record_fact", "record_coverage",
 	"save_task_credential", "list_task_credentials",

@@ -1,6 +1,9 @@
 package agent
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // fakeEnrich records the triggers the tool layer hands to the enrichment engine.
 // Before insert_assets called the engine, the ToolSet field was assigned but
@@ -14,7 +17,7 @@ func (f *fakeEnrich) ResolveDomain(id int64, host string) {
 	f.resolved = append(f.resolved, host)
 }
 
-func (f *fakeEnrich) ProbeSite(id int64, url string) {
+func (f *fakeEnrich) ProbeSite(_ context.Context, id int64, url string) {
 	f.probed = append(f.probed, url)
 }
 
@@ -46,7 +49,7 @@ func TestInsertAssetsTriggersEnrichment(t *testing.T) {
 			enr := &fakeEnrich{}
 			ts := NewToolSet(nil, "worker")
 			ts.SetEnrich(enr)
-			ts.triggerEnrichment(tc.typ, 7, tc.item)
+			ts.triggerEnrichment(context.Background(), tc.typ, 7, tc.item)
 
 			if tc.wantDomain != "" {
 				if len(enr.resolved) != 1 || enr.resolved[0] != tc.wantDomain {
@@ -70,14 +73,14 @@ func TestInsertAssetsTriggersEnrichment(t *testing.T) {
 // tool sets built outside a worker run carry no engine, and that must not panic.
 func TestEnrichmentTriggerWithoutEngineIsNoop(t *testing.T) {
 	ts := NewToolSet(nil, "worker")
-	ts.triggerEnrichment("root_domain", 1, assetInputItem{Domain: "example.com"})
-	ts.triggerEnrichment("service", 2, assetInputItem{URL: "https://example.com/"})
+	ts.triggerEnrichment(context.Background(), "root_domain", 1, assetInputItem{Domain: "example.com"})
+	ts.triggerEnrichment(context.Background(), "service", 2, assetInputItem{URL: "https://example.com/"})
 
 	// A write that produced no id (a no-op upsert path) must not be triggered either.
 	enr := &fakeEnrich{}
 	ts.SetEnrich(enr)
-	ts.triggerEnrichment("root_domain", 0, assetInputItem{Domain: "example.com"})
-	ts.triggerEnrichment("service", -1, assetInputItem{URL: "https://example.com/"})
+	ts.triggerEnrichment(context.Background(), "root_domain", 0, assetInputItem{Domain: "example.com"})
+	ts.triggerEnrichment(context.Background(), "service", -1, assetInputItem{URL: "https://example.com/"})
 	if len(enr.resolved) != 0 || len(enr.probed) != 0 {
 		t.Fatalf("triggered without a persisted asset id: resolved %v probed %v", enr.resolved, enr.probed)
 	}

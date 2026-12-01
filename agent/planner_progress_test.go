@@ -250,7 +250,7 @@ func TestPlannerProgressCancellationDoesNotRetryOrBlock(t *testing.T) {
 	p, s, id := plannerProgressFixture(t, provider)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	_, _, err := p.Plan(ctx, id, nil, s, "comparison", nil, nil)
+	_, _, err := p.Plan(ctx, id, nil, s, "comparison", nil, nil, nil)
 	if !errors.Is(err, context.Canceled) || provider.calls != 0 {
 		t.Fatal(provider.calls, err)
 	}

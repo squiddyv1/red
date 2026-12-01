@@ -8,6 +8,7 @@
 # Environment:
 #   ARTEX_JWT_KEY_DIR  key directory holding jwt.key and secret.key (default: ./keys)
 #   ARTEX_PG_DSN       PostgreSQL DSN, for the atomic database re-encryption
+#   ARTEX_PG_HOST …    or the component variables Docker Compose sets (HOST/PORT/USER/PASSWORD/DBNAME/SSLMODE)
 #   ARTEX_BIN          path to the artex binary (default: auto-detected, else `go run ./cmd/artex`)
 #
 # Guarantees:
@@ -81,7 +82,13 @@ chmod 0600 "$TMP_JWT"
 gen_secret_key > "$TMP_SECRET"
 chmod 0600 "$TMP_SECRET"
 
-if [ "$FILES_ONLY" -eq 0 ] && [ -n "$DSN" ]; then
+# The database is reachable through an explicit DSN or through the component
+# variables Docker Compose sets (ARTEX_PG_HOST/PORT/USER/PASSWORD/DBNAME/SSLMODE);
+# the artex binary resolves either through config.PostgresDSN.
+if [ -n "$DSN" ]; then
+  export ARTEX_PG_DSN="$DSN"
+fi
+if [ "$FILES_ONLY" -eq 0 ] && { [ -n "$DSN" ] || [ -n "${ARTEX_PG_HOST:-}" ]; }; then
   if [ -f "$SECRET_PATH" ]; then
     OLD_SECRET_FOR_DB="$SECRET_PATH"
   else
@@ -90,21 +97,21 @@ if [ "$FILES_ONLY" -eq 0 ] && [ -n "$DSN" ]; then
     OLD_SECRET_FOR_DB="$TMP_SECRET"
   fi
   if [ -n "$ARTEX_BIN" ]; then
-    ARTEX_PG_DSN="$DSN" "$ARTEX_BIN" -rotate-secrets \
+    "$ARTEX_BIN" -rotate-secrets \
       -rotate-old-secret-file "$OLD_SECRET_FOR_DB" \
       -rotate-new-secret-file "$TMP_SECRET"
   elif command -v artex >/dev/null 2>&1; then
-    ARTEX_PG_DSN="$DSN" artex -rotate-secrets \
+    artex -rotate-secrets \
       -rotate-old-secret-file "$OLD_SECRET_FOR_DB" \
       -rotate-new-secret-file "$TMP_SECRET"
   else
     REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-    ( cd "$REPO_ROOT" && ARTEX_PG_DSN="$DSN" go run ./cmd/artex -rotate-secrets \
+    ( cd "$REPO_ROOT" && go run ./cmd/artex -rotate-secrets \
       -rotate-old-secret-file "$OLD_SECRET_FOR_DB" \
       -rotate-new-secret-file "$TMP_SECRET" )
   fi
 elif [ "$FILES_ONLY" -eq 0 ] && [ -f "$SECRET_PATH" ]; then
-  echo "[rotate-secrets] WARN: no database DSN (--dsn / ARTEX_PG_DSN); rotating the key files only." >&2
+  echo "[rotate-secrets] WARN: no database connection (--dsn / ARTEX_PG_DSN / ARTEX_PG_HOST); rotating the key files only." >&2
   echo "[rotate-secrets] WARN: if PostgreSQL holds enc:v1:* values sealed with the old secret.key, re-run with --dsn or restore the old secret.key before starting the server." >&2
 fi
 

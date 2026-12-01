@@ -138,10 +138,11 @@ func insertAssetsRuleLoadFailure(err error) (actool.Result, bool) {
 // service has nothing to resolve or probe on its own.
 //
 // The trigger is best-effort by design: the engine dedups by cooldown and drops
-// the job when its queue is full; an HTTP probe is routed through the recording
-// proxy, which applies the RoE gate. A nil engine — no manager, or a tool set
+// the job when its queue is full. ctx is the insert_assets call's context: it carries
+// the task's target-gate scope, which the probe's pinned dialer needs when the gate
+// is on (it fails closed without one). A nil engine — no manager, or a tool set
 // built outside a worker run — is a no-op.
-func (t *ToolSet) triggerEnrichment(typ string, id int64, item assetInputItem) {
+func (t *ToolSet) triggerEnrichment(ctx context.Context, typ string, id int64, item assetInputItem) {
 	if t.enrich == nil || id <= 0 {
 		return
 	}
@@ -154,7 +155,7 @@ func (t *ToolSet) triggerEnrichment(typ string, id int64, item assetInputItem) {
 		// Only the HTTP branch (url set) has something to probe; a non-HTTP
 		// service carries no URL, so the empty check covers both.
 		if raw := strings.TrimSpace(item.URL); raw != "" {
-			t.enrich.ProbeSite(id, raw)
+			t.enrich.ProbeSite(ctx, id, raw)
 		}
 	}
 }
@@ -242,7 +243,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				}, "type"),
 			},
 		}, "assets"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("insert_assets is not enabled: AssetStore is not initialized"), nil
 			}
@@ -392,7 +393,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				t.anchorOwner(id)
 				// Auto-completion is triggered only for an asset that was actually
 				// written: a gated or failed item must not be resolved or probed.
-				t.triggerEnrichment(typ, id, item)
+				t.triggerEnrichment(ctx, typ, id, item)
 				if taskID > 0 {
 					var sourceNodeID *int64
 					if t.ownerNode > 0 {
