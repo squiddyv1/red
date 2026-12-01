@@ -571,10 +571,11 @@ export interface FindingDuplicateReview {
   duplicate: FindingDuplicateSummary; // the newer finding that may be consolidated
 }
 
+// Review outcome, not a finding status: "keep" returns no primary_finding_id.
 export interface FindingDuplicateResolveResult {
   id: string;
-  status: FindingStatus;
-  primary_finding_id: string;
+  status: "consolidated" | "kept_separate";
+  primary_finding_id?: string;
 }
 
 // FindingStats is the whole-table findings aggregate (stat cards + vulnerability type dropdown), computed server-side, unaffected by pagination.
