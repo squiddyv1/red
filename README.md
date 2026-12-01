@@ -52,7 +52,7 @@ The asset graph records what has been discovered. The exploration graph records 
 
 For the Docker installation:
 
-- Docker Engine with the Compose plugin
+- Docker Engine with the Compose plugin and the buildx plugin. Rootless Podman is not supported: the sandbox runner mounts `/var/run/docker.sock`.
 - An Anthropic or OpenAI API key for agent execution, or a compatible provider such as Ollama
 
 For a local source build:
@@ -93,13 +93,27 @@ cd red
 cp .env.example .env
 ```
 
-Edit `.env` and replace the PostgreSQL password. Add an LLM key now or configure it later in the console, then run:
+Edit `.env`, replace the PostgreSQL password, and set `ARTEX_RUNNER_TOKEN` to a
+random value (for example `openssl rand -hex 24`). Add an LLM key now or
+configure it later in the console, then run:
 
 ```bash
-docker compose up -d --build
+docker compose build artex artex-runner
+docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose up -d
 ```
 
-The image is built from the local checkout. Application data, skills, keys, and the PostgreSQL volume persist across container rebuilds.
+The images are built from the local checkout. Application data, skills, keys, and the PostgreSQL volume persist across container rebuilds.
+
+Agent commands run in disposable per-task worker containers created by
+`artex-runner`. The worker image is built from the same `tools` stage as the
+panel, so it has the same recon toolset. The sandbox is required by default: if
+the runner is unhealthy, the console refuses to start a task and pauses a
+running one rather than falling back to executing in the panel. The runner is
+the only service with the
+Docker socket; the panel reaches it over an internal network. See
+[docs/SANDBOX.md](docs/SANDBOX.md) for the components, the egress allowlist and
+the explicit degraded mode (`ARTEX_SANDBOX=off`).
 
 `POSTGRES_PASSWORD` is passed to the server as its own variable and percent-encoded into the connection URL, so a password may contain `/`, `?`, `%`, `@`, `:` or spaces. In `.env`, quote a value that contains `#`, and write `$$` for a literal `$`. An explicit `ARTEX_PG_DSN` still overrides the assembled URL.
 
@@ -298,7 +312,9 @@ For a Docker installation, the equivalent manual update is:
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose build artex artex-runner
+docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose up -d
 ```
 
 The backend applies schema changes at startup. Persistent volumes, `data/`, `keys/`, and `skills/` are not replaced by a Git pull.

@@ -6,6 +6,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/mcphttp"
 	"github.com/Autumn-27/norma/mcp"
@@ -21,13 +22,20 @@ type mcpClient interface {
 }
 
 // connectMCP dials one MCP server per its transport. Callers must Close the client.
-func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
+// env carries the agent environment policy and priv the executor identity: a stdio
+// command is started through the environment shim and, when the drop is on, as the
+// executor, so the server's secrets and its root identity do not reach it.
+func connectMCP(ctx context.Context, m *db.MCPServer, env agentEnvPolicy, priv ExecPrivilege) (mcpClient, error) {
 	switch m.Transport {
 	case "stdio":
 		if m.Command == "" {
 			return nil, fmt.Errorf("stdio transport is missing a command")
 		}
-		return mcp.NewStdioClient(ctx, m.Name, m.Command, jsonStrMap(m.Env), jsonStrSlice(m.Args)...)
+		command, args, err := agentClientCommand(env, priv, m.Command, jsonStrSlice(m.Args))
+		if err != nil {
+			return nil, err
+		}
+		return mcp.NewStdioClient(ctx, m.Name, command, withAgentEnvKeep(env, jsonStrMap(m.Env)), args...)
 	case "http":
 		if m.URL == "" {
 			return nil, fmt.Errorf("http transport is missing a URL")
@@ -44,10 +52,22 @@ func connectMCP(ctx context.Context, m *db.MCPServer) (mcpClient, error) {
 	}
 }
 
+// sandboxBlocksStdioMCP reports whether this MCP must not run on the panel. In
+// ARTEX_SANDBOX=required the panel never starts agent-controlled local
+// processes: stdio MCP servers stay unavailable until the runner hosts them.
+// HTTP and SSE MCP clients are platform-owned transports and keep their
+// existing checks.
+func sandboxBlocksStdioMCP(m *db.MCPServer) bool {
+	return agent.SandboxRequired() && m != nil && (m.Transport == "" || m.Transport == "stdio")
+}
+
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
 // names to mcp_tools_cache so the UI shows them without a live connection.
 func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {
-	cl, err := connectMCP(ctx, m)
+	if sandboxBlocksStdioMCP(m) {
+		return fmt.Errorf("stdio MCP servers are not started on the panel while ARTEX_SANDBOX=required; use an HTTP/SSE MCP server or set ARTEX_SANDBOX=off")
+	}
+	cl, err := connectMCP(ctx, m, s.agentEnv, s.execPriv)
 	if err != nil {
 		_ = s.m.pg.UpdateMCPHealth(m.ID, false, err.Error())
 		return err

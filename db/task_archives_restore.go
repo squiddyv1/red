@@ -93,6 +93,7 @@ WHERE relation.source_task_id=$1 LIMIT 1`, taskID).Scan(&dependent)
 		{`DELETE FROM task_llm_profiles WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_scope WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM planner_progress WHERE exploration_id=$1`, []any{expID}},
+		{`DELETE FROM task_scope_egress WHERE task_id=$1`, []any{taskID}},
 		{`DELETE FROM task_constraints WHERE exploration_id=$1`, []any{expID}},
 		{`DELETE FROM activity WHERE exploration_id=$1`, []any{expID}},
 		{`DELETE FROM exploration_nodes WHERE exploration_id=$1`, []any{expID}},
@@ -262,6 +263,18 @@ WHERE archive.id=$1 FOR UPDATE OF archive,task`, archiveID).Scan(&taskID, &expID
 		return nil, err
 	} else {
 		warnings = append(warnings, warning...)
+	}
+	if raw, ok := remappedTables["task_scope_egress"]; ok {
+		if warning, err := restoreTaskScopeEgress(tx, taskID, raw); err != nil {
+			return nil, err
+		} else {
+			warnings = append(warnings, warning...)
+		}
+	} else if err := freezeRestoredCompanyEgress(tx, taskID); err != nil {
+		// Archives written before company egress was materialized carry approved
+		// company scopes but no snapshot: freeze the inventory they reached under
+		// the old live-expansion rule so the restored task keeps its reach.
+		return nil, err
 	}
 	if warning, err := restoreTaskLLMProfiles(tx, remappedTables["task_llm_profiles"]); err != nil {
 		return nil, err
@@ -654,6 +667,60 @@ func restoreTaskScopes(tx *sql.Tx, raw json.RawMessage) ([]string, error) {
 	encoded, _ := json.Marshal(kept)
 	_, err = tx.Exec(`INSERT INTO task_scope SELECT * FROM json_populate_recordset(NULL::task_scope,$1::json) ON CONFLICT DO NOTHING`, string(encoded))
 	return warnings, err
+}
+
+// restoreTaskScopeEgress restores the company egress frozen at approval time.
+// A row whose company no longer exists is skipped, matching restoreTaskScopes'
+// treatment of the grant itself.
+func restoreTaskScopeEgress(tx *sql.Tx, taskID int64, raw json.RawMessage) ([]string, error) {
+	rows, err := decodeArchiveRows(raw)
+	if err != nil {
+		return nil, err
+	}
+	warnings := []string{}
+	kept := make([]map[string]any, 0, len(rows))
+	for _, row := range rows {
+		if companyID, ok := jsonInt64(row["company_id"]); ok && companyID > 0 && !rowExists(tx, "companies", companyID) {
+			warnings = append(warnings, fmt.Sprintf("company %d has been deleted; frozen egress skipped", companyID))
+			continue
+		}
+		row["task_id"] = taskID
+		kept = append(kept, row)
+	}
+	if len(kept) == 0 {
+		return warnings, nil
+	}
+	encoded, _ := json.Marshal(kept)
+	_, err = tx.Exec(`INSERT INTO task_scope_egress SELECT * FROM json_populate_recordset(NULL::task_scope_egress,$1::json) ON CONFLICT DO NOTHING`, string(encoded))
+	return warnings, err
+}
+
+// freezeRestoredCompanyEgress materializes the egress of every approved company
+// grant a legacy archive restored without a snapshot. Such archives predate the
+// snapshot; freezing the inventory the company reaches now matches the old
+// live-expansion behavior the restore is meant to reproduce.
+func freezeRestoredCompanyEgress(tx *sql.Tx, taskID int64) error {
+	rows, err := tx.Query(`
+SELECT DISTINCT company_id FROM task_scope
+WHERE task_id=$1 AND kind='company' AND company_id IS NOT NULL AND approved_by_operator`, taskID)
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	return snapshotCompanyEgress(tx, taskID, ids)
 }
 
 func restoreTaskLLMProfiles(tx *sql.Tx, raw json.RawMessage) ([]string, error) {
