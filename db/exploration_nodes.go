@@ -455,9 +455,11 @@ ORDER BY priority DESC, id ASC LIMIT $2`, s.expID, limit)
 }
 
 // ClaimIntent atomically moves an open intent to running. Returns true if claimed.
+// A scheduled (not_before) intent is not claimable before it is due, even if a
+// caller passed it from the broader Frontier view.
 func (s *ExplorationStore) ClaimIntent(id int64, owner string) (bool, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='running', owner=$1
-WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state='open'`, owner, id, s.expID)
+WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state='open' AND `+intentReadySQL, owner, id, s.expID)
 	if err != nil {
 		return false, err
 	}

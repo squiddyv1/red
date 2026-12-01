@@ -744,6 +744,8 @@ func (s *Server) agentsForTask(t *Task) *taskAgentBundle {
 	pl.SetNonStreaming(plannerRuntime.nonStreaming)
 	pl.SetMaxTokens(plannerRuntime.maxTokens)
 	pl.SetNoaEnabled(s.m.NoaCompactionEnabled) // experimental: noa context compaction (platform-level switch, read every run)
+	pl.SetRunTimeout(time.Duration(s.agentRunSeconds("planner")) * time.Second)
+	pl.SetBudgetGate(func() bool { return s.engine.budgetBlocksPlan(t.ID) })
 	pl.SetKillWork(s.engine.KillWork)
 	pl.SetSteerWork(s.engine.SteerWork)
 	pl.SetProxy(s.m.ProxyAddr(), s.m.ProxyCACert())
