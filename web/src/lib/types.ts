@@ -362,6 +362,9 @@ export interface TaskScopeRow {
   value?: string;
   source: "auto" | "agent" | "manual";
   reason?: string;
+  // Operator-approved scope authorizes scoped reads and target-gate decisions;
+  // agent and auto rows are coverage-only until an operator approves them.
+  approved_by_operator: boolean;
 }
 
 export type CompanyScopeKind = "domain" | "ip" | "cidr" | "icp" | "keyword";

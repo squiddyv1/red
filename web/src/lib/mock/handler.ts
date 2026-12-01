@@ -1751,12 +1751,26 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       task_id: mockTaskAssetID(seg[1]) ?? Number(seg[1]),
       kind,
       source: "manual",
+      approved_by_operator: true,
     };
     if (kind === "root_domain" || kind === "subdomain") row.domain = value;
     else if (kind === "ip" || kind === "cidr") row.net = value;
     else row.value = value;
     mockTaskScopes.set(seg[1], [...current, row]);
     return row;
+  }
+  if (seg[0] === "tasks" && seg[2] === "scope" && seg.length === 5 && seg[4] === "approve" && m === "POST") {
+    const current = mockTaskScopes.get(seg[1]) ?? [];
+    const id = Number(seg[3]);
+    let found = false;
+    const next = current.map((row) => {
+      if (row.id !== id || row.approved_by_operator) return row;
+      found = true;
+      return { ...row, source: "manual" as const, approved_by_operator: true };
+    });
+    if (!found) return { ok: false };
+    mockTaskScopes.set(seg[1], next);
+    return { ok: true };
   }
   if (seg[0] === "tasks" && seg[2] === "scope" && seg.length === 4 && m === "DELETE") {
     const id = Number(seg[3]);
@@ -1907,6 +1921,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
           kind: rule.kind === "domain" ? "root_domain" : rule.kind,
           source: "manual",
           reason: "manually added by the user on the test assets page",
+          approved_by_operator: true,
         };
         if (rule.kind === "domain") scope.domain = normalized;
         else if (rule.kind === "ip") scope.net = `${normalized}/${normalized.includes(":") ? 128 : 32}`;
