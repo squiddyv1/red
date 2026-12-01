@@ -51,72 +51,139 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 func (g *Guard) Hooks() *hook.Registry { return g.reg }
 
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
-	// Extract the shell-command surface for the audit log: Bash + the interactive-shell
-	// tools (shell_open's command, shell_send's text). Destructive/exfil gating is no
-	// longer hard-coded here — it now lives in the DB intercept rules, evaluated by
-	// applyIntercept below. Other tools record an empty command.
-	var cmd string
+	cmd := toolAuditCommand(ev)
+	res := g.applyIntercept(ctx, ev, cmd)
+	// Record the final decision only. An allow written before applyIntercept
+	// stayed in the ring when the call was later blocked, so Audit() showed a
+	// call as allowed that never ran.
+	if res.Decision != "block" {
+		g.record(ev.ToolName, "allow", "", cmd)
+	}
+	return res
+}
+
+// toolAuditCommand extracts the shell-command surface for the audit log: Bash +
+// the interactive-shell tools (shell_open's command, shell_send's text). Other
+// tools record an empty command.
+func toolAuditCommand(ev hook.Event) string {
 	switch ev.ToolName {
 	case "Bash", "shell_open":
 		var in struct {
 			Command string `json:"command"`
 		}
 		_ = json.Unmarshal(ev.Input, &in)
-		cmd = in.Command
+		return in.Command
 	case "shell_send":
 		var in struct {
 			Text string `json:"text"`
 		}
 		_ = json.Unmarshal(ev.Input, &in)
-		cmd = in.Text
+		return in.Text
 	}
-	g.record(ev.ToolName, "allow", "", cmd)
-	return g.applyIntercept(ctx, ev)
+	return ""
 }
 
 // applyIntercept evaluates user-configured intercept rules against the tool call.
 // Both rules and the fallback judge receive the complete tool input.
-func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event) hook.Result {
+//
+// An ExecuteExtraTool call is decided on the tool it dispatches as well: the
+// hook never sees that tool's name, so the rules are evaluated on the inner
+// name and input, and the stricter of the wrapper and inner decisions applies.
+func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) hook.Result {
 	if g.interceptor == nil {
 		return hook.Result{}
 	}
-	if !g.interceptor.IsToolEnabled(ev.ToolName) {
+	// The hook sees ExecuteExtraTool for every deferred custom tool and every MCP
+	// tool; the inner name is what actually runs. The rules must decide on that
+	// real call. The wrapper's entry in the tool scope covers everything it
+	// dispatches, so a rule keyed on the inner name applies even when the inner
+	// name is not listed separately.
+	innerTool, innerInput, wrapped := intercept.UnwrapExtraTool(ev.ToolName, ev.Input)
+	rules := g.interceptor.IsToolEnabled(ev.ToolName)
+	innerRules := wrapped && (rules || g.interceptor.IsToolEnabled(innerTool))
+	if !rules && !innerRules {
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
-	dec, matched := g.interceptor.Match(ev.ToolName, ev.Input)
-	if !matched {
-		// No rule matched. Ask the LLM fallback judge (if enabled); when it is off
-		// or unwired, keep current behavior and allow.
-		d, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input)
-		if !judged {
-			return hook.Result{}
+	// The inner call is considered first; the wrapper's own rules follow. The
+	// stricter decision of the two wins, so a wrapper rule can never relax the
+	// decision on the tool it runs.
+	var d ruleDecision
+	if innerRules {
+		if dec, ok := g.interceptor.Match(innerTool, innerInput); ok {
+			d.consider(dec, innerTool, innerInput, true)
 		}
-		dec = d
 	}
+	if rules {
+		if dec, ok := g.interceptor.Match(ev.ToolName, ev.Input); ok {
+			d.consider(dec, ev.ToolName, ev.Input, true)
+		} else if !d.ok {
+			// No wrapper rule matched. Ask the LLM fallback judge (if enabled); when
+			// it is off or unwired, keep current behavior and allow.
+			if dec, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input); judged {
+				d.consider(dec, ev.ToolName, ev.Input, true)
+			}
+		}
+	}
+	if !d.ok {
+		return hook.Result{}
+	}
+	dec := d.dec
 	switch dec.Action {
 	case "deny":
 		// Note: a deny hit does not block for approval; it directly logs a denied entry (visible on the history / task interception pages).
-		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
-		return g.block(ev.ToolName, systemBlockMessage(dec.Message), "")
+		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "denied")
+		return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
 	case "allow":
 		// Record explicit rule and model approvals so review details remain auditable.
-		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "allowed")
+		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "allowed")
 		return hook.Result{}
 	case "ask":
 		// If the worker context is already cancelled (task stopped / killed), block
 		// immediately without creating a pending record — avoids orphaned DB entries
 		// and makes execOne complete fast, reducing the race against drainSynthetic.
 		if ctx.Err() != nil {
-			return g.block(ev.ToolName, systemBlockMessage("work cancelled; platform safety controls blocked execution"), "")
+			return g.block(ev.ToolName, systemBlockMessage("work cancelled; platform safety controls blocked execution"), cmd)
 		}
 		convID := intercept.ConvIDFromContext(ctx)
-		if !g.interceptor.HandleAsk(ctx, convID, dec, ev.ToolName, ev.Input) {
-			return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), "")
+		if !g.interceptor.HandleAsk(ctx, convID, dec, d.tool, d.input) {
+			return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), cmd)
 		}
 		return hook.Result{}
 	}
 	return hook.Result{}
+}
+
+// actionRank orders a rule action by how restrictive it is.
+func actionRank(action string) int {
+	switch action {
+	case "deny":
+		return 3
+	case "ask":
+		return 2
+	case "allow":
+		return 1
+	}
+	return 0
+}
+
+// ruleDecision is the winning rule decision of one call, with the tool and the
+// input it was decided on: the wrapper (ExecuteExtraTool) or the tool it runs.
+type ruleDecision struct {
+	dec   intercept.Decision
+	tool  string
+	input []byte
+	ok    bool
+}
+
+// consider keeps the stricter decision; on a tie the first one stands.
+func (d *ruleDecision) consider(dec intercept.Decision, tool string, input []byte, ok bool) {
+	if !ok {
+		return
+	}
+	if !d.ok || actionRank(dec.Action) > actionRank(d.dec.Action) {
+		d.dec, d.tool, d.input, d.ok = dec, tool, input, true
+	}
 }
 
 // systemBlockMessage frames an intercept block as a Red platform-governance
@@ -135,6 +202,10 @@ func systemBlockMessage(reason string) string {
 	return "[Red platform control, not target defense] This call was intercepted by the platform. " +
 		"Reason: " + reason + ". This operation is forbidden."
 }
+
+// BlockMessage is systemBlockMessage for a caller outside the hook (the custom
+// tool test endpoint): a rule block reads the same there as it does to a model.
+func BlockMessage(reason string) string { return systemBlockMessage(reason) }
 
 var reBlocked = regexp.MustCompile(`(?i)\b(403|forbidden|waf|blocked|rate.?limit|429|captcha|denied)\b`)
 

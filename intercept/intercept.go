@@ -607,6 +607,35 @@ func defaultMessage(action, name string) string {
 	}
 }
 
+// SetRulesForTest installs rules (in priority order) as the loaded rule set,
+// with the default intercept-enabled tools, on an interceptor that may have no
+// database. It is a test seam for the guard package, which cannot reach the
+// unexported cache; production code loads the rules from the database.
+func (i *Interceptor) SetRulesForTest(rules []db.InterceptRule) {
+	out := []compiledRule{}
+	for _, r := range rules {
+		if !r.Enabled {
+			continue
+		}
+		cr := compiledRule{InterceptRule: r}
+		if r.MatchType == "regex" {
+			re, err := regexp.Compile(r.Pattern)
+			if err != nil {
+				panic("SetRulesForTest: bad pattern " + r.Pattern)
+			}
+			cr.re = re
+		}
+		out = append(out, cr)
+	}
+	tools := make(map[string]bool, len(defaultEnabledTools))
+	for _, n := range defaultEnabledTools {
+		tools[n] = true
+	}
+	i.mu.Lock()
+	i.cached, i.enabledTools = out, tools
+	i.mu.Unlock()
+}
+
 // Log records an allow/deny rule or model decision into intercept_pending as an ALREADY-decided
 // row (status = "allowed" | "denied"), for observability. Unlike HandleAsk it does NOT
 // block and needs no user action — it makes explicit review decisions visible on the history
@@ -614,6 +643,9 @@ func defaultMessage(action, name string) string {
 // error is swallowed so logging never changes the tool call's outcome. The pending list
 // (status='pending') is unaffected, so it still shows only asks awaiting a decision.
 func (i *Interceptor) Log(ctx context.Context, convID int64, dec Decision, toolName string, input []byte, status string) {
+	if i.db == nil {
+		return // no store to record into (e.g. SetRulesForTest)
+	}
 	taskID, agentName := taskInfoFromCtx(ctx)
 	audit := auditFor(ctx, dec, input, status)
 	id, err := i.db.CreateDecidedIntercept(dec.RuleID, convID, taskID, agentName, toolName, input, status, dec.Message, audit)
