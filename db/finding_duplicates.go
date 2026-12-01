@@ -464,17 +464,20 @@ FROM finding_duplicate_reviews WHERE id=$1 FOR UPDATE`, reviewID).
 // consolidationFinding is the mutable subset of one findings row needed to
 // merge a duplicate into its primary.
 type consolidationFinding struct {
-	ID        int64
-	TaskID    int64
-	NodeID    sql.NullInt64
-	VulnClass string
-	Name      string
-	Severity  string
-	Summary   string
-	Evidence  string
-	Status    string
-	AssetIDs  []int64
-	CreatedAt time.Time
+	ID                 int64
+	TaskID             int64
+	NodeID             sql.NullInt64
+	VulnClass          string
+	Name               string
+	Severity           string
+	Summary            string
+	Evidence           string
+	Status             string
+	PoELevel           int
+	VerificationStatus string
+	VerificationNote   string
+	AssetIDs           []int64
+	CreatedAt          time.Time
 }
 
 func loadConsolidationFindingTx(tx *sql.Tx, findingID int64) (*consolidationFinding, error) {
@@ -482,10 +485,10 @@ func loadConsolidationFindingTx(tx *sql.Tx, findingID int64) (*consolidationFind
 	var task sql.NullInt64
 	var assetJSON string
 	err := tx.QueryRow(`SELECT id, task_id, node_id, vulnclass, COALESCE(name,''), severity, summary, evidence,
-COALESCE(status,'pending'), asset_ids, created_at
+COALESCE(status,'pending'), poe_level, COALESCE(verification_status,'unverified'), COALESCE(verification_note,''), asset_ids, created_at
 FROM findings WHERE id=$1`, findingID).
 		Scan(&f.ID, &task, &f.NodeID, &f.VulnClass, &f.Name, &f.Severity, &f.Summary, &f.Evidence,
-			&f.Status, &assetJSON, &f.CreatedAt)
+			&f.Status, &f.PoELevel, &f.VerificationStatus, &f.VerificationNote, &assetJSON, &f.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: finding %d", ErrFindingNotFound, findingID)
 	}
@@ -567,7 +570,11 @@ func updatePrimaryFindingNodePayloadTx(tx *sql.Tx, nodeID int64, severity, evide
 // ConsolidateFindingDuplicate merges the review's duplicate finding into the
 // older (primary) row and marks the duplicate with status='duplicate' and
 // duplicate_of=<primary id>. Nothing is deleted: the duplicate keeps its own
-// traffic bindings and anchors as an audit trail.
+// traffic bindings, anchors and verification fields as an audit trail.
+//
+// Verification state merges conservatively: POE becomes the higher of the two,
+// a verified duplicate promotes an unverified primary (with a note naming the
+// source finding), and nothing ever downgrades a verified primary.
 func (d *DB) ConsolidateFindingDuplicate(ctx context.Context, reviewID int64) (*FindingDuplicateConsolidation, error) {
 	var result *FindingDuplicateConsolidation
 	err := d.WithEvidenceTx(ctx, func(tx *sql.Tx) error {
@@ -662,8 +669,26 @@ ON CONFLICT (finding_id, snapshot_id) DO NOTHING`, primary.ID, offset, duplicate
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`UPDATE findings SET asset_ids=$2, severity=$3, evidence=$4 WHERE id=$1`,
-			primary.ID, string(assetJSON), severity, evidence); err != nil {
+		// Verification fields: never weaken the primary, and inherit the duplicate's
+		// independent proof when the primary had none. POE is the highest declared
+		// level; a verified duplicate promotes an unverified primary with a note
+		// naming the merge, so the surviving row says where its proof came from. A
+		// verified primary keeps its own POE/note, and a non-verified duplicate never
+		// downgrades anything (the duplicate row stays as its own audit record).
+		poe := primary.PoELevel
+		if duplicate.PoELevel > poe {
+			poe = duplicate.PoELevel
+		}
+		verificationStatus, verificationNote := primary.VerificationStatus, primary.VerificationNote
+		if primary.VerificationStatus != VerificationVerified && duplicate.VerificationStatus == VerificationVerified {
+			verificationStatus = VerificationVerified
+			verificationNote = fmt.Sprintf("consolidated from finding #%d", duplicate.ID)
+			if note := strings.TrimSpace(duplicate.VerificationNote); note != "" {
+				verificationNote += ": " + note
+			}
+		}
+		if _, err := tx.Exec(`UPDATE findings SET asset_ids=$2, severity=$3, evidence=$4, poe_level=$5, verification_status=$6, verification_note=$7 WHERE id=$1`,
+			primary.ID, string(assetJSON), severity, evidence, poe, verificationStatus, verificationNote); err != nil {
 			return err
 		}
 
