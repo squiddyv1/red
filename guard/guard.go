@@ -34,20 +34,20 @@ type Guard struct {
 	attrib      map[string]int // failure attribution counts (Observer / G5)
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
-	builtinOnly bool                   // planner / main agent: built-in deny rules only, no user rules, no judge
+	targetOnly  bool                   // planner / main agent: built-in deny rules and target gate only, no user rules, no judge, no allow audit
 }
 
 // NewWithInterceptor creates a Guard with user-configured intercept rules.
 func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) }
 
-// NewBuiltinOnly creates the Guard for the planner and the main agent. Their tool
-// calls pass through the platform's built-in deny rules only: the user intercept
-// rules and the fallback judge are not extended to them, and calls that pass are
-// not written to the audit ring (which keeps the worker history of the task's
-// main Guard).
-func NewBuiltinOnly(ic *intercept.Interceptor) *Guard {
-	g := newGuard(ic)
-	g.builtinOnly = true
+// NewTargetOnly creates the Guard for the planner and the main agent. Their tool
+// calls pass through the platform's built-in deny rules (#124, F11) and then the
+// target gate: the user intercept rules and the fallback judge are not extended to
+// them, and calls that pass are not written to the audit ring (which keeps the
+// worker history of the task's main Guard).
+func NewTargetOnly(ic *intercept.Interceptor) *Guard {
+	g := &Guard{attrib: map[string]int{}, interceptor: ic, targetOnly: true}
+	g.reg = hook.NewRegistry().On(hook.PreToolUse, g.preToolUse)
 	return g
 }
 
@@ -63,13 +63,17 @@ func newGuard(ic *intercept.Interceptor) *Guard {
 func (g *Guard) Hooks() *hook.Registry { return g.reg }
 
 func (g *Guard) preToolUse(ctx context.Context, ev hook.Event) hook.Result {
+	if g.targetOnly {
+		// Not recorded: the audit ring is for the gated worker and chat calls.
+		return g.applyIntercept(ctx, ev, toolAuditCommand(ev))
+	}
 	cmd := toolAuditCommand(ev)
 	res := g.applyIntercept(ctx, ev, cmd)
 	// Record the final decision only. An allow written before applyIntercept
 	// stayed in the ring when the call was later blocked, so Audit() showed a
 	// call as allowed that never ran. A built-in-only guard keeps no allow ring:
 	// its passes must not mix into the task's worker history.
-	if res.Decision != "block" && !g.builtinOnly {
+	if res.Decision != "block" {
 		g.record(ev.ToolName, "allow", "", cmd)
 	}
 	return res
@@ -96,6 +100,13 @@ func toolAuditCommand(ev hook.Event) string {
 	return ""
 }
 
+// targetGate is the seam of the approval gate for asset targets. The gate is not
+// wired in yet: every call is allowed, and nothing is extracted, resolved, read
+// or written.
+func (g *Guard) targetGate(_ context.Context, _ hook.Event) hook.Result {
+	return hook.Result{}
+}
+
 // applyIntercept evaluates user-configured intercept rules against the tool call.
 // Both rules and the fallback judge receive the complete tool input.
 //
@@ -103,10 +114,13 @@ func toolAuditCommand(ev hook.Event) string {
 // hook never sees that tool's name, so the rules are evaluated on the inner
 // name and input, and the stricter of the wrapper and inner decisions applies.
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) hook.Result {
+	if g.targetOnly && g.interceptor == nil {
+		return g.targetGate(ctx, ev)
+	}
 	if g.interceptor == nil {
 		return hook.Result{}
 	}
-	if g.builtinOnly {
+	if g.targetOnly {
 		// The planner and the main agent run Bash too (#124, F11): the platform's
 		// built-in deny rules apply to them. User rules and the judge stay with the
 		// full guard.
@@ -121,7 +135,7 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 			g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
 			return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
 		}
-		return hook.Result{}
+		return g.targetGate(ctx, ev)
 	}
 	// The hook sees ExecuteExtraTool for every deferred custom tool and every MCP
 	// tool; the inner name is what actually runs. The rules must decide on that

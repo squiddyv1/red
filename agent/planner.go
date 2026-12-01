@@ -7,9 +7,9 @@ import (
 	"sync"
 
 	"github.com/Autumn-27/artex/db"
-	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/internal/textutil"
+	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
@@ -42,10 +42,6 @@ type Planner struct {
 	// with a per-run data envelope (field=lessons) and appends it after the
 	// rendered system prompt. The server renders the text from outcome records.
 	lessonsBlock string
-	// guard, if set, applies the platform's built-in deny rules to this agent's
-	// tool calls (planner Bash included); user rules and the judge stay with the
-	// task's main guard. nil = no hooks.
-	guard *guard.Guard
 
 	// todos keeps ONE plan-scratchpad per task (keyed by exploration id) so the
 	// planner's multi-step plan survives across wake-ups — each Plan() is a fresh
@@ -111,10 +107,6 @@ func (p *Planner) SetConstraintInject(fn func() bool) { p.injectConstraints = fn
 // frames it as data. The server renders it from outcome records; it is never
 // editable through the prompt UI.
 func (p *Planner) SetLessonsBlock(block string) { p.lessonsBlock = block }
-
-// SetGuard attaches the built-in-only guard that applies the platform's deny
-// rules to the planner's own tool calls. nil disables the hooks.
-func (p *Planner) SetGuard(g *guard.Guard) { p.guard = g }
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
 func (p *Planner) wantConstraints() bool { return p.injectConstraints == nil || p.injectConstraints() }
@@ -456,7 +448,7 @@ func plannerSystem(goal, dataDir, workDir string) string {
 // and/or finding(s) reported (may be several — the engine debounces a burst; empty
 // for time/heartbeat wakes). They are spelled out at the top of the prompt so the
 // planner looks first at the actual change (which intent, its output/finding).
-func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, emit func(db.Activity)) (met bool, reason string, err error) {
+func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, hooks harness.HookRunner, emit func(db.Activity)) (met bool, reason string, err error) {
 	// Run budget (off by default, see budget.go): the round meter rides on ctx.
 	// Fold this round into the task's per-round estimate when it ends (normal
 	// rounds only; the forced wrap-up never skews the estimate).
@@ -529,6 +521,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// The run budget clamps this round's turns and gates its tool calls; the
 	// provider guard fails closed once lifetime spend passed the hard ceiling.
 	opts.MaxTurns = p.turnCap(ctx)
+	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
+		opts.Hooks = hooks
+	}
 	opts.Hooks = wrapPlannerBudgetHooks(opts.Hooks, budgetRound)
 	if budgetRound.Meter != nil {
 		opts.Provider = &budgetGuardProvider{Provider: p.prov, meter: budgetRound.Meter}
