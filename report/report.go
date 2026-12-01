@@ -32,7 +32,14 @@ type Input struct {
 	// row exists. Collapsing failure into absence would turn a database error into a
 	// statement about the finding.
 	Quality map[int64]db.FindingQuality
+
+	// RiskCoverage is the task's risk coverage ledger (risk classes per surface,
+	// examined / ruled out / left open); nil when the task's coverage feature is off.
+	RiskCoverage *db.RiskCoverageLedger
 }
+
+// reportMaxRiskGaps caps the report's risk coverage gap list; the rest is counted.
+const reportMaxRiskGaps = 200
 
 type findingView struct {
 	VulnClass string
@@ -108,6 +115,25 @@ func Markdown(in Input) string {
 			b.WriteString(staleReportNotice(f.Q.ReportStale()))
 			b.WriteString(detailedReport(f.Q.Report, "**Detailed report:**"))
 		}
+	}
+
+	// Risk coverage: what was examined, ruled out or left open per risk class. A
+	// class with no entry is unexamined, never clean, so the gaps belong in the
+	// deliverable, not only in the UI.
+	if c := in.RiskCoverage; c != nil {
+		fmt.Fprintf(&b, "## Risk coverage gaps\n\n")
+		if c.Completeness != nil {
+			fmt.Fprintf(&b, "- **Completeness**: %s. %s\n", c.Completeness.State, c.Completeness.Caveat)
+		}
+		fmt.Fprintf(&b, "- Ledger entries: %d, open gaps: %d\n", len(c.Entries), len(c.Gaps))
+		for i, g := range c.Gaps {
+			if i == reportMaxRiskGaps {
+				fmt.Fprintf(&b, "- and %d more (see the coverage API)\n", len(c.Gaps)-reportMaxRiskGaps)
+				break
+			}
+			fmt.Fprintf(&b, "- %s\n", g)
+		}
+		b.WriteString("\n")
 	}
 
 	return b.String()

@@ -48,9 +48,19 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// The risk coverage ledger is only meaningful when the coverage feature is on.
+	var riskCoverage *db.RiskCoverageLedger
+	if t.CoverageEnabled && s.m.pg != nil && taskID > 0 {
+		var err error
+		if riskCoverage, err = s.m.Assets().RiskCoverageLedger(taskID); err != nil {
+			log.Printf("[report] task=%s risk coverage: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the risk coverage lookup failed, retry")
+			return
+		}
+	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
-		AssetCounts: counts, Findings: findings, Quality: quality,
+		AssetCounts: counts, Findings: findings, Quality: quality, RiskCoverage: riskCoverage,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)
