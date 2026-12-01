@@ -876,6 +876,27 @@ function mockApplyAssetScope(
   return list.filter((finding) => (finding.assets ?? []).some((ref) => ids.has(ref.id)));
 }
 
+// mockApplyCompanyScope mirrors the server's company rule: a finding belongs to
+// a company through its live assets, or through its task's company scope when it
+// has no live asset. Unknown ids match nothing.
+function mockApplyCompanyScope(
+  list: (typeof mockFindings)[number][],
+  company: string | null,
+): (typeof mockFindings)[number][] {
+  if (!company) return list;
+  const id = Number(company);
+  if (!Number.isFinite(id) || id <= 0) return [];
+  const assetIDs = new Set(mockAssets.filter((asset) => asset.company_id === id).map((asset) => String(asset.id)));
+  return list.filter((finding) => {
+    const refs = finding.assets ?? [];
+    if (refs.some((ref) => assetIDs.has(ref.id))) return true;
+    const live = refs.filter((ref) => mockAssets.some((asset) => String(asset.id) === ref.id));
+    if (live.length > 0) return false;
+    const owner = mockTasks.find((task) => task.id === finding.task_id);
+    return (owner?.company_ids ?? []).includes(id);
+  });
+}
+
 function mockTaskCategorySnapshot(): TaskCategory[] {
   return mockTaskCategories.map((category) => ({
     ...category,
@@ -1387,7 +1408,9 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   // ── tasks ──
   if (path === "/tasks" && m === "GET") {
     sortMockTasks();
-    return { tasks: mockTasks.map(publicMockTask), active: mockActiveTask };
+    const company = q.get("company");
+    const list = company ? mockTasks.filter((task) => (task.company_ids ?? []).includes(Number(company))) : mockTasks;
+    return { tasks: list.map(publicMockTask), active: mockActiveTask };
   }
   if (path === "/tasks" && m === "POST") {
     let suffix = 1;
@@ -1867,8 +1890,10 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const taskID = q.get("task_id");
     const numericTaskID = taskID ? mockTaskAssetID(taskID) : undefined;
     const dsl = q.get("dsl") ?? "";
+    const companyID = Number(q.get("company_id") ?? 0);
     const list = mockAssets.filter((asset) => {
       if (type && asset.type !== type) return false;
+      if (companyID > 0 && asset.company_id !== companyID) return false;
       if (taskID && (numericTaskID === undefined || !asset.task_ids.includes(numericTaskID))) return false;
       return !dsl || mockAssetMatchesDSL(asset, dsl);
     });
@@ -2097,10 +2122,11 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   // ── exploration ──
   if (path === "/exploration/frontier") return D.frontier;
   if (path === "/exploration/findings/stats") {
-    const vulnclasses = Array.from(new Set(mockFindings.map((f) => f.vulnclass))).sort();
+    const statsFindings = mockApplyCompanyScope(mockFindings, q.get("company"));
+    const vulnclasses = Array.from(new Set(statsFindings.map((f) => f.vulnclass))).sort();
     // "By task" dropdown: tasks with findings + description + count (mock task ids are strings, used directly as ids).
     const taskMap = new Map<string, { name: string; description: string; count: number }>();
-    for (const f of mockFindings) {
+    for (const f of statsFindings) {
       if (!f.task_id) continue;
       const owner = mockTasks.find((candidate) => candidate.id === f.task_id);
       const cur = taskMap.get(f.task_id) ?? {
@@ -2113,14 +2139,14 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     }
     const tasks = Array.from(taskMap, ([id, v]) => ({ id, name: v.name, description: v.description, count: v.count }));
     return {
-      total: mockFindings.length,
-      pending: mockFindings.filter((f) => f.status === "pending").length,
-      submitted: mockFindings.filter((f) => (f.report_state ?? "none") === "submitted").length,
-      accepted: mockFindings.filter((f) => f.report_state === "accepted").length,
-      critical: mockFindings.filter((f) => f.severity === "critical").length,
-      high: mockFindings.filter((f) => f.severity === "high").length,
-      medium: mockFindings.filter((f) => f.severity === "medium").length,
-      low: mockFindings.filter((f) => f.severity === "low").length,
+      total: statsFindings.length,
+      pending: statsFindings.filter((f) => f.status === "pending").length,
+      submitted: statsFindings.filter((f) => (f.report_state ?? "none") === "submitted").length,
+      accepted: statsFindings.filter((f) => f.report_state === "accepted").length,
+      critical: statsFindings.filter((f) => f.severity === "critical").length,
+      high: statsFindings.filter((f) => f.severity === "high").length,
+      medium: statsFindings.filter((f) => f.severity === "medium").length,
+      low: statsFindings.filter((f) => f.severity === "low").length,
       vulnclasses,
       tasks,
     };
@@ -2168,12 +2194,15 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     return { updated, missing, results };
   }
   if (path === "/exploration/findings/asset-tree") {
-    const list = mockApplyAssetScope(mockFilterFindings(q), null);
+    const list = mockApplyCompanyScope(mockApplyAssetScope(mockFilterFindings(q), null), q.get("company"));
     return { nodes: mockBuildAssetTree(list), finding_total: list.length, truncated: false };
   }
   if (path === "/exploration/findings/groups") {
     const severityOrder = { critical: 4, high: 3, medium: 2, low: 1 } as const;
-    const list = mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope"));
+    const list = mockApplyCompanyScope(
+      mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope")),
+      q.get("company"),
+    );
 
     const grouped = new Map<string, typeof list>();
     for (const finding of list) {
@@ -2444,9 +2473,13 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         }));
     }
     // Global: with page/limit → a pagination object; otherwise a bare array (dashboard).
-    if (!q.has("page") && !q.has("limit")) return mockFindings.map(withFid);
+    const companyFindings = mockApplyCompanyScope(mockFindings, q.get("company"));
+    if (!q.has("page") && !q.has("limit")) return companyFindings.map(withFid);
     const sev = { critical: 4, high: 3, medium: 2, low: 1 } as const;
-    const list = mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope"));
+    const list = mockApplyCompanyScope(
+      mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope")),
+      q.get("company"),
+    );
     list.sort((a, b) =>
       q.get("sort") === "severity"
         ? sev[b.severity] - sev[a.severity] || +new Date(b.ts) - +new Date(a.ts)
