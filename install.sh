@@ -60,6 +60,12 @@ install_docker(){
   mkdir -p keys
   chmod 700 keys 2>/dev/null || warn "could not tighten keys/ permissions (owned by another user?)"
   ok "keys/ ready (jwt.key and secret.key are generated there on first start)"
+  # Bind-mounted data and skills: the agent executor (uid 10001 in the container)
+  # must be able to traverse them and must not be able to write in them. Docker
+  # creates a missing directory root-owned 0755; a host-owned 0755 works too.
+  mkdir -p data skills
+  chmod 755 data skills 2>/dev/null || warn "could not set data/ and skills/ to 0755"
+  ok "data/ and skills/ ready (not writable by the agent executor)"
   info "building the image from this checkout and starting..."
   docker compose up -d --build
   ok "started → http://localhost:8787"

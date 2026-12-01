@@ -110,6 +110,10 @@ RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@late
     && "$(npm root -g)/@playwright/mcp/node_modules/.bin/playwright-core" install chromium \
     && ln -sf /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome /usr/local/bin/chromium \
     && rm -rf /var/lib/apt/lists/*
+# Agent processes run as the executor with HOME and XDG_CACHE_HOME in the data
+# directory (server/execpriv_unix.go); the browsers installed above stay in root's
+# cache, which /root's 0711 lets the executor reach.
+ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 
 # bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
 # (same license as ARTEX; standalone CLI dependency, not linked code). Pinned
@@ -128,6 +132,14 @@ RUN set -eux; \
     ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
 
 WORKDIR /app
+# A passwd and group entry for the agent executor (the default -exec-uid and
+# -exec-gid, 10001). Agent processes and stdio MCP servers run as that uid, and
+# programs that look their own user up refuse to start without an entry: ssh
+# exits with "No user exists for uid 10001". The home is the executor home the
+# server prepares under the data directory. A custom -exec-uid needs its own entry.
+RUN groupadd --gid 10001 artex-exec \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /app/data/exec-home \
+       --shell /usr/sbin/nologin artex-exec
 # Binary compiled from source in the build stage above.
 COPY --from=build /out/artex /app/artex
 # Daemon startup script: relaunches the process after a crash and forwards SIGTERM
@@ -137,6 +149,10 @@ COPY start.sh /app/start.sh
 # Secrets-at-rest key rotation (README: "Rotating the keys").
 COPY scripts/rotate-secrets.sh /app/scripts/rotate-secrets.sh
 RUN chmod +x /app/artex /app/start.sh /app/scripts/rotate-secrets.sh && mkdir -p -m 0700 /app/keys
+# No setuid or setgid programs (su, passwd, mount, bbot's chrome_sandbox, ...): an
+# agent process runs as the executor and must not regain root through one, even
+# when the container runs without docker-compose.yml's no-new-privileges.
+RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + && chmod 0711 /root
 COPY skills/ /app/skills/
 # persistence points: data/ (SQLite, task files) and keys/ (jwt.key, via ARTEX_JWT_KEY_DIR)
 VOLUME ["/app/data", "/app/keys"]

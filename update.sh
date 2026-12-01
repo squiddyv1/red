@@ -44,6 +44,10 @@ update_docker(){
   info "Recreating artex (schema migrates automatically on restart)…"
   docker compose up -d artex
   ok "Update complete → http://localhost:8787"
+  info "Agent isolation is on by default: agent shells, custom tools and stdio MCP"
+  info "servers run as uid 10001. The server tightens keys/ to 0700 itself; data/ and"
+  info "skills/ must be traversable by uid 10001 and not writable by it (root-owned"
+  info "0755 is correct). No chown of the bind mounts is needed."
   info "View logs: docker compose logs -f artex"
   info "Clean up old images (optional): docker image prune -f"
 }
