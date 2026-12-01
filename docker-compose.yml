@@ -117,6 +117,10 @@ services:
       ARTEX_EGRESS_PROXY_IMAGE: ${ARTEX_EGRESS_PROXY_IMAGE:-artex-egress-proxy:local}
       ARTEX_WORKSPACE_ROOT: /app/data/tasks
       ARTEX_HOST_WORKSPACE_ROOT: ${ARTEX_HOST_WORKSPACE_ROOT:-./data/tasks}
+      # Each worker also mounts its task directory at this panel path, so the
+      # absolute paths in the agent prompt and the panel's file tools resolve
+      # inside the worker. Must match the panel's data/tasks root.
+      ARTEX_PANEL_TASKS_DIR: ${ARTEX_PANEL_TASKS_DIR:-/app/data/tasks}
       ARTEX_AUDIT_ROOT: /app/data/egress-audit
       ARTEX_HOST_AUDIT_ROOT: ${ARTEX_HOST_AUDIT_ROOT:-./data/egress-audit}
       ARTEX_TASK_NET_PREFIX: ${ARTEX_TASK_NET_PREFIX:-artex-task-}

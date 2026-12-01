@@ -28,6 +28,7 @@ type DockerConfig struct {
 	ProxyImage        string // default artex-egress-proxy:local
 	WorkspaceRoot     string // panel/runner path, default /app/data/tasks
 	HostWorkspaceRoot string // host path used in Docker bind mounts (defaults to WorkspaceRoot)
+	PanelTasksRoot    string // panel-visible tasks root mirrored into each worker, default /app/data/tasks
 	AuditRoot         string // proxy-only egress audit log dir (never mounted into worker)
 	HostAuditRoot     string // host path used in Docker bind mounts for AuditRoot
 	TaskNetPrefix     string // default artex-task-
@@ -83,6 +84,9 @@ func NewDockerBackend(cfg DockerConfig) *DockerBackend {
 	}
 	if cfg.HostWorkspaceRoot == "" {
 		cfg.HostWorkspaceRoot = cfg.WorkspaceRoot
+	}
+	if cfg.PanelTasksRoot == "" {
+		cfg.PanelTasksRoot = DefaultPanelTasksRoot
 	}
 	if cfg.AuditRoot == "" {
 		cfg.AuditRoot = DefaultAuditRoot
@@ -422,6 +426,13 @@ func (b *DockerBackend) localTaskDir(taskID string) string {
 	return filepath.Join(b.cfg.WorkspaceRoot, taskID)
 }
 
+// panelTaskDir is the task's workspace path as the panel sees it. The worker
+// bind-mounts the same host directory here so absolute panel paths in the agent
+// prompt and in the panel's file tools also work inside the worker.
+func (b *DockerBackend) panelTaskDir(taskID string) string {
+	return filepath.Join(b.cfg.PanelTasksRoot, taskID)
+}
+
 func (b *DockerBackend) hostAuditDir(ctx context.Context, taskID string) string {
 	return filepath.Join(b.resolveHostAuditRoot(ctx), taskID)
 }
@@ -439,6 +450,11 @@ func scopeFingerprint(domains, cidrs []string) string {
 }
 
 func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDomains, scopeCIDRs []string) (*taskContainers, error) {
+	// The panel path bind must never point at a system directory; a bad
+	// ARTEX_PANEL_TASKS_DIR fails closed instead of mounting onto /etc or /proc.
+	if err := ValidatePanelTasksRoot(b.cfg.PanelTasksRoot); err != nil {
+		return nil, fmt.Errorf("runner misconfigured: %w", err)
+	}
 	b.mu.Lock()
 	tc := b.tasks[taskID]
 	b.mu.Unlock()
@@ -539,13 +555,15 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	// Create worker container strictly matching CONTRACT.md §4.
 	if tc.workerID == "" {
 		b.removeContainer(ctx, workerName)
+		hostTaskDir := b.hostTaskDir(ctx, taskID)
+		panelTaskDir := b.panelTaskDir(taskID)
 		proxyURL := fmt.Sprintf("http://%s:%d", proxyName, DefaultProxyPort)
 		socksURL := fmt.Sprintf("socks5h://%s:%d", proxyName, DefaultSocksPort)
 		workerSpec := map[string]any{
 			"Image":      b.cfg.WorkerImage,
 			"Cmd":        []string{"/usr/local/bin/artex-exec-wrap", "--init"},
 			"User":       fmt.Sprintf("%d:%d", WorkerUID, WorkerGID),
-			"WorkingDir": "/workspace",
+			"WorkingDir": panelTaskDir,
 			"Env": []string{
 				"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 				// The rootfs is read-only; HOME and the XDG directories live on
@@ -589,7 +607,14 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 					// inside the worker's 2 GiB memory limit.
 					"/home/exec": fmt.Sprintf("rw,nosuid,size=512m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
 				},
-				"Binds":       []string{b.hostTaskDir(ctx, taskID) + ":/workspace:rw"},
+				// The same host directory backs both mounts: /workspace stays the
+				// stable worker path, and the panel path lets the agent's absolute
+				// paths (e.g. /app/data/tasks/7/i3/x.py) resolve inside the worker.
+				// Docker creates a missing bind target even under ReadonlyRootfs.
+				"Binds": []string{
+					hostTaskDir + ":/workspace:rw",
+					hostTaskDir + ":" + panelTaskDir + ":rw",
+				},
 				"NetworkMode": netName,
 			},
 		}

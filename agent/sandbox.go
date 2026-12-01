@@ -90,18 +90,24 @@ func EgressPolicyForRun(ctx context.Context) *sandbox.EgressPolicy {
 	return pol
 }
 
-// containerWorkdir maps a panel working directory under TaskDir onto /workspace
-// inside the worker. Anything outside the task workspace becomes /workspace,
-// which is the only writable mount the worker has.
+// containerWorkdir maps a panel working directory under TaskDir onto the same
+// panel path inside the worker. The worker bind-mounts the task directory at
+// both /workspace and its panel path, so keeping the panel path makes relative
+// paths, `pwd` and absolute paths the agent was told agree with the panel's file
+// tools. Anything outside the task workspace falls back to /workspace.
 func containerWorkdir(taskDir, workingDir string) string {
 	if strings.TrimSpace(workingDir) == "" || strings.TrimSpace(taskDir) == "" {
 		return "/workspace"
 	}
-	rel, err := filepath.Rel(filepath.Clean(taskDir), filepath.Clean(workingDir))
-	if err != nil || rel == "." || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
+	cleanTask := filepath.Clean(taskDir)
+	rel, err := filepath.Rel(cleanTask, filepath.Clean(workingDir))
+	if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 		return "/workspace"
 	}
-	return path.Clean("/workspace/" + filepath.ToSlash(rel))
+	if rel == "." {
+		return path.Clean(filepath.ToSlash(cleanTask))
+	}
+	return path.Clean(filepath.ToSlash(cleanTask) + "/" + filepath.ToSlash(rel))
 }
 
 // ExecInSandbox runs argv inside the task's worker container through the

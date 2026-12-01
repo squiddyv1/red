@@ -27,18 +27,20 @@ const (
 	EnvWorkerImage   = "ARTEX_WORKER_IMAGE"
 	EnvProxyImage    = "ARTEX_EGRESS_PROXY_IMAGE"
 	EnvWorkspaceRoot = "ARTEX_WORKSPACE_ROOT"
+	EnvPanelTasksDir = "ARTEX_PANEL_TASKS_DIR"
 	EnvAuditRoot     = "ARTEX_AUDIT_ROOT"
 	EnvTaskNetPrefix = "ARTEX_TASK_NET_PREFIX"
 	EnvEgressNet     = "ARTEX_EGRESS_NET"
 
-	DefaultRunnerURL     = "http://artex-runner:8789"
-	DefaultRunnerAddr    = ":8789"
-	DefaultWorkerImage   = "artex-worker:local"
-	DefaultProxyImage    = "artex-egress-proxy:local"
-	DefaultWorkspaceRoot = "/app/data/tasks"
-	DefaultAuditRoot     = "/app/data/egress-audit"
-	DefaultTaskNetPrefix = "artex-task-"
-	DefaultEgressNet     = "egress-net"
+	DefaultRunnerURL      = "http://artex-runner:8789"
+	DefaultRunnerAddr     = ":8789"
+	DefaultWorkerImage    = "artex-worker:local"
+	DefaultProxyImage     = "artex-egress-proxy:local"
+	DefaultWorkspaceRoot  = "/app/data/tasks"
+	DefaultPanelTasksRoot = "/app/data/tasks"
+	DefaultAuditRoot      = "/app/data/egress-audit"
+	DefaultTaskNetPrefix  = "artex-task-"
+	DefaultEgressNet      = "egress-net"
 
 	DefaultProxyPort = 3128
 	DefaultSocksPort = 1080

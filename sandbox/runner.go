@@ -32,15 +32,17 @@ type Backend interface {
 //
 // Every route, including health, requires the bearer token.
 type RunnerServer struct {
-	token   string
-	version string
-	backend Backend
-	mux     *http.ServeMux
+	token          string
+	version        string
+	panelTasksRoot string
+	backend        Backend
+	mux            *http.ServeMux
 }
 
 // NewRunnerServer builds an authenticated RunnerServer. An empty token is
-// refused: the runner never starts unauthenticated.
-func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, error) {
+// refused: the runner never starts unauthenticated. panelTasksRoot must be a
+// safe absolute path; an empty value uses DefaultPanelTasksRoot.
+func NewRunnerServer(token, version, panelTasksRoot string, backend Backend) (*RunnerServer, error) {
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return nil, errors.New("ARTEX_RUNNER_TOKEN is required")
@@ -48,11 +50,18 @@ func NewRunnerServer(token, version string, backend Backend) (*RunnerServer, err
 	if version == "" {
 		version = "dev"
 	}
+	if panelTasksRoot == "" {
+		panelTasksRoot = DefaultPanelTasksRoot
+	}
+	if err := ValidatePanelTasksRoot(panelTasksRoot); err != nil {
+		return nil, err
+	}
 	rs := &RunnerServer{
-		token:   token,
-		version: version,
-		backend: backend,
-		mux:     http.NewServeMux(),
+		token:          token,
+		version:        version,
+		panelTasksRoot: panelTasksRoot,
+		backend:        backend,
+		mux:            http.NewServeMux(),
 	}
 	rs.mux.HandleFunc("GET /v1/health", rs.withAuth(rs.handleHealth))
 	rs.mux.HandleFunc("POST /v1/tasks/{id}/exec", rs.withAuth(rs.handleExec))
@@ -111,7 +120,7 @@ func (rs *RunnerServer) handleExec(w http.ResponseWriter, r *http.Request) {
 		writeRunnerErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
-	if err := ValidateExecRequest(&req); err != nil {
+	if err := ValidateExecRequest(&req, taskID, rs.panelTasksRoot); err != nil {
 		writeRunnerErr(w, http.StatusBadRequest, err.Error())
 		return
 	}

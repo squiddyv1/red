@@ -92,7 +92,7 @@ func TestSandboxRequiredRoutesBashAndPausesWhenRunnerDown(t *testing.T) {
 	if err != nil || !strings.Contains(resp.Stdout, "10001") {
 		t.Fatalf("ExecInSandbox = %+v err=%v", resp, err)
 	}
-	if len(stub.execs) != 1 || stub.execs[0].Workdir != "/workspace/i1" {
+	if len(stub.execs) != 1 || stub.execs[0].Workdir != "/app/data/tasks/77/i1" {
 		t.Fatalf("unexpected runner request: %+v", stub.execs)
 	}
 	if _, leaked := stub.execs[0].Env["ARTEX_SECRET_KEY"]; leaked {

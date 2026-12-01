@@ -83,10 +83,33 @@ func FilterPanelEnv(kvs []string) map[string]string {
 	return out
 }
 
+// ValidatePanelTasksRoot verifies the panel-visible tasks root that the worker
+// mirrors as a second bind mount. It must be an absolute, clean path that is not
+// the filesystem root and not a system directory the kernel or Docker needs, so
+// a per-task bind can never land on /etc, /usr or /proc.
+func ValidatePanelTasksRoot(root string) error {
+	if root == "" || !path.IsAbs(root) {
+		return fmt.Errorf("panel tasks root %q must be an absolute path", root)
+	}
+	if clean := path.Clean(root); clean != root {
+		return fmt.Errorf("panel tasks root %q must be clean (got %q)", root, clean)
+	}
+	if root == "/" {
+		return fmt.Errorf("panel tasks root must not be /")
+	}
+	for _, forbidden := range []string{"/proc", "/sys", "/dev", "/etc", "/usr", "/bin", "/sbin", "/lib"} {
+		if root == forbidden || strings.HasPrefix(root, forbidden+"/") {
+			return fmt.Errorf("panel tasks root %q must not be under %s", root, forbidden)
+		}
+	}
+	return nil
+}
+
 // ValidateExecRequest validates and normalizes an ExecRequest in place: argv
 // must be non-empty and NUL-free, the timeout inside the allowed range, the
-// workdir inside /workspace, and the env allowed.
-func ValidateExecRequest(req *ExecRequest) error {
+// workdir inside /workspace or the requesting task's panel directory, and the
+// env allowed.
+func ValidateExecRequest(req *ExecRequest, taskID, panelTasksRoot string) error {
 	if req == nil {
 		return fmt.Errorf("%w: missing request body", ErrBadRequest)
 	}
@@ -108,10 +131,26 @@ func ValidateExecRequest(req *ExecRequest) error {
 		req.Workdir = "/workspace"
 	} else {
 		clean := path.Clean(req.Workdir)
-		if clean != "/workspace" && !strings.HasPrefix(clean, "/workspace/") {
-			return fmt.Errorf("%w: workdir must stay inside /workspace (got %q)", ErrBadRequest, req.Workdir)
+		if err := validateExecWorkdir(clean, taskID, panelTasksRoot); err != nil {
+			return err
 		}
 		req.Workdir = clean
 	}
 	return ValidateEnv(req.Env)
+}
+
+// validateExecWorkdir accepts the worker's /workspace tree and the panel path
+// of this task only: the worker bind-mounts the task directory at both. Another
+// task's panel directory, or the tasks root itself, stays a bad request.
+func validateExecWorkdir(workdir, taskID, panelTasksRoot string) error {
+	if workdir == "/workspace" || strings.HasPrefix(workdir, "/workspace/") {
+		return nil
+	}
+	if ValidatePanelTasksRoot(panelTasksRoot) == nil && ValidateTaskID(taskID) == nil {
+		taskDir := path.Join(panelTasksRoot, taskID)
+		if workdir == taskDir || strings.HasPrefix(workdir, taskDir+"/") {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: workdir must stay inside /workspace or the task's panel directory (got %q)", ErrBadRequest, workdir)
 }

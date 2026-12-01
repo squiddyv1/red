@@ -35,6 +35,10 @@ func main() {
 
 	wsRoot := envOr(sandbox.EnvWorkspaceRoot, sandbox.DefaultWorkspaceRoot)
 	hostWSRoot := envOr("ARTEX_HOST_WORKSPACE_ROOT", wsRoot)
+	panelTasksRoot := envOr(sandbox.EnvPanelTasksDir, sandbox.DefaultPanelTasksRoot)
+	if err := sandbox.ValidatePanelTasksRoot(panelTasksRoot); err != nil {
+		log.Fatalf("[runner] invalid %s=%q: %v", sandbox.EnvPanelTasksDir, panelTasksRoot, err)
+	}
 	auditRoot := envOr(sandbox.EnvAuditRoot, sandbox.DefaultAuditRoot)
 	hostAuditRoot := envOr("ARTEX_HOST_AUDIT_ROOT", auditRoot)
 	backend := sandbox.NewDockerBackend(sandbox.DockerConfig{
@@ -43,6 +47,7 @@ func main() {
 		ProxyImage:        envOr(sandbox.EnvProxyImage, sandbox.DefaultProxyImage),
 		WorkspaceRoot:     wsRoot,
 		HostWorkspaceRoot: hostWSRoot,
+		PanelTasksRoot:    panelTasksRoot,
 		AuditRoot:         auditRoot,
 		HostAuditRoot:     hostAuditRoot,
 		TaskNetPrefix:     envOr(sandbox.EnvTaskNetPrefix, sandbox.DefaultTaskNetPrefix),
@@ -58,7 +63,7 @@ func main() {
 		log.Printf("[runner] recovered %d managed task container(s) by label", n)
 	}
 
-	rs, err := sandbox.NewRunnerServer(token, version, backend)
+	rs, err := sandbox.NewRunnerServer(token, version, panelTasksRoot, backend)
 	if err != nil {
 		log.Fatalf("[runner] init failed: %v", err)
 	}

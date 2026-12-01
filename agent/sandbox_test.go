@@ -68,7 +68,7 @@ func TestDefaultToolsBashRoutesThroughSandbox(t *testing.T) {
 	if len(fr.reqs) != 1 {
 		t.Fatalf("runner calls = %d, want 1", len(fr.reqs))
 	}
-	if fr.reqs[0].Workdir != "/workspace/i3" || fr.reqs[0].TimeoutMS != 5000 {
+	if fr.reqs[0].Workdir != "/data/tasks/42/i3" || fr.reqs[0].TimeoutMS != 5000 {
 		t.Fatalf("runner request = %+v", fr.reqs[0])
 	}
 }
@@ -114,11 +114,13 @@ func TestBashSandboxReportsUnavailable(t *testing.T) {
 
 func TestContainerWorkdirMapping(t *testing.T) {
 	cases := []struct{ taskDir, wd, want string }{
-		{"/data/tasks/1", "/data/tasks/1", "/workspace"},
-		{"/data/tasks/1", "/data/tasks/1/i2", "/workspace/i2"},
-		{"/data/tasks/1", "/data/tasks/1/i2/sub", "/workspace/i2/sub"},
+		{"/data/tasks/1", "/data/tasks/1", "/data/tasks/1"},
+		{"/data/tasks/1", "/data/tasks/1/i2", "/data/tasks/1/i2"},
+		{"/data/tasks/1", "/data/tasks/1/i2/sub", "/data/tasks/1/i2/sub"},
+		{"/data/tasks/1/", "/data/tasks/1/i2", "/data/tasks/1/i2"},
 		{"/data/tasks/1", "/etc", "/workspace"},
 		{"/data/tasks/1", "/data/tasks/10/i2", "/workspace"},
+		{"/data/tasks/1", "/data/tasks/1/../10", "/workspace"},
 		{"/data/tasks/1", "", "/workspace"},
 	}
 	for _, tc := range cases {

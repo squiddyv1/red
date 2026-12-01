@@ -50,29 +50,63 @@ func TestValidateEnvRejectsForbiddenPatternsAndOversizedValues(t *testing.T) {
 }
 
 func TestValidateExecRequestWorkdirAndArgv(t *testing.T) {
-	for _, wd := range []string{"/workspace", "/workspace/i1", "/workspace/a/../b"} {
+	const taskID = "7"
+	valid := []string{
+		"/workspace",
+		"/workspace/i1",
+		"/workspace/a/../b",
+		"/app/data/tasks/7",
+		"/app/data/tasks/7/i3",
+		"/app/data/tasks/7/a/../b",
+	}
+	for _, wd := range valid {
 		req := ExecRequest{Argv: []string{"id"}, Workdir: wd}
-		if err := ValidateExecRequest(&req); err != nil {
+		if err := ValidateExecRequest(&req, taskID, DefaultPanelTasksRoot); err != nil {
 			t.Errorf("workdir %q rejected: %v", wd, err)
 		}
 	}
-	for _, wd := range []string{"/", "/etc", "/workspace/../etc", "/workspaces/x"} {
+	invalid := []string{
+		"/",
+		"/etc",
+		"/workspace/../etc",
+		"/workspaces/x",
+		"/app/data/tasks",    // the tasks root itself
+		"/app/data/tasks/8",  // another task's panel directory
+		"/app/data/tasks/70", // prefix, not a directory boundary
+		"/app/data/tasks/7/../8",
+		"/app/data/tasks/7x",
+	}
+	for _, wd := range invalid {
 		req := ExecRequest{Argv: []string{"id"}, Workdir: wd}
-		if err := ValidateExecRequest(&req); !errors.Is(err, ErrBadRequest) {
+		if err := ValidateExecRequest(&req, taskID, DefaultPanelTasksRoot); !errors.Is(err, ErrBadRequest) {
 			t.Errorf("workdir %q accepted (%v), want ErrBadRequest", wd, err)
 		}
 	}
-	if err := ValidateExecRequest(&ExecRequest{Argv: nil}); !errors.Is(err, ErrBadRequest) {
+	// A custom panel root moves the allowed task path with it.
+	req := ExecRequest{Argv: []string{"id"}, Workdir: "/srv/panel/7/x"}
+	if err := ValidateExecRequest(&req, taskID, "/srv/panel"); err != nil {
+		t.Errorf("custom panel workdir rejected: %v", err)
+	}
+	req = ExecRequest{Argv: []string{"id"}, Workdir: "/app/data/tasks/7/x"}
+	if err := ValidateExecRequest(&req, taskID, "/srv/panel"); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("stale panel root accepted (%v), want ErrBadRequest", err)
+	}
+	// An unsafe configured root never grants a panel path.
+	req = ExecRequest{Argv: []string{"id"}, Workdir: "/etc/7/x"}
+	if err := ValidateExecRequest(&req, taskID, "/etc"); !errors.Is(err, ErrBadRequest) {
+		t.Errorf("unsafe panel root accepted (%v), want ErrBadRequest", err)
+	}
+	if err := ValidateExecRequest(&ExecRequest{Argv: nil}, taskID, DefaultPanelTasksRoot); !errors.Is(err, ErrBadRequest) {
 		t.Fatal("empty argv accepted")
 	}
-	if err := ValidateExecRequest(&ExecRequest{Argv: []string{"a\x00b"}}); !errors.Is(err, ErrBadRequest) {
+	if err := ValidateExecRequest(&ExecRequest{Argv: []string{"a\x00b"}}, taskID, DefaultPanelTasksRoot); !errors.Is(err, ErrBadRequest) {
 		t.Fatal("NUL argv accepted")
 	}
-	req := ExecRequest{Argv: []string{"id"}, TimeoutMS: 0}
-	if err := ValidateExecRequest(&req); err != nil || req.TimeoutMS != DefaultTimeoutMS {
+	req = ExecRequest{Argv: []string{"id"}, TimeoutMS: 0}
+	if err := ValidateExecRequest(&req, taskID, DefaultPanelTasksRoot); err != nil || req.TimeoutMS != DefaultTimeoutMS {
 		t.Fatalf("default timeout = %d err=%v", req.TimeoutMS, err)
 	}
-	if err := ValidateExecRequest(&ExecRequest{Argv: []string{"id"}, TimeoutMS: MaxTimeoutMS + 1}); !errors.Is(err, ErrBadRequest) {
+	if err := ValidateExecRequest(&ExecRequest{Argv: []string{"id"}, TimeoutMS: MaxTimeoutMS + 1}, taskID, DefaultPanelTasksRoot); !errors.Is(err, ErrBadRequest) {
 		t.Fatal("oversized timeout accepted")
 	}
 	if err := ValidateTaskID("8f2a-1"); err != nil {
@@ -82,6 +116,44 @@ func TestValidateExecRequestWorkdirAndArgv(t *testing.T) {
 		if err := ValidateTaskID(bad); !errors.Is(err, ErrBadRequest) {
 			t.Errorf("task id %q accepted (%v)", bad, err)
 		}
+	}
+}
+
+func TestValidatePanelTasksRoot(t *testing.T) {
+	for _, ok := range []string{"/app/data/tasks", "/srv/panel-tasks", "/var/lib/artex/data/tasks", "/mnt/tasks"} {
+		if err := ValidatePanelTasksRoot(ok); err != nil {
+			t.Errorf("root %q rejected: %v", ok, err)
+		}
+	}
+	bad := map[string]string{
+		"empty":       "",
+		"relative":    "app/data/tasks",
+		"not clean":   "/app/data/tasks/",
+		"dot segment": "/app/data/./tasks",
+		"root":        "/",
+		"proc":        "/proc",
+		"proc child":  "/proc/1",
+		"sys":         "/sys/fs",
+		"dev":         "/dev",
+		"etc":         "/etc",
+		"etc child":   "/etc/artex",
+		"usr":         "/usr/local/tasks",
+		"bin":         "/bin",
+		"sbin":        "/sbin",
+		"lib":         "/lib",
+		"lib child":   "/lib/modules",
+	}
+	for name, root := range bad {
+		if err := ValidatePanelTasksRoot(root); err == nil {
+			t.Errorf("%s: root %q accepted, want an error", name, root)
+		}
+	}
+	// Only a path component boundary matters: /etc-artex is not under /etc.
+	if err := ValidatePanelTasksRoot("/etc-artex"); err != nil {
+		t.Errorf("/etc-artex rejected: %v", err)
+	}
+	if _, err := NewRunnerServer("tok", "v", "/etc/tasks", newFakeBackend()); err == nil {
+		t.Fatal("runner accepted an unsafe panel tasks root")
 	}
 }
 
@@ -154,7 +226,7 @@ func (f *fakeBackend) Delete(_ context.Context, taskID string) error {
 
 func TestRunnerHTTPAuthAndEndpoints(t *testing.T) {
 	fb := newFakeBackend()
-	rs, err := NewRunnerServer("super-runner-tok", "test-v1", fb)
+	rs, err := NewRunnerServer("super-runner-tok", "test-v1", DefaultPanelTasksRoot, fb)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,6 +260,27 @@ func TestRunnerHTTPAuthAndEndpoints(t *testing.T) {
 		Workdir: "/etc",
 	}); !errors.Is(err, ErrBadRequest) {
 		t.Fatalf("outside workdir err = %v, want ErrBadRequest", err)
+	}
+	// Another task's panel directory is never accepted.
+	if _, err := cl.Exec(context.Background(), "42", ExecRequest{
+		Argv:    []string{"id"},
+		Workdir: DefaultPanelTasksRoot + "/43",
+	}); !errors.Is(err, ErrBadRequest) {
+		t.Fatalf("cross-task panel workdir err = %v, want ErrBadRequest", err)
+	}
+	// This task's panel path is accepted and preserves pwd.
+	panelWD := DefaultPanelTasksRoot + "/42/i3"
+	if _, err := cl.Exec(context.Background(), "42", ExecRequest{
+		Argv:    []string{"pwd"},
+		Workdir: panelWD,
+	}); err != nil {
+		t.Fatalf("panel workdir rejected: %v", err)
+	}
+	fb.mu.Lock()
+	gotPanelWD := fb.lastExecReq.Workdir
+	fb.mu.Unlock()
+	if gotPanelWD != panelWD {
+		t.Fatalf("panel workdir = %q, want %q", gotPanelWD, panelWD)
 	}
 
 	res, err := cl.Exec(context.Background(), "42", ExecRequest{
@@ -223,7 +316,7 @@ func TestRunnerHTTPAuthAndEndpoints(t *testing.T) {
 }
 
 func TestRunnerRefusesEmptyToken(t *testing.T) {
-	if _, err := NewRunnerServer("  ", "v", newFakeBackend()); err == nil {
+	if _, err := NewRunnerServer("  ", "v", DefaultPanelTasksRoot, newFakeBackend()); err == nil {
 		t.Fatal("runner started with an empty token")
 	}
 }
@@ -452,6 +545,11 @@ func TestComposeSandboxConfigBoundary(t *testing.T) {
 	if _, onRunnerNet := runnerSvc.Networks["runner-net"]; len(runnerSvc.Networks) != 1 || !onRunnerNet {
 		t.Fatalf("artex-runner must attach ONLY to runner-net, got %+v", runnerSvc.Networks)
 	}
+	// The worker mirrors each task at the panel path, so the runner must be told
+	// where that root is (compose default matches the panel's tasks dir).
+	if got := runnerSvc.Environment["ARTEX_PANEL_TASKS_DIR"]; got != DefaultPanelTasksRoot {
+		t.Fatalf("artex-runner ARTEX_PANEL_TASKS_DIR = %q, want %q", got, DefaultPanelTasksRoot)
+	}
 }
 
 // TestDockerBackendRejectsUnsafeExistingNetwork verifies ensureNetwork fails
@@ -569,5 +667,109 @@ func TestDockerBackendRecreatesDeadWorker(t *testing.T) {
 	}
 	if workerCreates.Load() != 1 {
 		t.Fatalf("worker create calls = %d, want 1", workerCreates.Load())
+	}
+}
+
+// TestWorkerContainerMountsPanelTaskPath proves the worker binds the task
+// directory at both /workspace and its panel path, and starts in the panel
+// path, while keeping the read-only rootfs. Docker creates a missing bind
+// target before it remounts the rootfs read-only, so no image change is needed.
+func TestWorkerContainerMountsPanelTaskPath(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type workerCreate struct {
+		WorkingDir string `json:"WorkingDir"`
+		HostConfig struct {
+			ReadonlyRootfs bool     `json:"ReadonlyRootfs"`
+			Binds          []string `json:"Binds"`
+		} `json:"HostConfig"`
+	}
+	var mu sync.Mutex
+	var worker workerCreate
+	var sawWorker bool
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPost && p == "/networks/create":
+			w.WriteHeader(http.StatusCreated)
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/connect"):
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodPost && p == "/containers/create":
+			name := r.URL.Query().Get("name")
+			if strings.HasPrefix(name, "artex-worker-") {
+				var spec workerCreate
+				if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				worker, sawWorker = spec, true
+				mu.Unlock()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": name + "-id"})
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	b := NewDockerBackend(DockerConfig{
+		SocketPath:        sock,
+		WorkspaceRoot:     t.TempDir(),
+		HostWorkspaceRoot: "/host/tasks",
+		PanelTasksRoot:    "/srv/panel-tasks",
+		AuditRoot:         t.TempDir(),
+		HostAuditRoot:     "/host/audit",
+	})
+	if _, err := b.ensureTask(context.Background(), "7", nil, nil); err != nil {
+		t.Fatalf("ensureTask failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawWorker {
+		t.Fatal("worker container was never created")
+	}
+	const (
+		hostDir  = "/host/tasks/7"
+		panelDir = "/srv/panel-tasks/7"
+	)
+	if worker.WorkingDir != panelDir {
+		t.Fatalf("worker WorkingDir = %q, want the panel path %q", worker.WorkingDir, panelDir)
+	}
+	if !worker.HostConfig.ReadonlyRootfs {
+		t.Fatal("worker lost ReadonlyRootfs")
+	}
+	wantBinds := map[string]bool{
+		hostDir + ":/workspace:rw":       true,
+		hostDir + ":" + panelDir + ":rw": true,
+	}
+	if len(worker.HostConfig.Binds) != len(wantBinds) {
+		t.Fatalf("worker binds = %v, want both /workspace and the panel path", worker.HostConfig.Binds)
+	}
+	for _, bind := range worker.HostConfig.Binds {
+		if !wantBinds[bind] {
+			t.Errorf("unexpected worker bind %q", bind)
+		}
+	}
+}
+
+// TestEnsureTaskRejectsUnsafePanelTasksRoot fails closed before it touches
+// Docker: a bad root must never be turned into a bind destination.
+func TestEnsureTaskRejectsUnsafePanelTasksRoot(t *testing.T) {
+	b := NewDockerBackend(DockerConfig{
+		SocketPath:     filepath.Join(t.TempDir(), "missing.sock"),
+		PanelTasksRoot: "/etc/tasks",
+	})
+	if _, err := b.ensureTask(context.Background(), "7", nil, nil); err == nil {
+		t.Fatal("ensureTask accepted an unsafe panel tasks root")
 	}
 }
