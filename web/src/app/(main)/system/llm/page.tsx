@@ -27,7 +27,15 @@ import { Separator } from "@/components/ui/separator";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
+import {
+  CUSTOM_OPENAI_BASE_PLACEHOLDER,
+  CUSTOM_OPENAI_PRESET,
+  customOpenAIPresetNeedsBaseURL,
+  filterModels,
+  isCustomOpenAIPreset,
+} from "@/lib/llm-profile";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
 import { cn, isMaskedSecret } from "@/lib/utils";
 
@@ -325,6 +333,10 @@ function ProfileSheet({
   const isNew = !profile;
   const [name, setName] = React.useState("");
   const [format, setFormat] = React.useState<ProfileFormat>("anthropic");
+  // The "Custom OpenAI-compatible" preset. UI-only: it selects the openai
+  // format and the expected base-URL shape and is never stored, so it is
+  // re-derived from the saved format + base URL when a profile reopens.
+  const [compatPreset, setCompatPreset] = React.useState(false);
   const [model, setModel] = React.useState("");
   const [baseUrl, setBaseUrl] = React.useState("");
   const [proxy, setProxy] = React.useState("");
@@ -333,6 +345,9 @@ function ProfileSheet({
   const [rps, setRps] = React.useState("0");
   const [rpm, setRpm] = React.useState("0");
   const [cw, setCw] = React.useState("0"); // context window (K tokens); 0 = default 200K
+  // Cost-ledger prices, EUR per 1M tokens; "0" = not priced. Echoed back on
+  // save so editing a profile never wipes prices set through the API.
+  const [prices, setPrices] = React.useState({ input: "0", output: "0", cacheRead: "0", cacheWrite: "0" });
   const [thinkingType, setThinkingType] = React.useState(NONE);
   const [effort, setEffort] = React.useState(NONE);
   const [priority, setPriority] = React.useState("0"); // pool order; higher = tried earlier
@@ -348,6 +363,7 @@ function ProfileSheet({
   const [models, setModels] = React.useState<string[]>([]);
   const [loadingModels, setLoadingModels] = React.useState(false);
   const [modelsOpen, setModelsOpen] = React.useState(false);
+  const [modelQuery, setModelQuery] = React.useState(""); // filter text for the loaded list; reset on load/close
 
   // Every time it opens, the form is re-filled from the passed-in profile (reset to defaults when creating). Closing and reopening
   // the drawer is a clean start, leaving no leftovers from the previous profile.
@@ -359,12 +375,19 @@ function ProfileSheet({
         ? profile.format
         : "anthropic",
     );
+    setCompatPreset(isCustomOpenAIPreset(profile?.format, profile?.base_url));
     setModel(profile?.model ?? "");
     setBaseUrl(profile?.base_url ?? "");
     setProxy(profile?.proxy ?? "");
     setRps(String(profile?.rate_per_second ?? 0));
     setRpm(String(profile?.rate_per_minute ?? 0));
     setCw(String(profile?.context_window_k ?? 0));
+    setPrices({
+      input: String(profile?.price_input_per_m ?? 0),
+      output: String(profile?.price_output_per_m ?? 0),
+      cacheRead: String(profile?.price_cache_read_per_m ?? 0),
+      cacheWrite: String(profile?.price_cache_write_per_m ?? 0),
+    });
     setThinkingType(fromStore(profile?.thinking_type));
     setEffort(fromStore(profile?.reasoning_effort));
     setPriority(String(profile?.priority ?? 0));
@@ -379,14 +402,21 @@ function ProfileSheet({
     setKeyHint(profile?.api_key_hint ?? "");
     setModels([]);
     setModelsOpen(false);
+    setModelQuery("");
   }, [open, profile]);
 
   const profileId = profile ? Number(profile.id) : undefined;
+
+  // A provider's model list can hold several hundred entries; filter on a
+  // case-insensitive substring so a prefix ("deepseek/") or a fragment
+  // ("flash") is enough.
+  const filteredModels = React.useMemo(() => filterModels(models, modelQuery), [models, modelQuery]);
 
   async function loadModels() {
     if (loadingModels) return;
     setLoadingModels(true);
     setModels([]);
+    setModelQuery("");
     try {
       const r = await api.fetchLLMModels(format, baseUrl, apiKey, proxy, profileId);
       if (r.ok && r.models && r.models.length > 0) {
@@ -442,6 +472,10 @@ function ProfileSheet({
       toast.error("Please fill in a name and a model");
       return;
     }
+    if (customOpenAIPresetNeedsBaseURL(compatPreset, baseUrl)) {
+      toast.error("A custom endpoint needs a base URL");
+      return;
+    }
     if (saving) return;
     setSaving(true);
     try {
@@ -456,6 +490,10 @@ function ProfileSheet({
         rate_per_second: Number(rps) || 0,
         rate_per_minute: Number(rpm) || 0,
         context_window_k: Number(cw) || 0,
+        price_input_per_m: Math.max(0, Number(prices.input) || 0),
+        price_output_per_m: Math.max(0, Number(prices.output) || 0),
+        price_cache_read_per_m: Math.max(0, Number(prices.cacheRead) || 0),
+        price_cache_write_per_m: Math.max(0, Number(prices.cacheWrite) || 0),
         thinking_type: toStore(thinkingType),
         reasoning_effort: toStore(effort),
         priority: Number(priority) || 0,
@@ -490,6 +528,12 @@ function ProfileSheet({
     keyPlaceholder = `Set (${keyHint}); leave empty to keep it`;
   }
 
+  const basePlaceholder = compatPreset
+    ? CUSTOM_OPENAI_BASE_PLACEHOLDER
+    : format === "ollama"
+      ? OLLAMA_DEFAULT_BASE_URL
+      : "https://api.openai.com/v1";
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -521,7 +565,16 @@ function ProfileSheet({
             </div>
             <div className="grid gap-2">
               <Label>Format</Label>
-              <Select value={format} onValueChange={(v) => setFormat(v as ProfileFormat)}>
+              <Select
+                value={compatPreset ? CUSTOM_OPENAI_PRESET : format}
+                onValueChange={(v) => {
+                  // The preset is not a wire format: it selects openai and is
+                  // remembered only for the base-URL placeholder and hint.
+                  const preset = v === CUSTOM_OPENAI_PRESET;
+                  setCompatPreset(preset);
+                  setFormat(preset ? "openai" : (v as ProfileFormat));
+                }}
+              >
                 <SelectTrigger>
                   <SelectValue placeholder="Select a format" />
                 </SelectTrigger>
@@ -529,6 +582,7 @@ function ProfileSheet({
                   <SelectItem value="anthropic">Anthropic</SelectItem>
                   <SelectItem value="openai">OpenAI (Chat Completions)</SelectItem>
                   <SelectItem value="openai-responses">OpenAI (Responses API)</SelectItem>
+                  <SelectItem value={CUSTOM_OPENAI_PRESET}>Custom OpenAI-compatible</SelectItem>
                   <SelectItem value="ollama">Ollama (local, no key needed)</SelectItem>
                 </SelectContent>
               </Select>
@@ -547,7 +601,14 @@ function ProfileSheet({
               />
               {/* modal: this Popover's content is portaled to <body>, outside the Sheet's scroll lock,
                   so without modal the list renders but cannot scroll. modal lets it hold the topmost scroll lock itself. */}
-              <Popover open={modelsOpen} onOpenChange={setModelsOpen} modal>
+              <Popover
+                open={modelsOpen}
+                onOpenChange={(o) => {
+                  setModelsOpen(o);
+                  if (!o) setModelQuery("");
+                }}
+                modal
+              >
                 <PopoverTrigger asChild>
                   <Button
                     type="button"
@@ -562,20 +623,39 @@ function ProfileSheet({
                   </Button>
                 </PopoverTrigger>
                 {models.length > 0 && (
-                  <PopoverContent className="max-h-72 w-72 gap-0 overflow-y-auto overscroll-contain p-1" align="end">
-                    {models.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
-                        onClick={() => {
-                          setModel(m);
-                          setModelsOpen(false);
-                        }}
-                      >
-                        {m}
-                      </button>
-                    ))}
+                  <PopoverContent className="w-80 gap-0 p-0" align="end">
+                    <div className="border-b p-2">
+                      <Input
+                        autoFocus
+                        className="h-9"
+                        placeholder={`Search ${models.length} models…`}
+                        value={modelQuery}
+                        onChange={(e) => setModelQuery(e.target.value)}
+                        spellCheck={false}
+                        aria-label="Search models"
+                      />
+                    </div>
+                    <div className="max-h-64 overflow-y-auto overscroll-contain p-1">
+                      {filteredModels.length === 0 ? (
+                        <p className="px-2 py-6 text-center text-muted-foreground text-xs">
+                          No model matches "{modelQuery.trim()}"
+                        </p>
+                      ) : (
+                        filteredModels.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            className="w-full shrink-0 rounded-md px-2 py-1.5 text-left font-mono text-xs hover:bg-accent hover:text-accent-foreground"
+                            onClick={() => {
+                              setModel(m);
+                              setModelsOpen(false);
+                            }}
+                          >
+                            {m}
+                          </button>
+                        ))
+                      )}
+                    </div>
                   </PopoverContent>
                 )}
               </Popover>
@@ -587,10 +667,18 @@ function ProfileSheet({
             <Input
               id="p-base-url"
               className="font-mono"
-              placeholder={format === "ollama" ? OLLAMA_DEFAULT_BASE_URL : "https://api.openai.com/v1"}
+              placeholder={basePlaceholder}
               value={baseUrl}
               onChange={(e) => setBaseUrl(e.target.value)}
             />
+            {compatPreset && (
+              <p className="text-muted-foreground text-xs">
+                End the base URL at <code className="font-mono">/v1</code> — the provider appends{" "}
+                <code className="font-mono">/chat/completions</code> itself. A pasted full endpoint URL is accepted and
+                trimmed. This preset reaches a self-hosted endpoint, so the base URL is required; the plain "OpenAI"
+                format is the one that falls back to OpenAI's public endpoint when left empty.
+              </p>
+            )}
           </div>
 
           <div className="grid gap-2">
@@ -653,6 +741,14 @@ function ProfileSheet({
               placeholder={keyPlaceholder}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
+              // A masked field with no autocomplete hint looks like this site's
+              // login password: password managers fill it and Save persists the
+              // wrong secret over the stored key. new-password plus the
+              // 1Password/LastPass opt-outs keep them away.
+              autoComplete="new-password"
+              spellCheck={false}
+              data-1p-ignore="true"
+              data-lpignore="true"
             />
           </div>
 
@@ -682,6 +778,41 @@ function ProfileSheet({
             Rate limits of 0 mean unlimited, shared across all agents. The context window is in K (thousand tokens); 0 =
             the 200K default, capped at 1000 (i.e. 1M). Setting it too high keeps compression from ever triggering.
           </p>
+
+          {/* Cost ledger: the four prices turn this profile's token usage into cost_eur in the usage report. They are
+              echoed back on save, so opening and saving a profile never wipes prices set through the API. */}
+          <div className="grid gap-3 rounded-2xl bg-muted/40 p-4">
+            <div className="grid gap-0.5">
+              <Label className="text-sm">Token prices (optional)</Label>
+              <p className="text-muted-foreground text-xs">
+                EUR per 1M tokens, used to compute the cost of this profile's token usage in the usage report. Leave at
+                0 for an unpriced profile (its usage then shows no cost).
+              </p>
+            </div>
+            <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">
+              {(
+                [
+                  ["input", "Input price"],
+                  ["output", "Output price"],
+                  ["cacheRead", "Cache read price"],
+                  ["cacheWrite", "Cache write price"],
+                ] as const
+              ).map(([key, label]) => (
+                <div key={key} className="grid gap-2">
+                  <Label htmlFor={`p-price-${key}`}>{label}</Label>
+                  <Input
+                    id={`p-price-${key}`}
+                    type="number"
+                    min={0}
+                    step="any"
+                    placeholder="0"
+                    value={prices[key]}
+                    onChange={(e) => setPrices((p) => ({ ...p, [key]: e.target.value }))}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
 
           <div className="grid gap-3 rounded-2xl bg-muted/40 p-4">
             <div className="flex items-center justify-between gap-4">
@@ -843,6 +974,7 @@ function ProfileSheet({
 // ─────────────────────────────────────────────────────────────────────────────
 
 export default function LLMPage() {
+  const [tab, setTab] = useQueryState("tab", "profiles", ["profiles", "retry"]);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [pool, setPool] = React.useState<LLMPoolStatus | null>(null);
   const [poolOpen, setPoolOpen] = React.useState(false);
@@ -927,7 +1059,7 @@ export default function LLMPage() {
         }
       />
 
-      <Tabs defaultValue="profiles" className="flex-1">
+      <Tabs value={tab} onValueChange={setTab} className="flex-1">
         <TabsList>
           <TabsTrigger value="profiles">Model profiles</TabsTrigger>
           <TabsTrigger value="retry">Retry & backoff</TabsTrigger>

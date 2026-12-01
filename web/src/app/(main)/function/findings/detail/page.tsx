@@ -20,10 +20,14 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { VerificationBadge } from "@/components/verification-badge";
+import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
+import { findingReturnHref } from "@/lib/navigation";
 import { statusMeta } from "@/lib/status";
-import type { Finding, FindingStatus, Severity } from "@/lib/types";
+import type { Finding, FindingReportState, FindingStatus, Severity } from "@/lib/types";
 
+import { FINDING_REPORT_STATES } from "../_components/findings-table";
 import { FindingLineageView } from "./lineage";
 
 const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
@@ -57,9 +61,11 @@ function FindingDetailInner() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
   const contextTaskId = searchParams.get("context_task") ?? "";
+  // A finding opened from a task returns to that task's Findings tab.
+  const backHref = findingReturnHref(searchParams.get("from_task") ?? contextTaskId ?? null);
   const [finding, setFinding] = React.useState<Finding | null>(null);
   const [loaded, setLoaded] = React.useState(false);
-  const [tab, setTab] = React.useState("overview");
+  const [tab, setTab] = useQueryState("tab", "overview", ["overview", "lineage"]);
 
   const load = React.useCallback(() => {
     if (!id) {
@@ -110,13 +116,30 @@ function FindingDetailInner() {
     [finding, id],
   );
 
+  const changeReportState = React.useCallback(
+    async (next: FindingReportState) => {
+      if (!finding || finding.inherited || next === (finding.report_state ?? "none")) return;
+      const prev = finding.report_state ?? "none";
+      setFinding({ ...finding, report_state: next });
+      try {
+        const updated = await api.setFindingReportState(id, next);
+        setFinding(updated);
+        toast.success(`Report stage changed to "${statusMeta("report", next).label}"`);
+      } catch (e) {
+        setFinding((cur) => (cur ? { ...cur, report_state: prev } : cur));
+        toast.error("Update failed: " + (e as Error).message);
+      }
+    },
+    [finding, id],
+  );
+
   if (!finding) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-3 p-10 text-center">
         <p className="text-muted-foreground">{loaded ? `Finding ${id} not found` : "Loading…"}</p>
         {loaded && (
           <Button asChild variant="outline">
-            <Link href="/function/findings">
+            <Link href={backHref}>
               <ArrowLeftIcon /> Back to findings
             </Link>
           </Button>
@@ -145,6 +168,8 @@ function FindingDetailInner() {
             <>
               <StatusBadge domain="severity" value={finding.severity} dot />
               <StatusBadge domain="finding" value={finding.status} dot />
+              <StatusBadge domain="report" value={finding.report_state ?? "none"} />
+              <VerificationBadge finding={finding} />
               {finding.inherited && finding.source_task_id && (
                 <Badge variant="outline">Source task #{finding.source_task_id} · read-only</Badge>
               )}
@@ -178,6 +203,26 @@ function FindingDetailInner() {
                   <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.summary || "(no digest)"}</p>
                 </CardContent>
               </Card>
+              {finding.counterevidence?.trim() && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Counterevidence</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.counterevidence}</p>
+                  </CardContent>
+                </Card>
+              )}
+              {finding.confidence_rationale?.trim() && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Confidence rationale</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.confidence_rationale}</p>
+                  </CardContent>
+                </Card>
+              )}
               <FindingRetestPanel key={`retest-${id}`} findingId={id} readOnly={finding.inherited} onCompleted={load} />
               <Card>
                 <CardHeader>
@@ -283,6 +328,44 @@ function FindingDetailInner() {
                         </SelectGroup>
                       </SelectContent>
                     </Select>
+                  )}
+                </FieldRow>
+
+                {/* Report stage: a workflow stage after triage, independent of the triage verdict */}
+                <FieldRow label="Report stage">
+                  {finding.inherited ? (
+                    <StatusBadge domain="report" value={finding.report_state ?? "none"} />
+                  ) : (
+                    <Select
+                      value={finding.report_state ?? "none"}
+                      onValueChange={(v) => changeReportState(v as FindingReportState)}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="h-6 w-fit gap-1 rounded-full bg-transparent px-0 shadow-none hover:bg-transparent focus-visible:ring-2 [&_svg]:size-3"
+                      >
+                        <StatusBadge domain="report" value={finding.report_state ?? "none"} />
+                      </SelectTrigger>
+                      <SelectContent position="popper" align="end">
+                        <SelectGroup>
+                          {FINDING_REPORT_STATES.map((st) => (
+                            <SelectItem key={st} value={st}>
+                              {statusMeta("report", st).label}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  )}
+                </FieldRow>
+
+                {/* Verification: automated outcome; the note explains any state other than verified */}
+                <FieldRow label="Verification">
+                  <VerificationBadge finding={finding} dot />
+                  {finding.verification_status !== "verified" && finding.verification_note?.trim() && (
+                    <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
+                      {finding.verification_note}
+                    </p>
                   )}
                 </FieldRow>
 

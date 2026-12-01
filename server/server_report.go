@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log"
 	"net/http"
 	"strconv"
 	"time"
@@ -27,9 +28,39 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 			counts = c
 		}
 	}
+	// The exploration node payload carries only name/summary/evidence/severity/
+	// vulnclass. Everything the report says about proof strength (poe level,
+	// verification state and note, counterevidence, confidence rationale, both
+	// evidence versions, the reporter-written body) lives on the standalone
+	// findings row, joined by node_id, and one report-only query fetches all of
+	// it. The findings list keeps its own lean meta query.
+	//
+	// A lookup failure is not an absence. The report is generated on demand and
+	// can be retried, so a failed read fails loudly instead of rendering every
+	// finding as "not assessed" — a database error must never become a claim
+	// about the finding.
+	quality := map[int64]db.FindingQuality{} // pg-less deployments have no standalone rows at all
+	if s.m.pg != nil && taskID > 0 {
+		var err error
+		if quality, err = s.m.pg.FindingQualityByNodeID(taskID); err != nil {
+			log.Printf("[report] task=%s finding quality: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the finding quality lookup failed, retry")
+			return
+		}
+	}
+	// The risk coverage ledger is only meaningful when the coverage feature is on.
+	var riskCoverage *db.RiskCoverageLedger
+	if t.CoverageEnabled && s.m.pg != nil && taskID > 0 {
+		var err error
+		if riskCoverage, err = s.m.Assets().RiskCoverageLedger(taskID); err != nil {
+			log.Printf("[report] task=%s risk coverage: %v", t.ID, err)
+			writeErr(w, 500, "report unavailable: the risk coverage lookup failed, retry")
+			return
+		}
+	}
 	md := report.Markdown(report.Input{
 		Title: t.Description, Goal: t.Goal, GeneratedAt: time.Now(),
-		AssetCounts: counts, Findings: findings,
+		AssetCounts: counts, Findings: findings, Quality: quality, RiskCoverage: riskCoverage,
 	})
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.WriteHeader(200)

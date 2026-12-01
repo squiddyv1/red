@@ -31,6 +31,14 @@ type Server struct {
 
 	scrubSecrets bool // drop ARTEX_PG_DSN and the API keys from the environment once read (binary only)
 
+	agentEnv agentEnvPolicy // allowlisted environment for agent processes (binary only)
+
+	execPriv  ExecPrivilege   // identity agent processes run under; zero keeps the server's own
+	isolation IsolationStatus // result of the startup isolation self-test (isolation.go); zero when not run
+
+	sandboxMode   string        // ARTEX_SANDBOX: required (default) or off
+	sandboxClient SandboxClient // artex-runner client; nil when the sandbox is off
+
 	setupMu    sync.Mutex
 	setupToken string // one-time token POST /api/auth/init requires; empty when none is active
 	// pwdVersion is auth.password_version, a counter. Zero means no password
@@ -59,6 +67,8 @@ type Server struct {
 	// scheduler tick and an HTTP settings change / task creation can't both count
 	// free slots off the same snapshot and over-promote past the limit.
 	concMu sync.Mutex
+
+	readyPG readyCache // memoized PostgreSQL probe behind GET /api/ready
 
 	cfgMu     sync.Mutex
 	chatAgent *agent.ChatAgent // conversational runner for the chat page; nil w/o LLM
@@ -156,6 +166,11 @@ type triggeredRun struct {
 	// targetGate: the source task had the target gate on when the event fired; a
 	// merged run is gated if any of its fires is. Never carries pins.
 	targetGate bool
+	// sourceTaskIDs are every task that fired this run (one per item, deduped
+	// when merged). The chat turn carries them as a server-owned ctx value so
+	// finding tools can scope writes to the originating task(s); empty for
+	// interval fires.
+	sourceTaskIDs []int64
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string, opts ...Option) *Server {
@@ -176,6 +191,17 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		o(s)
 	}
 	s.engine.SetKillSwitchConfig(dataDir)
+	s.engine.SetSandbox(s.sandboxClient, s.sandboxMode, dataDir)
+	if s.sandboxMode != "" {
+		agent.SetSandboxExecutor(&agent.SandboxExecutor{
+			Mode:   s.sandboxMode,
+			Runner: s.sandboxClient,
+			OnUnavailable: func(taskID string, err error) {
+				log.Printf("[sandbox] runner unavailable for task %s (%v): pausing task (no local fallback)", taskID, err)
+				s.engine.Pause(taskID, agent.AbortPausedByOrchestrator)
+			},
+		})
+	}
 	s.initSetupToken()
 	s.loadPasswordVersion()
 	s.initSideQuestions()
@@ -244,7 +270,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 			}
 			return a.TaskTimeoutWrapupMaxTurns, true
 		}
-		wireAgentAugment(m.pg, s.skillDir, s.hostTools) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
+		wireAgentAugment(m.pg, s.skillDir, s.hostTools, s.agentEnv, s.execPriv) // wire visible skills/MCP + traffic/orchestration host tools into the agent toolset
 		domainReg := buildDomainReg(m.Assets())
 		wireTools(m.pg, domainReg)   // built-in tools table: filter per agent + override description/schema + inject defaults
 		seedPrompts(m.pg)            // seed built-in agent default prompt bodies into agent_prompts (only when empty)

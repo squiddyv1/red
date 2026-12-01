@@ -40,6 +40,7 @@ import type {
   UsageStats,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { useActiveCompany } from "@/stores/company/company-store";
 
 // ── chart constants ───────────────────────────────────────────────────────────
 
@@ -130,6 +131,9 @@ function SectionTitle({
 // ── page ─────────────────────────────────────────────────────────────────────
 
 export default function DashboardPage() {
+  // The sidebar's company switcher narrows the finding-derived panels to that
+  // company (server-side `company` filter). Undefined means all companies.
+  const company = useActiveCompany();
   // data state
   const [tasks, setTasks] = React.useState<Task[]>([]);
   const [findings, setFindings] = React.useState<Finding[]>([]);
@@ -188,7 +192,7 @@ export default function DashboardPage() {
       loading = true;
       try {
         const [findings, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
-          api.findings(),
+          api.findings(undefined, company),
           api.stats(),
           api.settings(),
           api.interceptPending(),
@@ -216,7 +220,7 @@ export default function DashboardPage() {
       alive = false;
       clearInterval(timer);
     };
-  }, []);
+  }, [company]);
 
   // slow poll: traffic, assets, system-static (every 15s)
   React.useEffect(() => {

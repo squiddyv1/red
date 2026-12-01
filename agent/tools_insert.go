@@ -714,10 +714,19 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// avoid reporting the same finding twice.
 		t.listFindings(),
 		t.addFinding(), t.recordFact(),
+		// risk coverage ledger (coverage-only: dropped when coverage_enabled=false).
+		t.recordRiskCoverage(),
 		// asset management (handlers guard nil store internally).
 		// add_company_scope is not given to workers: defining a company's asset scope is
 		// the duty of planning/main-control/Auto; a worker only executes exploration.
 		t.insertAssets(), t.listAssets(),
+		// Scanner output by path: deterministic parsers write assets through
+		// insert_assets and facts through record_fact, so the raw output never
+		// reaches the model.
+		t.ingestScanOutput(),
+		// bbot output by path: in-scope assets via insert_assets, the rest as
+		// third_party_intel facts (never auto-scoped).
+		t.ingestBbot(),
 		// Task credentials (#3): reuse user-declared test accounts, record
 		// self-registered ones so they are not forgotten.
 		t.saveTaskCredential(), t.listTaskCredentials(),
@@ -731,6 +740,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// node_detail: once a worker has an intent_id/node id, it can look up that node's
 		// full detail (pairs with the review above).
 		t.nodeDetail(),
+		// knowledge_lookup: cite a stable ATT&CK/WSTG/CWE id when reporting a finding
+		// or a fact, or look up a test while executing an intent.
+		t.knowledgeLookup(),
 		// The following tools are still [not given] to workers, reserved for
 		// planner/main (reading context, cross-work retrospection are planning duties; a
 		// worker only executes and writes back its single intent):

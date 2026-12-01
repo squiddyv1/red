@@ -15,6 +15,7 @@ import (
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/llmrec"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/llm"
 )
 
@@ -371,7 +372,17 @@ func (s *Server) interceptDecide(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 500, err.Error())
 		return
 	}
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "sandbox_egress_note": s.sandboxGateApprovalNote(req.Decision == "allowed")})
+}
+
+// sandboxGateApprovalNote explains, when the gate approves a call in sandbox
+// mode, that the approval does not widen the worker's egress: the target still
+// needs operator-approved Task Scope or an allow rule.
+func (s *Server) sandboxGateApprovalNote(allowed bool) string {
+	if !allowed || s.sandboxMode != sandbox.ModeRequired {
+		return ""
+	}
+	return "Target-gate approval clears the tool approval gate only; in ARTEX_SANDBOX=required mode, worker egress still requires an operator-approved Task Scope entry or task allow rule."
 }
 
 // --- target pins (hosts a human approved for one task or one conversation) ---

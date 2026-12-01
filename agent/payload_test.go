@@ -97,6 +97,16 @@ func TestCompactFindingAddsOnlyPresentVulnFields(t *testing.T) {
 			node: &db.Node{ID: 3, State: "confirmed", Payload: []byte(`{"summary":"s","vulnclass":"SQLi","severity":"high"}`)},
 			want: map[string]any{"id": int64(3), "state": "confirmed", "summary": "s", "vulnclass": "SQLi", "severity": "high"},
 		},
+		{
+			name: "mirrored triage status",
+			node: &db.Node{ID: 3, State: "confirmed", Payload: []byte(`{"summary":"s","status":"false_positive"}`)},
+			want: map[string]any{"id": int64(3), "state": "confirmed", "summary": "s", "status": "false_positive"},
+		},
+		{
+			name: "empty status omitted",
+			node: &db.Node{ID: 3, State: "confirmed", Payload: []byte(`{"summary":"s","status":""}`)},
+			want: map[string]any{"id": int64(3), "state": "confirmed", "summary": "s"},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

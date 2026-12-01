@@ -11,6 +11,10 @@ cleanup() { kill 0 2>/dev/null || true; }
 trap cleanup EXIT INT TERM
 
 # Backend (plain go run, frontend not embedded); the concurrent work agent count is configured under "System Settings".
+# A local backend has no artex-runner, so agent commands run in this user's
+# session (degraded) unless ARTEX_SANDBOX=required and a runner is provided.
+export ARTEX_SANDBOX="${ARTEX_SANDBOX:-off}"
+echo "[dev] sandbox mode: ${ARTEX_SANDBOX} (set ARTEX_SANDBOX=required with a running artex-runner to exercise the sandbox)"
 go run ./cmd/artex -addr :8787 -proxy 127.0.0.1:8788 &
 
 # Frontend hot reload (Vite/Next dev server, /api reverse-proxied to :8787).

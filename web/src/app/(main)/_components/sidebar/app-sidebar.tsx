@@ -18,6 +18,7 @@ import { useCurrentUser } from "@/hooks/use-current-user";
 import { sidebarItems } from "@/navigation/sidebar/sidebar-items";
 import { usePreferencesStore } from "@/stores/preferences/preferences-provider";
 
+import { CompanySwitcher } from "./company-switcher";
 import { NavMain, useCloseMobileSidebar } from "./nav-main";
 import { NavUser } from "./nav-user";
 
@@ -37,7 +38,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
-      <SidebarHeader className="h-[60px] shrink-0 justify-center px-3 py-0 group-data-[collapsible=icon]:px-2">
+      <SidebarHeader className="shrink-0 gap-2 px-3 py-2 group-data-[collapsible=icon]:px-2">
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild size="lg" className="h-9 gap-2.5 rounded-full px-2 hover:bg-transparent">
@@ -51,6 +52,7 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
+        <CompanySwitcher />
       </SidebarHeader>
       <SidebarContent>
         <NavMain items={sidebarItems} />

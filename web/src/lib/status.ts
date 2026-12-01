@@ -96,6 +96,26 @@ const finding: Record<string, StatusMeta> = {
   risk_accepted: { label: "Risk accepted", tone: "violet" },
 };
 
+// Automated verification outcome (S1), distinct from the human triage status:
+// whether the reported proof was reproduced from the bound evidence.
+const verification: Record<string, StatusMeta> = {
+  verified: { label: "Verified", tone: "green" },
+  unverified: { label: "Unverified", tone: "slate" },
+  blocked: { label: "Blocked", tone: "amber" },
+  not_assessed: { label: "Not assessed", tone: "neutral" },
+  false_positive: { label: "False positive", tone: "red" },
+};
+
+// Report-stage workflow after triage (findings.report_state), distinct from the
+// verdict: a finding can be confirmed and submitted at the same time.
+const report: Record<string, StatusMeta> = {
+  none: { label: "Not submitted", tone: "slate" },
+  submitted: { label: "Submitted", tone: "amber" },
+  accepted: { label: "Accepted", tone: "green" },
+  rejected: { label: "Rejected", tone: "red" },
+  duplicate: { label: "Duplicate report", tone: "neutral" },
+};
+
 const engine: Record<string, StatusMeta> = {
   exploring: { label: "Exploring", tone: "green" },
   paused: { label: "Paused", tone: "amber" },
@@ -137,21 +157,47 @@ const planning: Record<string, StatusMeta> = {
   needs_attention: { label: "Planning needs attention", tone: "red" },
 };
 
+// Capture rewrite rules: an enabled rule is in the running snapshot, unless it
+// failed to load.
+const rewrite: Record<string, StatusMeta> = {
+  enabled: { label: "Enabled", tone: "green" },
+  disabled: { label: "Disabled", tone: "slate" },
+  not_loaded: { label: "Not loaded", tone: "red" },
+};
+
 const maps = {
   intent,
   task,
   severity,
   finding,
+  verification,
+  report,
   engine,
   goal,
   audit,
   node,
   delivery,
   planning,
+  rewrite,
 } as const;
 
 export type StatusDomain = keyof typeof maps;
 
 export function statusMeta(domain: StatusDomain, key: string): StatusMeta {
   return maps[domain][key] ?? { label: key, tone: "neutral" };
+}
+
+// httpStatusTone maps an HTTP response code to the shared tone vocabulary, so
+// the traffic list, the replay result and any other HTTP status chip agree.
+export function httpStatusTone(status: number): Tone {
+  if (status >= 500) return "red";
+  if (status >= 400) return "amber";
+  if (status >= 300) return "blue";
+  if (status >= 200) return "green";
+  return "neutral";
+}
+
+// httpStatusChipClass is the filled chip treatment for an HTTP status code.
+export function httpStatusChipClass(status: number): string {
+  return toneClasses[httpStatusTone(status)];
 }

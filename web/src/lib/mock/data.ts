@@ -43,6 +43,8 @@ import type {
   TrafficDetail,
   TrafficHost,
   TrafficResp,
+  TrafficRewriteRule,
+  TrafficStreamMessage,
 } from "@/lib/types";
 
 const T = (iso: string) => iso; // readability helper for timestamps
@@ -592,6 +594,13 @@ export const findings: Finding[] = [
     name: "Error-based SQL injection in the site search API",
     severity: "high",
     status: "pending",
+    report_state: "submitted",
+    poe_level: 3,
+    verification_status: "verified",
+    counterevidence:
+      "Blind time-based injection against /search returned constant latency; the error-based vector is the only reliable confirmation.",
+    confidence_rationale:
+      "The injected CAST is echoed with the MSSQL version in the error text, which only happens when the parameter reaches the database.",
     report:
       '## Vulnerability Overview\n\n`www.acme.com/search` has **error-based SQL injection** (MSSQL) in the `q` parameter, allowing reads of the database version, schema and even sensitive data.\n\n## Impact\n\n- The table structure and user/order data of the `acme_prod` database can be read\n- Error echo makes it quick to build exploits; high risk\n\n## Reproduction Steps\n\n1. Trigger the error-based injection:\n\n```\nGET /search?q=1\' AND 1=CONVERT(int,@@version)--\n```\n\n2. The response echoes the MSSQL version error, confirming injectability\n3. Enumerate databases further: `sqlmap -u "https://www.acme.com/search?q=1" --dbs`\n\n## Remediation\n\n- Switch everything to parameterized queries / prepared statements and eliminate string concatenation\n- Disable verbose error echo in production\n- Least privilege for the database account; disable dangerous extensions such as `xp_cmdshell`\n',
     summary: "Error-based SQL injection in the q parameter of www.acme.com/search",
@@ -608,6 +617,9 @@ export const findings: Finding[] = [
     vulnclass: "IDOR",
     severity: "high",
     status: "pending",
+    report_state: "accepted",
+    poe_level: 4,
+    verification_status: "verified",
     summary: "api.acme.com/v1/orders?id= can read other users' orders without authorization",
     evidence:
       "Changing id=1001 to id=1002 returns another user's order (including shipping address and phone number); no ownership check.",
@@ -622,6 +634,9 @@ export const findings: Finding[] = [
     vulnclass: "Weak JWT",
     severity: "high",
     status: "pending",
+    verification_status: "unverified",
+    verification_note:
+      "The proof response was not quoted exactly; the automatic check could not confirm the forged token was accepted.",
     summary: "API JWT uses a weak key and can be cracked offline to forge tokens",
     evidence:
       "HS256 with the key 'secret'; john cracks it in 5 seconds → any sub can be forged to bypass authorization.",
@@ -635,6 +650,8 @@ export const findings: Finding[] = [
     vulnclass: "Reflected XSS",
     severity: "medium",
     status: "pending",
+    verification_status: "blocked",
+    verification_note: "The WAF rejected every verification request, so the payload could not be replayed.",
     summary: "Search page does not escape the q parameter; reflected XSS",
     evidence: "q=<script>alert(document.domain)</script> is echoed verbatim in the result title.",
     task_id: "t-acme-web",
@@ -647,6 +664,10 @@ export const findings: Finding[] = [
     vulnclass: "Exposed .git",
     severity: "medium",
     status: "pending",
+    report_state: "rejected",
+    verification_status: "false_positive",
+    verification_note:
+      "The directory now returns 404 from every egress point; the original capture was a mislabeled 200.",
     summary: "www.acme.com exposes the .git directory; source code can be recovered",
     evidence:
       "GET /.git/HEAD → 200; git-dumper recovered the backend source with a commented database connection string.",
@@ -660,6 +681,9 @@ export const findings: Finding[] = [
     vulnclass: "Default Credentials",
     severity: "high",
     status: "pending",
+    report_state: "accepted",
+    poe_level: 3,
+    verification_status: "verified",
     summary: "admin.acme.com admin console uses the default credentials admin/admin123",
     evidence: "Login succeeded, entered the admin console, and can manage users and orders.",
     intent_id: "i-3",
@@ -673,6 +697,7 @@ export const findings: Finding[] = [
     vulnclass: "Open Redirect",
     severity: "low",
     status: "pending",
+    verification_status: "not_assessed",
     summary: "The next parameter after login allows arbitrary redirects",
     evidence: "/login?next=https://evil.example redirects 302 to an external site after login.",
     task_id: "t-acme-web",
@@ -2960,6 +2985,8 @@ const exchanges = [
   ["x-17", "10.10.10.20", "GET", "http://10.10.10.20:8080/script", 200, "text/html", 14200],
   ["x-18", "10.10.10.20", "POST", "http://10.10.10.20:8080/scriptText", 200, "text/plain", 86],
   ["x-19", "10.10.10.10", "POST", "https://10.10.10.10:445/psexec", 200, "application/octet-stream", 0],
+  ["x-20", "socket.acme.com", "GET", "wss://socket.acme.com/notifications", 101, "websocket", 84],
+  ["x-21", "api.acme.com", "GET", "https://api.acme.com/v1/events", 200, "text/event-stream", 163],
 ] as const;
 
 export const traffic: TrafficResp = {
@@ -2986,6 +3013,63 @@ const hostCounts: Record<string, number> = {};
 for (const [, host] of exchanges) hostCounts[host] = (hostCounts[host] ?? 0) + 1;
 export const trafficHosts: TrafficHost[] = Object.entries(hostCounts).map(([host, count]) => ({ host, count }));
 
+// Capture rewrite rules. Like the backend DTO, a sensitive action carries no
+// value: it has value_set instead and keeps its stored value across updates.
+export const trafficRewriteRules: TrafficRewriteRule[] = [
+  {
+    id: 1,
+    name: "Admin API — inject demo session",
+    enabled: true,
+    phase: "request",
+    priority: 10,
+    matchers: { host: "admin.acme.com", url_regex: "^/api/" },
+    actions: [{ type: "set_header", name: "Cookie", sensitive: true, value_set: true }],
+    note: "Skips the login wall so the users API can be explored.",
+    created_at: T("2026-07-24T08:12:00Z"),
+    updated_at: T("2026-07-26T02:41:00Z"),
+  },
+  {
+    id: 2,
+    name: "Checkout — normalise error responses",
+    enabled: true,
+    phase: "response",
+    priority: 0,
+    matchers: { host: "shop.acme.com", status: ["5xx"] },
+    actions: [
+      { type: "set_status", value: "200" },
+      { type: "replace_body", regex: "Internal Server Error", value: "Unavailable" },
+    ],
+    note: "Keeps the import endpoint returning JSON the worker can parse.",
+    created_at: T("2026-07-24T08:40:00Z"),
+    updated_at: T("2026-07-25T11:05:00Z"),
+    last_error: { class: "timeout", at: "2026-07-26T04:18:00Z", count: 2 },
+  },
+  {
+    id: 3,
+    name: "Strip origin headers from POSTs",
+    enabled: false,
+    phase: "request",
+    priority: 5,
+    matchers: { methods: ["POST"], host: "*.acme.com", headers: [{ name: "Origin" }] },
+    actions: [{ type: "delete_header", name: "Origin" }],
+    note: "Removes the CORS pre-check that hides reflected payloads.",
+    created_at: T("2026-07-23T15:20:00Z"),
+    updated_at: T("2026-07-23T15:20:00Z"),
+  },
+  {
+    id: 4,
+    name: "Rewrite legacy order path",
+    enabled: true,
+    phase: "request",
+    priority: 0,
+    matchers: { host: "api.acme.com", url_regex: "^/v1/orders" },
+    actions: [{ type: "replace_url", regex: "^/v1/orders", value: "/v2/orders" }],
+    note: "The v1 route is retired upstream; map it to v2.",
+    created_at: T("2026-07-22T09:30:00Z"),
+    updated_at: T("2026-07-26T01:12:00Z"),
+  },
+];
+
 export const trafficDetail: TrafficDetail = {
   req: `GET /v1/orders?id=1002 HTTP/1.1
 Host: api.acme.com
@@ -3006,6 +3090,73 @@ Content-Length: 655
   "phone": "138****6021",
   "items": [{ "sku": "A-100", "qty": 1 }]
 }`,
+};
+
+// WebSocket/SSE demo exchanges and their recorded messages, so the Stream tab
+// has something to show in mock mode.
+export const trafficStreamKinds: Record<string, "websocket" | "sse"> = {
+  "x-20": "websocket",
+  "x-21": "sse",
+};
+
+export const trafficStreamMessages: Record<string, TrafficStreamMessage[]> = {
+  "x-20": [
+    { seq: 1, ts: 1785643100, direction: "c2s", kind: 1, type: "text", size: 18, payload: '{"op":"subscribe"}' },
+    { seq: 2, ts: 1785643100, direction: "s2c", kind: 1, type: "text", size: 11, payload: '{"ok":true}' },
+    {
+      seq: 3,
+      ts: 1785643101,
+      direction: "s2c",
+      kind: 1,
+      type: "text",
+      size: 54,
+      payload: '{"event":"order","order_id":1002,"amount":1299.00}',
+    },
+    {
+      seq: 4,
+      ts: 1785643102,
+      direction: "s2c",
+      kind: 2,
+      type: "binary",
+      size: 24,
+      payload: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
+      encoding: "base64",
+    },
+  ],
+  "x-21": [
+    {
+      seq: 1,
+      ts: 1785643105,
+      direction: "s2c",
+      kind: 0,
+      type: "event",
+      event: "message",
+      event_id: "1",
+      size: 28,
+      payload: '{"type":"heartbeat","up":true}',
+    },
+    {
+      seq: 2,
+      ts: 1785643108,
+      direction: "s2c",
+      kind: 0,
+      type: "event",
+      event: "message",
+      event_id: "2",
+      size: 45,
+      payload: '{"type":"order","id":1002,"status":"shipped"}',
+    },
+    {
+      seq: 3,
+      ts: 1785643110,
+      direction: "s2c",
+      kind: 0,
+      type: "event",
+      event: "done",
+      size: 12,
+      payload: '{"end":true}',
+    },
+  ],
 };
 
 // ── Security / Audit ─────────────────────────────────────────────────────────
@@ -3104,6 +3255,11 @@ export const llmProfiles: LLMProfile[] = [
     // anthropic's field names are fixed, so max_tokens_field is always empty.
     max_tokens: 0,
     max_tokens_field: "",
+    // Cost ledger (EUR per 1M tokens); the mock leaves this one unpriced.
+    price_input_per_m: 0,
+    price_output_per_m: 0,
+    price_cache_read_per_m: 0,
+    price_cache_write_per_m: 0,
   },
   {
     id: "2",
@@ -3123,6 +3279,11 @@ export const llmProfiles: LLMProfile[] = [
     // openai format + reasoning models: the limit goes through max_completion_tokens.
     max_tokens: 8192,
     max_tokens_field: "max_completion_tokens",
+    // A priced profile, so the usage report can show its cost.
+    price_input_per_m: 0.28,
+    price_output_per_m: 0.42,
+    price_cache_read_per_m: 0.028,
+    price_cache_write_per_m: 0,
   },
 ];
 

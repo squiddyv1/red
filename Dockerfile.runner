@@ -1,0 +1,23 @@
+# artex-runner: the only sandbox component that owns /var/run/docker.sock.
+#
+# It serves a small bearer-token HTTP API on :8789 and creates one worker
+# container and one egress proxy container per task (see sandbox/docker.go).
+# Build it from the repository root: docker compose build artex-runner.
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY sandbox/ ./sandbox/
+COPY cmd/artex-runner/ ./cmd/artex-runner/
+ARG ARTEX_VERSION=dev
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
+    -ldflags="-s -w -X main.version=${ARTEX_VERSION}" \
+    -o /out/artex-runner ./cmd/artex-runner
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/artex-runner /usr/local/bin/artex-runner
+EXPOSE 8789
+ENTRYPOINT ["/usr/local/bin/artex-runner"]

@@ -9,10 +9,25 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
+// sealHelperEnv marks the re-executed helper process of the sealed-environment
+// test (env_seal_test.go). It is defined here so TestMain sees it on every platform.
+const sealHelperEnv = "ARTEX_SEAL_TEST_HELPER"
+
 // TestMain acquires a PostgreSQL advisory lock (7337741002) for the entire
 // server test suite so cross-package DELETE cleanup races with db/agent
 // packages are avoided when running `go test ./...`.
 func TestMain(m *testing.M) {
+	// The Bash PATH shim, the MCP stdio command/drop shim, and the isolation
+	// self-test probe re-execute this binary as the agent-process entry point.
+	// Intercept before any test setup or flag parsing: the shim execs the real
+	// program or exits, and never returns.
+	RunAgentEnvShimIfRequested(os.Args)
+	// The sealed-environment helper (env_seal_test.go) re-executes this binary to
+	// check the kernel environment block. It needs no database, and it must not wait
+	// on the advisory lock the parent suite holds.
+	if os.Getenv(sealHelperEnv) == "1" {
+		os.Exit(m.Run())
+	}
 	// Own database per package (#80): with separate databases, packages stop
 	// contending on shared tables and the advisory lock below stops
 	// serializing go test ./... across packages.

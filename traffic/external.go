@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/traffic/rewrite"
 	sqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -40,6 +41,18 @@ func (t *Traffic) RecordExternal(e ExternalExchange) error {
 	method := strings.ToUpper(strings.TrimSpace(e.Method))
 	if method == "" {
 		return fmt.Errorf("empty method for %q", e.URL)
+	}
+	// The heads are rebuilt from these maps as raw HTTP text, so a CR/LF (or
+	// NUL) inside a name or value would inject extra evidence lines into the
+	// stored request. Reject the same values replay does.
+	if !validHeaderName(method) {
+		return fmt.Errorf("invalid method %q", e.Method)
+	}
+	if err := validateExternalHeaders(e.RequestHeaders); err != nil {
+		return err
+	}
+	if err := validateExternalHeaders(e.ResponseHeaders); err != nil {
+		return err
 	}
 	status := e.Status
 	if status == 0 {
@@ -115,9 +128,9 @@ func isConstraintViolation(err error) bool {
 // already taken (more than 10,000 captures in one second, or a sequence reused
 // after a restart) the write is retried under the next sequence number instead
 // of replacing the earlier capture.
-func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody) error {
+func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	for attempt := 0; attempt < maxExchangeIDAttempts; attempt++ {
-		err := t.insertExchangeOnce(id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB)
+		err := t.insertExchangeOnce(id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB, extras...)
 		if err == nil {
 			return nil
 		}
@@ -130,13 +143,25 @@ func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate,
 		fmt.Errorf("no free exchange id after %d attempts", maxExchangeIDAttempts))
 }
 
-func (t *Traffic) insertExchangeOnce(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody) error {
+// exchangeTrace is one exchange's rewrite trace and its spilled values. It is
+// optional: no extra means "not rewritten".
+type exchangeTrace struct {
+	lines []rewrite.TraceLine
+	spill []storedBody
+}
+
+func (t *Traffic) insertExchangeOnce(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	tx, err := t.db.Begin()
 	if err != nil {
 		return exchangeWriteErr("beginning transaction", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 
+	// An id can repeat (seconds plus a rolling counter); the trace of the
+	// exchange it replaces must not stay attached to this one.
+	if _, err := tx.Exec(`DELETE FROM exchange_rewrites WHERE exchange_id=?`, id); err != nil {
+		return exchangeWriteErr("clearing rewrite trace", err)
+	}
 	res, err := tx.Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
 VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
 		id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen)
@@ -166,6 +191,12 @@ VALUES(?,?,?,?,?,?,?)`,
 		}
 	}
 
+	if len(extras) > 0 {
+		if err := writeTrace(tx, id, extras[0].lines, extras[0].spill); err != nil {
+			return err
+		}
+	}
+
 	if t.fts {
 		idx := strings.Join([]string{rawURL, reqHead, reqB.index, respHead, respB.index}, "\n")
 		if _, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, idx); err != nil {
@@ -175,6 +206,36 @@ VALUES(?,?,?,?,?,?,?)`,
 
 	if err := tx.Commit(); err != nil {
 		return exchangeWriteErr("committing", err)
+	}
+	return nil
+}
+
+// validHeaderName reports whether s is an RFC 7230 token, the only shape legal
+// for a method or a header name.
+func validHeaderName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validateExternalHeaders(h map[string]string) error {
+	for k, v := range h {
+		if !validHeaderName(k) {
+			return fmt.Errorf("invalid header name %q", k)
+		}
+		if strings.ContainsAny(v, "\r\n\x00") {
+			return fmt.Errorf("header %s contains a line break", k)
+		}
 	}
 	return nil
 }

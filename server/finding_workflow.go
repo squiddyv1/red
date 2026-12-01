@@ -29,6 +29,28 @@ func (s *Server) seedFindingWorkflowTools() {
 			_ = s.m.pg.SetSetting(hostSearchDescriptionFlag, "true")
 		}
 	}
+	const getDescriptionFlag = "traffic_get_streams_description_v1"
+	if value, _, _ := s.m.pg.GetSetting(getDescriptionFlag); value != "true" {
+		// Same rule as above: only the original built-in text is replaced, so a
+		// user-edited description survives the upgrade.
+		legacy := "Fetch the raw request/response of one captured traffic record by id (truncated when too large). Use together with traffic_search to avoid re-curling."
+		if _, err := s.m.pg.Exec(`UPDATE tools SET description=$1,updated_at=now() WHERE key='traffic_get' AND system AND description=$2`, traffic.TrafficGetDescription, legacy); err != nil {
+			log.Printf("[evidence] upgrade traffic_get description: %v", err)
+		} else {
+			_ = s.m.pg.SetSetting(getDescriptionFlag, "true")
+		}
+	}
+	const rewriteDescriptionFlag = "traffic_get_rewrite_description_v1"
+	if value, _, _ := s.m.pg.GetSetting(rewriteDescriptionFlag); value != "true" {
+		// Same rule as above: only the original built-in text is replaced, so a
+		// user-edited description survives the upgrade.
+		legacy := "Fetch the raw request/response of one captured traffic record by id (truncated when too large). Use together with traffic_search to avoid re-curling. A WebSocket (status 101) or SSE (text/event-stream) record shows only its handshake here; read its messages with traffic_messages."
+		if _, err := s.m.pg.Exec(`UPDATE tools SET description=$1,updated_at=now() WHERE key='traffic_get' AND system AND description=$2`, traffic.TrafficGetDescription, legacy); err != nil {
+			log.Printf("[evidence] upgrade traffic_get rewrite description: %v", err)
+		} else {
+			_ = s.m.pg.SetSetting(rewriteDescriptionFlag, "true")
+		}
+	}
 	const flag = "finding_workflow_tools_v2_reporter"
 	if value, _, _ := s.m.pg.GetSetting(flag); value == "true" {
 		return
@@ -88,7 +110,7 @@ func (s *Server) seedFindingWorkflowTools() {
 	// Upgrade only the original default binding. Customized lists and enabled
 	// flags survive; the one-time flag also preserves future user unbinding.
 	readers := `["worker","reporter"]`
-	for _, key := range []string{"traffic_search", "traffic_get", "traffic_blob"} {
+	for _, key := range []string{"traffic_search", "traffic_get", "traffic_blob", "traffic_messages"} {
 		if _, err := s.m.pg.Exec(`UPDATE tools SET agents=$2::jsonb WHERE key=$1 AND system AND (agents='["worker"]'::jsonb OR (agents @> '["worker","planner","mainagent","auto","pentest"]'::jsonb AND jsonb_array_length(agents)=5))`, key, readers); err != nil {
 			return
 		}
@@ -140,6 +162,46 @@ func (s *Server) agentFindingTrafficAccess(ctx context.Context, id int64, write 
 		}
 	}
 	return nil
+}
+
+// findingCallerTaskIDs returns the task ids the current tool call may act for:
+// the task run's own TaskID, else the task(s) whose trigger started this chat run
+// (agent.SourceTasksFrom, the server-owned value attached at run start). Empty
+// means the caller has no task context at all (manual chat) and must fail closed.
+func findingCallerTaskIDs(ctx context.Context) []int64 {
+	if ri := agent.RunInfoFrom(ctx); ri.TaskID > 0 {
+		return []int64{ri.TaskID}
+	}
+	return agent.SourceTasksFrom(ctx)
+}
+
+// findingReportWritableByCaller refuses update_finding_report for a finding the
+// caller's task does not own: another task's finding, a finding inherited into
+// the caller's task (the existing read-only model), or an unknown caller task.
+func (s *Server) findingReportWritableByCaller(ctx context.Context, f *db.DBFinding) error {
+	ids := findingCallerTaskIDs(ctx)
+	if len(ids) == 0 {
+		return errors.New("update_finding_report requires a task context; manual chats cannot write a finding's report")
+	}
+	inherited := false
+	for _, id := range ids {
+		task := s.m.ResolveTask(strconv.FormatInt(id, 10))
+		if task == nil {
+			continue
+		}
+		_, in, allowed := findingProvenanceInTask(task, f.TaskID)
+		if !allowed {
+			continue
+		}
+		if !in {
+			return nil // the finding belongs to this caller task
+		}
+		inherited = true
+	}
+	if inherited {
+		return errors.New("findings inherited from another task are read-only; update the report in the source task")
+	}
+	return fmt.Errorf("the current task cannot update finding %d: it belongs to another task", f.ID)
 }
 
 func (s *Server) toolBindFindingTraffic() actool.CoreTool {

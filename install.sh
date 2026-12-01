@@ -40,9 +40,48 @@ ensure_docker(){
   esac
 }
 
+# ensure_docker_engine refuses a container engine the sandbox cannot use, before
+# the images are built. Rootless Podman answers the Docker CLI through its
+# compat socket, but artex-runner mounts /var/run/docker.sock inside its
+# container, so the install would end with an unhealthy runner after a full build.
+ensure_docker_engine(){
+  local info
+  if ! info="$(docker info 2>&1)"; then
+    warn "the Docker engine is not reachable:"
+    printf '%s\n' "$info" | sed 's/^/      /' >&2
+    die "start Docker (or add your user to the docker group and log in again), then rerun this script"
+  fi
+  case "${DOCKER_HOST:-}" in
+    *podman*)
+      die "rootless Podman is not supported by the sandbox: artex-runner mounts /var/run/docker.sock, while Podman exposes its socket under XDG_RUNTIME_DIR. Use Docker Engine (docker-ce or Docker Desktop)" ;;
+  esac
+  if docker version 2>/dev/null | grep -qi podman; then
+    die "rootless Podman is not supported by the sandbox: artex-runner mounts /var/run/docker.sock, while Podman exposes its socket under XDG_RUNTIME_DIR. Use Docker Engine (docker-ce or Docker Desktop)"
+  fi
+  if [ -n "${DOCKER_HOST:-}" ] && [ ! -S /var/run/docker.sock ]; then
+    die "the sandbox runner needs /var/run/docker.sock but it is missing, and DOCKER_HOST is set to ${DOCKER_HOST}. Run Docker with its default socket, or make it available at /var/run/docker.sock"
+  fi
+}
+
+# ensure_runner_token fills ARTEX_RUNNER_TOKEN in .env once. The panel and the
+# runner authenticate the internal execution API with it; compose refuses to
+# start without it, so it is generated with the rest of the setup.
+ensure_runner_token(){
+  [ -f .env ] || return 0
+  grep -q '^ARTEX_RUNNER_TOKEN=.' .env && return 0
+  if grep -q '^ARTEX_RUNNER_TOKEN=' .env; then
+    sed -i.bak "s|^ARTEX_RUNNER_TOKEN=.*|ARTEX_RUNNER_TOKEN=$(rand)|" .env
+    rm -f .env.bak
+  else
+    printf '\nARTEX_RUNNER_TOKEN=%s\n' "$(rand)" >> .env
+  fi
+  ok "ARTEX_RUNNER_TOKEN generated"
+}
+
 # ── 1) All-Docker ───────────────────────────────
 install_docker(){
   ensure_docker
+  ensure_docker_engine
   if [ ! -f .env ]; then
     cp .env.example .env 2>/dev/null || true
     local pw key
@@ -60,8 +99,22 @@ install_docker(){
   mkdir -p keys
   chmod 700 keys 2>/dev/null || warn "could not tighten keys/ permissions (owned by another user?)"
   ok "keys/ ready (jwt.key and secret.key are generated there on first start)"
-  info "building the image from this checkout and starting..."
-  docker compose up -d --build
+  # Bind-mounted data and skills: the agent executor (uid 10001 in the container)
+  # must be able to traverse them and must not be able to write in them. Docker
+  # creates a missing directory root-owned 0755; a host-owned 0755 works too.
+  mkdir -p data skills
+  chmod 755 data skills 2>/dev/null || warn "could not set data/ and skills/ to 0755"
+  # The runner shares the task workspaces and owns the proxy audit directory.
+  mkdir -p data/tasks data/egress-audit
+  ok "data/ and skills/ ready (not writable by the agent executor)"
+  ensure_runner_token
+  # The runner, worker and egress-proxy images are part of the sandbox: a plain
+  # compose up without them leaves the panel refusing tasks.
+  info "building the panel and the sandbox images from this checkout..."
+  docker compose build artex artex-runner
+  docker compose --profile build-only build artex-worker artex-egress-proxy
+  info "starting..."
+  docker compose up -d
   ok "started → http://localhost:8787"
   info "view logs: docker compose logs -f artex"
 }
@@ -121,8 +174,12 @@ JSON
   fi
   ok "build complete → ./artex"
 
+  warn "the container sandbox runner is not part of a local build: starting with"
+  warn "ARTEX_SANDBOX=off (degraded: agent commands run in this process's user)."
+  warn "Use the Docker install for the required per-task sandbox, or set"
+  warn "ARTEX_SANDBOX=required and run artex-runner yourself."
   info "starting... (Ctrl-C to exit)"
-  ./artex
+  ARTEX_SANDBOX="${ARTEX_SANDBOX:-off}" ./artex
 }
 
 echo "=============================="

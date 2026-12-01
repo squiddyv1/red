@@ -37,6 +37,9 @@ import type {
   TaskTemplate,
   TrafficEvidenceRole,
   TrafficEvidenceSnapshot,
+  TrafficRewriteAction,
+  TrafficRewriteRule,
+  TrafficRewriteRuleInput,
 } from "../types";
 import * as D from "./data";
 
@@ -55,6 +58,80 @@ const mockTaskCategories = structuredClone(D.taskCategories);
 const mockConversations = structuredClone(D.conversations);
 const mockRetests: FindingRetest[] = [];
 const mockRetestMessages: Record<number, Activity[]> = {};
+
+// Capture rewrite rules. Same contract as the backend: create stores the rule
+// disabled, a sensitive value is never returned, and an update that leaves a
+// sensitive value out keeps the stored one when exactly one stored action
+// matches its type, header name and regex — and the host did not change.
+const mockRewriteRules: TrafficRewriteRule[] = structuredClone(D.trafficRewriteRules);
+let mockRewriteRuleNextID = Math.max(0, ...mockRewriteRules.map((rule) => rule.id)) + 1;
+
+function mockRewriteRuleDTO(rule: TrafficRewriteRule): TrafficRewriteRule {
+  return {
+    ...rule,
+    actions: rule.actions.map((action) => {
+      if (!action.sensitive) return { ...action };
+      const rest: TrafficRewriteAction = { ...action };
+      delete rest.value;
+      rest.value_set = action.type !== "delete_header";
+      return rest;
+    }),
+  };
+}
+
+function mockRewriteRuleSave(
+  stored: TrafficRewriteRule | undefined,
+  input: TrafficRewriteRuleInput,
+): TrafficRewriteRule {
+  if (!input.name.trim()) throw new Error("name cannot be empty");
+  if (!Array.isArray(input.actions) || input.actions.length === 0) throw new Error("a rule needs at least one action");
+  const now = new Date().toISOString();
+  let kept = false;
+  const actions = input.actions.map((action, index) => {
+    const out: TrafficRewriteAction = { ...action };
+    if (out.type === "delete_header") {
+      delete out.value;
+      return out;
+    }
+    if (out.value === "" || out.value === undefined) {
+      delete out.value;
+      if (out.sensitive) {
+        const matches =
+          stored?.actions.filter(
+            (old) =>
+              old.sensitive &&
+              old.type === out.type &&
+              (old.name ?? "").toLowerCase() === (out.name ?? "").toLowerCase() &&
+              (old.regex ?? "") === (out.regex ?? ""),
+          ) ?? [];
+        if (matches.length !== 1) {
+          throw new Error(`action ${index + 1} (${out.type}): a sensitive action needs a value`);
+        }
+        out.value = matches[0].value;
+        kept = true;
+      }
+    }
+    if (!out.sensitive) delete out.sensitive;
+    return out;
+  });
+  if (kept && (stored?.matchers.host ?? "").toLowerCase() !== (input.matchers.host ?? "").toLowerCase()) {
+    throw new Error(
+      "destination changed (host matcher) while a stored sensitive value was kept: send the value again or clear it",
+    );
+  }
+  return {
+    id: stored?.id ?? mockRewriteRuleNextID++,
+    name: input.name.trim(),
+    enabled: input.enabled,
+    phase: input.phase,
+    priority: input.priority,
+    matchers: input.matchers ?? {},
+    actions,
+    note: input.note ?? "",
+    created_at: stored?.created_at ?? now,
+    updated_at: now,
+  };
+}
 
 // ── notification channels ──────────────────────────────────────────────────────────────────
 // /system/notify reads /notify/meta, /notify/channels and /notify/deliveries. Without routes the generic
@@ -591,10 +668,15 @@ function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][]
   let list = mockFindings.filter((finding) => mockFindingMatchesQuery(finding, q.get("q")));
   const severity = q.get("severity");
   const status = q.get("status");
+  const reportState = q.get("report_state");
+  const verification = q.get("verification_status");
   const vulnclass = q.get("vulnclass");
   const taskID = q.get("task_id");
   if (severity) list = list.filter((finding) => finding.severity === severity);
   if (status) list = list.filter((finding) => finding.status === status);
+  if (reportState) list = list.filter((finding) => (finding.report_state ?? "none") === reportState);
+  // The backend defaults findings without a verification row to "unverified".
+  if (verification) list = list.filter((finding) => (finding.verification_status ?? "unverified") === verification);
   if (vulnclass) list = list.filter((finding) => finding.vulnclass === vulnclass);
   if (taskID === "__unassigned__") list = list.filter((finding) => !finding.task_id);
   else if (taskID) list = list.filter((finding) => finding.task_id === taskID);
@@ -869,6 +951,27 @@ function mockApplyAssetScope(
   }
   if (miss) return [];
   return list.filter((finding) => (finding.assets ?? []).some((ref) => ids.has(ref.id)));
+}
+
+// mockApplyCompanyScope mirrors the server's company rule: a finding belongs to
+// a company through its live assets, or through its task's company scope when it
+// has no live asset. Unknown ids match nothing.
+function mockApplyCompanyScope(
+  list: (typeof mockFindings)[number][],
+  company: string | null,
+): (typeof mockFindings)[number][] {
+  if (!company) return list;
+  const id = Number(company);
+  if (!Number.isFinite(id) || id <= 0) return [];
+  const assetIDs = new Set(mockAssets.filter((asset) => asset.company_id === id).map((asset) => String(asset.id)));
+  return list.filter((finding) => {
+    const refs = finding.assets ?? [];
+    if (refs.some((ref) => assetIDs.has(ref.id))) return true;
+    const live = refs.filter((ref) => mockAssets.some((asset) => String(asset.id) === ref.id));
+    if (live.length > 0) return false;
+    const owner = mockTasks.find((task) => task.id === finding.task_id);
+    return (owner?.company_ids ?? []).includes(id);
+  });
 }
 
 function mockTaskCategorySnapshot(): TaskCategory[] {
@@ -1382,7 +1485,9 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   // ── tasks ──
   if (path === "/tasks" && m === "GET") {
     sortMockTasks();
-    return { tasks: mockTasks.map(publicMockTask), active: mockActiveTask };
+    const company = q.get("company");
+    const list = company ? mockTasks.filter((task) => (task.company_ids ?? []).includes(Number(company))) : mockTasks;
+    return { tasks: list.map(publicMockTask), active: mockActiveTask };
   }
   if (path === "/tasks" && m === "POST") {
     let suffix = 1;
@@ -1419,6 +1524,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       tokens: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 },
       llm_profile_id: profileIDs[0],
       llm_profile_ids: profileIDs,
+      llm_rotate: b.llm_rotate === true,
       active_llm_profile_id: profileIDs[0],
       llm_failover_state: profileIDs.length ? "ready" : "default",
       source_task_ids: sourceTaskIDs,
@@ -1641,6 +1747,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const target = mockTasks.find((item) => item.id === seg[1]);
     if (target) {
       target.llm_profile_ids = ids;
+      if (typeof b.llm_rotate === "boolean") target.llm_rotate = b.llm_rotate;
       target.llm_profile_id = ids[0];
       target.active_llm_profile_id = activeID;
       target.llm_failover_state = ids.length ? "ready" : "default";
@@ -1649,6 +1756,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     return {
       id: seg[1],
       llm_profile_ids: ids,
+      llm_rotate: target?.llm_rotate ?? false,
       active_llm_profile_id: activeID,
       llm_failover_state: ids.length ? "ready" : "default",
       reopened_intents: 0,
@@ -1859,8 +1967,10 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const taskID = q.get("task_id");
     const numericTaskID = taskID ? mockTaskAssetID(taskID) : undefined;
     const dsl = q.get("dsl") ?? "";
+    const companyID = Number(q.get("company_id") ?? 0);
     const list = mockAssets.filter((asset) => {
       if (type && asset.type !== type) return false;
+      if (companyID > 0 && asset.company_id !== companyID) return false;
       if (taskID && (numericTaskID === undefined || !asset.task_ids.includes(numericTaskID))) return false;
       return !dsl || mockAssetMatchesDSL(asset, dsl);
     });
@@ -2089,10 +2199,11 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   // ── exploration ──
   if (path === "/exploration/frontier") return D.frontier;
   if (path === "/exploration/findings/stats") {
-    const vulnclasses = Array.from(new Set(mockFindings.map((f) => f.vulnclass))).sort();
+    const statsFindings = mockApplyCompanyScope(mockFindings, q.get("company"));
+    const vulnclasses = Array.from(new Set(statsFindings.map((f) => f.vulnclass))).sort();
     // "By task" dropdown: tasks with findings + description + count (mock task ids are strings, used directly as ids).
     const taskMap = new Map<string, { name: string; description: string; count: number }>();
-    for (const f of mockFindings) {
+    for (const f of statsFindings) {
       if (!f.task_id) continue;
       const owner = mockTasks.find((candidate) => candidate.id === f.task_id);
       const cur = taskMap.get(f.task_id) ?? {
@@ -2105,23 +2216,70 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     }
     const tasks = Array.from(taskMap, ([id, v]) => ({ id, name: v.name, description: v.description, count: v.count }));
     return {
-      total: mockFindings.length,
-      pending: mockFindings.filter((f) => f.status === "pending").length,
-      critical: mockFindings.filter((f) => f.severity === "critical").length,
-      high: mockFindings.filter((f) => f.severity === "high").length,
-      medium: mockFindings.filter((f) => f.severity === "medium").length,
-      low: mockFindings.filter((f) => f.severity === "low").length,
+      total: statsFindings.length,
+      pending: statsFindings.filter((f) => f.status === "pending").length,
+      submitted: statsFindings.filter((f) => (f.report_state ?? "none") === "submitted").length,
+      accepted: statsFindings.filter((f) => f.report_state === "accepted").length,
+      critical: statsFindings.filter((f) => f.severity === "critical").length,
+      high: statsFindings.filter((f) => f.severity === "high").length,
+      medium: statsFindings.filter((f) => f.severity === "medium").length,
+      low: statsFindings.filter((f) => f.severity === "low").length,
       vulnclasses,
       tasks,
     };
   }
+  if (path === "/exploration/findings/bulk-status" && m === "POST") {
+    const ids = Array.isArray(b.ids) ? b.ids : [];
+    const status = typeof b.status === "string" ? b.status : "";
+    let updated = 0;
+    let missing = 0;
+    const results = ids.map((id) => {
+      const f = mockFindings.find((item) => item.id === String(id));
+      if (!f) {
+        missing++;
+        return { id, found: false, changed: false };
+      }
+      const from = f.status;
+      const changed = from !== status;
+      if (changed) {
+        f.status = status as typeof f.status;
+        updated++;
+      }
+      return { id, found: true, changed, from };
+    });
+    return { updated, missing, results };
+  }
+  if (path === "/exploration/findings/bulk-report-state" && m === "POST") {
+    const ids = Array.isArray(b.ids) ? b.ids : [];
+    const state = typeof b.report_state === "string" ? b.report_state : "";
+    let updated = 0;
+    let missing = 0;
+    const results = ids.map((id) => {
+      const f = mockFindings.find((item) => item.id === String(id));
+      if (!f) {
+        missing++;
+        return { id, found: false, changed: false };
+      }
+      const from = f.report_state ?? "none";
+      const changed = from !== state;
+      if (changed) {
+        f.report_state = state as typeof f.report_state;
+        updated++;
+      }
+      return { id, found: true, changed, from };
+    });
+    return { updated, missing, results };
+  }
   if (path === "/exploration/findings/asset-tree") {
-    const list = mockApplyAssetScope(mockFilterFindings(q), null);
+    const list = mockApplyCompanyScope(mockApplyAssetScope(mockFilterFindings(q), null), q.get("company"));
     return { nodes: mockBuildAssetTree(list), finding_total: list.length, truncated: false };
   }
   if (path === "/exploration/findings/groups") {
     const severityOrder = { critical: 4, high: 3, medium: 2, low: 1 } as const;
-    const list = mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope"));
+    const list = mockApplyCompanyScope(
+      mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope")),
+      q.get("company"),
+    );
 
     const grouped = new Map<string, typeof list>();
     for (const finding of list) {
@@ -2350,6 +2508,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     if (!f) return {};
     if (m === "PATCH") {
       if (typeof b.status === "string") f.status = b.status as typeof f.status;
+      if (typeof b.report_state === "string") f.report_state = b.report_state as typeof f.report_state;
       if (typeof b.severity === "string") f.severity = b.severity as typeof f.severity;
       if (typeof b.name === "string") f.name = b.name;
       if (typeof b.vulnclass === "string") f.vulnclass = b.vulnclass;
@@ -2364,6 +2523,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     );
     return {
       ...f,
+      verification_status: f.verification_status ?? "unverified",
       finding_id: f.id,
       traffic_count: mockTrafficCount(f.id),
       ...(inherited ? { inherited: true, source_task_id: f.task_id } : {}),
@@ -2375,6 +2535,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const withFid = (f: (typeof mockFindings)[number]) => ({
       ...f,
       report: undefined,
+      verification_status: f.verification_status ?? "unverified",
       finding_id: f.id,
       traffic_count: mockTrafficCount(f.id),
     });
@@ -2389,9 +2550,13 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
         }));
     }
     // Global: with page/limit → a pagination object; otherwise a bare array (dashboard).
-    if (!q.has("page") && !q.has("limit")) return mockFindings.map(withFid);
+    const companyFindings = mockApplyCompanyScope(mockFindings, q.get("company"));
+    if (!q.has("page") && !q.has("limit")) return companyFindings.map(withFid);
     const sev = { critical: 4, high: 3, medium: 2, low: 1 } as const;
-    const list = mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope"));
+    const list = mockApplyCompanyScope(
+      mockApplyAssetScope(mockFilterFindings(q), q.get("asset_scope")),
+      q.get("company"),
+    );
     list.sort((a, b) =>
       q.get("sort") === "severity"
         ? sev[b.severity] - sev[a.severity] || +new Date(b.ts) - +new Date(a.ts)
@@ -2484,11 +2649,64 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
 
   // ── traffic / audit / settings ──
   if (path === "/audit") return D.audit;
+  if (path === "/traffic/rewrite-rules" && m === "GET") return { rules: mockRewriteRules.map(mockRewriteRuleDTO) };
+  if (path === "/traffic/rewrite-rules" && m === "POST") {
+    const rule = mockRewriteRuleSave(undefined, b as unknown as TrafficRewriteRuleInput);
+    rule.enabled = false; // a create always starts disabled
+    mockRewriteRules.push(rule);
+    return mockRewriteRuleDTO(rule);
+  }
+  if (seg[0] === "traffic" && seg[1] === "rewrite-rules" && seg.length === 3) {
+    const rule = mockRewriteRules.find((item) => item.id === Number(seg[2]));
+    if (!rule) throw new Error("rewrite rule not found");
+    if (m === "PUT") {
+      const next = mockRewriteRuleSave(rule, b as unknown as TrafficRewriteRuleInput);
+      const at = mockRewriteRules.indexOf(rule);
+      mockRewriteRules[at] = next;
+      return mockRewriteRuleDTO(next);
+    }
+    if (m === "DELETE") {
+      mockRewriteRules.splice(mockRewriteRules.indexOf(rule), 1);
+      return { deleted: rule.id };
+    }
+  }
+  if (seg[0] === "traffic" && seg[1] === "rewrite-rules" && seg[3] === "toggle" && m === "POST") {
+    const rule = mockRewriteRules.find((item) => item.id === Number(seg[2]));
+    if (!rule) throw new Error("rewrite rule not found");
+    rule.enabled = b.enabled === true;
+    rule.updated_at = new Date().toISOString();
+    return mockRewriteRuleDTO(rule);
+  }
   if (path === "/traffic" && m === "DELETE") return { deleted: 0 };
   if (path === "/traffic/hosts" && m === "DELETE") return { deleted: (b.hosts as unknown[])?.length ?? 0 };
   if (path === "/traffic/hosts") return { hosts: D.trafficHosts };
   if (path === "/traffic") return D.traffic;
-  if (path === "/traffic/exchange") return D.trafficDetail;
+  if (path === "/traffic/exchange") {
+    const id = q.get("id") ?? "";
+    const kind = D.trafficStreamKinds[id];
+    return {
+      ...D.trafficDetail,
+      ...(kind ? { stream_kind: kind, stream_count: D.trafficStreamMessages[id]?.length ?? 0 } : {}),
+    };
+  }
+  if (path === "/traffic/stream") {
+    const id = q.get("exchange") ?? "";
+    const direction = q.get("direction") ?? "";
+    const offset = Math.max(0, Number(q.get("offset")) || 0);
+    const limit = Math.min(200, Math.max(1, Number(q.get("limit")) || 50));
+    const all = D.trafficStreamMessages[id] ?? [];
+    // A direction filter keeps the meta limit marker, like the backend.
+    const filtered =
+      direction === "c2s" || direction === "s2c"
+        ? all.filter((message) => message.direction === direction || message.direction === "meta")
+        : all;
+    return {
+      items: filtered.slice(offset, offset + limit),
+      total: filtered.length,
+      message_total: filtered.filter((message) => message.type !== "meta").length,
+    };
+  }
+  if (path === "/traffic/blob") return { ok: true };
   if (path === "/settings" && m === "GET") return D.settings;
   if (path === "/settings" && m === "PUT") return { ...D.settings, ...b };
   if (path === "/settings/web-search/test") return { ok: true, count: 5, backend: D.settings.web_search_backend };

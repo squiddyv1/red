@@ -29,7 +29,8 @@ var noTargetTools = toolSet(
 	"report_planning_wait", "list_planning_continuations",
 	"insert_assets", "add_company_scope", "add_task_scope", "list_assets",
 	"list_untested_assets", "list_companies", "report_finding", "record_fact", "record_coverage",
-	"save_task_credential", "list_task_credentials",
+	"save_task_credential", "list_task_credentials", "ingest_bbot", "ingest_scan_output",
+	"knowledge_lookup",
 	// cross-task orchestration, findings and retests (server)
 	"list_tasks", "list_llm_profiles", "spawn_task", "pause_task", "get_task_graph",
 	"list_task_findings", "add_task_hint", "get_task_worker_trace",
@@ -40,7 +41,7 @@ var noTargetTools = toolSet(
 	// the operator runs the command, not the platform
 	"ask_operator",
 	// recorded traffic
-	"traffic_search", "traffic_get", "traffic_blob",
+	"traffic_search", "traffic_get", "traffic_blob", "traffic_messages",
 )
 
 func toolSet(names ...string) map[string]bool {

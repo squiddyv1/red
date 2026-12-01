@@ -21,6 +21,15 @@ func TestParseScopeLine(t *testing.T) {
 		{"co.uk", "", true}, // bare public suffix
 		{"not a host", "", true},
 		{"1.2.3.1-1.2.3.9", "", true}, // ranges must be CIDR
+		// Wildcards: accepted on a registrable domain only (see scopeHostname).
+		{"*.example.com", "domain", false},
+		{"https://*.example.co.uk/path", "domain", false},
+		{"*.api.example.com", "", true}, // no rule covers only a subdomain's subdomains
+		{"*.co.uk", "", true},
+		{"*.com", "", true},
+		{"*.1.2.3.4", "", true},
+		{"api.*.example.com", "", true},
+		{"*example.com", "", true},
 	}
 	for _, c := range cases {
 		r, err := ParseScopeLine(c.in)
@@ -76,6 +85,12 @@ func TestParseAutoScopeLine(t *testing.T) {
 		{name: "overbroad cidr", input: "10.0.0.0/8", wantErr: true},
 		{name: "bare suffix", input: "co.uk", wantErr: true},
 		{name: "empty domain label", input: "foo..example.com", wantErr: true},
+		// A wildcard line is stored as the domain rule it already covers.
+		{name: "wildcard domain", input: "*.example.com", kind: "domain", normalized: "example.com"},
+		{name: "wildcard url", input: "https://*.Example.com:8443/", kind: "domain", normalized: "example.com"},
+		{name: "wildcard idn", input: "*.bücher.de", kind: "domain", normalized: "xn--bcher-kva.de"},
+		{name: "wildcard subdomain", input: "*.api.example.com", wantErr: true},
+		{name: "wildcard suffix", input: "*.co.uk", wantErr: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -424,4 +439,62 @@ func TestCompanyScopeAttribution(t *testing.T) {
 		t.Fatalf("UpsertIP out: %v", err)
 	}
 	mustNil(ipOutID, "out-of-CIDR ip")
+}
+
+// A "*.example.com" scope line is stored as the example.com domain rule, so it
+// attributes the subdomains exactly as a plain example.com line does.
+func TestCompanyScopeWildcardAttribution(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	as := d.Assets()
+	cs := d.Companies()
+
+	var startMax int64
+	if err := d.QueryRow(`SELECT COALESCE(MAX(id),0) FROM assets`).Scan(&startMax); err != nil {
+		d.Close()
+		t.Fatalf("startMax: %v", err)
+	}
+	t.Cleanup(func() { d.Close() })
+
+	stamp := time.Now().UnixNano()
+	root := fmt.Sprintf("wildcardtest%d.com", stamp)
+	var cid int64
+	t.Cleanup(func() {
+		if _, err := d.Exec(`DELETE FROM assets WHERE id > $1`, startMax); err != nil {
+			t.Errorf("cleanup assets: %v", err)
+		}
+		if cid != 0 {
+			if err := cs.DeleteCompany(cid); err != nil {
+				t.Errorf("cleanup company: %v", err)
+			}
+		}
+	})
+
+	cid, _, err = cs.UpsertCompany(fmt.Sprintf("WildcardCo %d", stamp), "")
+	if err != nil {
+		t.Fatalf("UpsertCompany: %v", err)
+	}
+	cs.AddScope(cid, []string{"*." + root}, "unit test")
+
+	var domain string
+	if err := d.QueryRow(`SELECT domain FROM company_scope WHERE company_id = $1 AND kind = 'domain'`, cid).Scan(&domain); err != nil {
+		t.Fatalf("read scope: %v", err)
+	}
+	if domain != root {
+		t.Fatalf("stored domain = %q, want %q", domain, root)
+	}
+
+	id, err := as.UpsertSubdomain(UpsertSubdomainReq{Domain: "api." + root})
+	if err != nil {
+		t.Fatalf("UpsertSubdomain: %v", err)
+	}
+	var got *int64
+	if err := d.QueryRow(`SELECT company_id FROM assets WHERE id = $1`, id).Scan(&got); err != nil {
+		t.Fatalf("read company_id: %v", err)
+	}
+	if got == nil || *got != cid {
+		t.Fatalf("api.%s company_id = %v, want %d", root, got, cid)
+	}
 }
