@@ -106,16 +106,16 @@ export function CredentialsTab({ taskId }: { taskId: string }) {
             </EmptyHeader>
           </Empty>
         ) : (
-          <div className="flex flex-col divide-y">
+          <div className="flex flex-col gap-1">
             {items.map((c) => (
-              <div key={c.id} className="flex flex-wrap items-center gap-2 py-2.5">
-                <code className="text-sm font-medium">{c.domain}</code>
-                <span className="text-muted-foreground text-sm">{c.username}</span>
+              <div key={c.id} className="hover:bg-muted/40 flex flex-wrap items-center gap-2 rounded-xl px-2 py-2.5">
+                <code className="font-mono text-[13px] font-medium">{c.domain}</code>
+                <span className="text-muted-foreground font-mono text-xs">{c.username}</span>
                 <Badge variant={c.source === "agent" ? "secondary" : "outline"}>
                   {c.source === "agent" ? "agent-recorded" : "declared"}
                 </Badge>
                 <div className="ml-auto flex items-center gap-1">
-                  <code className="max-w-40 truncate rounded bg-muted px-2 py-0.5 text-sm">
+                  <code className="bg-muted max-w-40 truncate rounded-full px-2.5 py-0.5 font-mono text-xs">
                     {c.password === ""
                       ? "— agent generates —"
                       : revealed.has(c.id)

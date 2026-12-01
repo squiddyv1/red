@@ -12,10 +12,10 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
-import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import type { Finding, FindingsPage } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const PAGE_SIZE = 20;
 
@@ -69,7 +69,7 @@ export function RetestsTab({ taskId }: { taskId: string }) {
   const selected = findings.find((finding) => finding.id === selectedId);
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       {error ? (
         <Alert variant="destructive">
           <AlertDescription>
@@ -88,25 +88,26 @@ export function RetestsTab({ taskId }: { taskId: string }) {
               View retest history for this task's vulnerabilities, or start a new retest.
             </CardDescription>
           </CardHeader>
-          <CardContent className="flex max-h-[32rem] flex-col overflow-y-auto">
+          <CardContent className="flex max-h-[32rem] flex-col gap-1 overflow-y-auto">
             {!loaded && !error ? <Skeleton className="h-24 w-full" /> : null}
-            {findings.map((finding, index) => (
-              <React.Fragment key={finding.id}>
-                {index > 0 ? <Separator className="my-1" /> : null}
-                <Button
-                  variant={finding.id === selectedId ? "secondary" : "ghost"}
-                  className="h-auto w-full shrink-0 flex-col items-start gap-2 whitespace-normal py-3 text-left"
-                  aria-label={`Select vulnerability: ${findingLabel(finding)}`}
-                  aria-pressed={finding.id === selectedId}
-                  onClick={() => setSelectedId(finding.id)}
-                >
-                  <span className="line-clamp-2 break-words">{findingLabel(finding)}</span>
-                  <span className="flex flex-wrap items-center gap-2">
-                    <StatusBadge domain="severity" value={finding.severity} dot />
-                    <StatusBadge domain="finding" value={finding.status} dot />
-                  </span>
-                </Button>
-              </React.Fragment>
+            {findings.map((finding) => (
+              <button
+                key={finding.id}
+                type="button"
+                className={cn(
+                  "flex w-full shrink-0 flex-col items-start gap-1.5 rounded-xl px-3 py-2.5 text-left text-sm whitespace-normal transition-colors",
+                  finding.id === selectedId ? "bg-accent text-accent-foreground" : "hover:bg-muted/60",
+                )}
+                aria-label={`Select vulnerability: ${findingLabel(finding)}`}
+                aria-pressed={finding.id === selectedId}
+                onClick={() => setSelectedId(finding.id)}
+              >
+                <span className="line-clamp-2 font-medium break-words">{findingLabel(finding)}</span>
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge domain="severity" value={finding.severity} dot />
+                  <StatusBadge domain="finding" value={finding.status} dot />
+                </span>
+              </button>
             ))}
             {loaded && findings.length === 0 ? (
               <Empty>
