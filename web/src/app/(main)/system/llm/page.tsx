@@ -29,7 +29,7 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "@/lib/api";
 import type { LLMPoolMember, LLMPoolStatus, LLMProfile, LLMRetryOverride } from "@/lib/types";
-import { cn } from "@/lib/utils";
+import { cn, isMaskedSecret } from "@/lib/utils";
 
 import { ProfileRetryFields, RetryPolicyPanel, ZERO_OVERRIDE } from "./_components/retry";
 
@@ -596,8 +596,12 @@ function ProfileSheet({
             <Input
               id="p-proxy"
               className="font-mono"
-              placeholder="socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
-              value={proxy}
+              placeholder={
+                isMaskedSecret(proxy)
+                  ? "Stored · leave empty to keep it, or type a new proxy"
+                  : "socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
+              }
+              value={isMaskedSecret(proxy) ? "" : proxy}
               onChange={(e) => setProxy(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
@@ -976,7 +980,11 @@ export default function LLMPage() {
                       <span>
                         {p.rate_per_second}/s · {p.rate_per_minute}/min
                       </span>
-                      {p.proxy && <span className="truncate font-mono">Proxy {p.proxy}</span>}
+                      {(p.proxy_set || p.proxy) && (
+                        <span className="truncate font-mono">
+                          Proxy {isMaskedSecret(p.proxy) ? "configured" : p.proxy}
+                        </span>
+                      )}
                       {p.reasoning_effort && (
                         <span>Thinking {p.reasoning_effort === "off" ? "off" : p.reasoning_effort}</span>
                       )}

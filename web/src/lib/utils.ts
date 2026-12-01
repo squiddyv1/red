@@ -109,3 +109,11 @@ export function formatCurrency(
 
   return new Intl.NumberFormat(locale, formatOptions).format(amount);
 }
+
+// A stored secret (proxy, token) reaches the client masked: the server replaces
+// the whole value with "__masked…". Send it back verbatim on write and the server
+// keeps the stored value; never render it in an input, where it would look like
+// placeholder text the user should delete.
+export function isMaskedSecret(v: string | undefined | null): boolean {
+  return typeof v === "string" && v.startsWith("__masked__");
+}
