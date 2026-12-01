@@ -96,6 +96,16 @@ const finding: Record<string, StatusMeta> = {
   risk_accepted: { label: "Risk accepted", tone: "violet" },
 };
 
+// Automated verification outcome (S1), distinct from the human triage status:
+// whether the reported proof was reproduced from the bound evidence.
+const verification: Record<string, StatusMeta> = {
+  verified: { label: "Verified", tone: "green" },
+  unverified: { label: "Unverified", tone: "slate" },
+  blocked: { label: "Blocked", tone: "amber" },
+  not_assessed: { label: "Not assessed", tone: "red" },
+  false_positive: { label: "False positive", tone: "neutral" },
+};
+
 const engine: Record<string, StatusMeta> = {
   exploring: { label: "Exploring", tone: "green" },
   paused: { label: "Paused", tone: "amber" },
@@ -142,6 +152,7 @@ const maps = {
   task,
   severity,
   finding,
+  verification,
   engine,
   goal,
   audit,

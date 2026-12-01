@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { VerificationBadge } from "@/components/verification-badge";
 import { api } from "@/lib/api";
 import { statusMeta } from "@/lib/status";
 import type { Finding, FindingStatus, Severity } from "@/lib/types";
@@ -145,6 +146,7 @@ function FindingDetailInner() {
             <>
               <StatusBadge domain="severity" value={finding.severity} dot />
               <StatusBadge domain="finding" value={finding.status} dot />
+              <VerificationBadge finding={finding} />
               {finding.inherited && finding.source_task_id && (
                 <Badge variant="outline">Source task #{finding.source_task_id} · read-only</Badge>
               )}
@@ -178,6 +180,26 @@ function FindingDetailInner() {
                   <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.summary || "(no digest)"}</p>
                 </CardContent>
               </Card>
+              {finding.counterevidence?.trim() && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Counterevidence</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.counterevidence}</p>
+                  </CardContent>
+                </Card>
+              )}
+              {finding.confidence_rationale?.trim() && (
+                <Card>
+                  <CardHeader>
+                    <CardTitle className="text-base">Confidence rationale</CardTitle>
+                  </CardHeader>
+                  <CardContent>
+                    <p className="text-sm leading-relaxed whitespace-pre-wrap">{finding.confidence_rationale}</p>
+                  </CardContent>
+                </Card>
+              )}
               <FindingRetestPanel key={`retest-${id}`} findingId={id} readOnly={finding.inherited} onCompleted={load} />
               <Card>
                 <CardHeader>
@@ -283,6 +305,16 @@ function FindingDetailInner() {
                         </SelectGroup>
                       </SelectContent>
                     </Select>
+                  )}
+                </FieldRow>
+
+                {/* Verification: automated outcome; the note explains any state other than verified */}
+                <FieldRow label="Verification">
+                  <VerificationBadge finding={finding} dot />
+                  {finding.verification_status !== "verified" && finding.verification_note?.trim() && (
+                    <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
+                      {finding.verification_note}
+                    </p>
                   )}
                 </FieldRow>
 

@@ -592,6 +592,12 @@ export const findings: Finding[] = [
     name: "Error-based SQL injection in the site search API",
     severity: "high",
     status: "pending",
+    poe_level: 3,
+    verification_status: "verified",
+    counterevidence:
+      "Blind time-based injection against /search returned constant latency; the error-based vector is the only reliable confirmation.",
+    confidence_rationale:
+      "The injected CAST is echoed with the MSSQL version in the error text, which only happens when the parameter reaches the database.",
     report:
       '## Vulnerability Overview\n\n`www.acme.com/search` has **error-based SQL injection** (MSSQL) in the `q` parameter, allowing reads of the database version, schema and even sensitive data.\n\n## Impact\n\n- The table structure and user/order data of the `acme_prod` database can be read\n- Error echo makes it quick to build exploits; high risk\n\n## Reproduction Steps\n\n1. Trigger the error-based injection:\n\n```\nGET /search?q=1\' AND 1=CONVERT(int,@@version)--\n```\n\n2. The response echoes the MSSQL version error, confirming injectability\n3. Enumerate databases further: `sqlmap -u "https://www.acme.com/search?q=1" --dbs`\n\n## Remediation\n\n- Switch everything to parameterized queries / prepared statements and eliminate string concatenation\n- Disable verbose error echo in production\n- Least privilege for the database account; disable dangerous extensions such as `xp_cmdshell`\n',
     summary: "Error-based SQL injection in the q parameter of www.acme.com/search",
@@ -608,6 +614,8 @@ export const findings: Finding[] = [
     vulnclass: "IDOR",
     severity: "high",
     status: "pending",
+    poe_level: 4,
+    verification_status: "verified",
     summary: "api.acme.com/v1/orders?id= can read other users' orders without authorization",
     evidence:
       "Changing id=1001 to id=1002 returns another user's order (including shipping address and phone number); no ownership check.",
@@ -622,6 +630,9 @@ export const findings: Finding[] = [
     vulnclass: "Weak JWT",
     severity: "high",
     status: "pending",
+    verification_status: "unverified",
+    verification_note:
+      "The proof response was not quoted exactly; the automatic check could not confirm the forged token was accepted.",
     summary: "API JWT uses a weak key and can be cracked offline to forge tokens",
     evidence:
       "HS256 with the key 'secret'; john cracks it in 5 seconds → any sub can be forged to bypass authorization.",
@@ -635,6 +646,8 @@ export const findings: Finding[] = [
     vulnclass: "Reflected XSS",
     severity: "medium",
     status: "pending",
+    verification_status: "blocked",
+    verification_note: "The WAF rejected every verification request, so the payload could not be replayed.",
     summary: "Search page does not escape the q parameter; reflected XSS",
     evidence: "q=<script>alert(document.domain)</script> is echoed verbatim in the result title.",
     task_id: "t-acme-web",
@@ -647,6 +660,9 @@ export const findings: Finding[] = [
     vulnclass: "Exposed .git",
     severity: "medium",
     status: "pending",
+    verification_status: "false_positive",
+    verification_note:
+      "The directory now returns 404 from every egress point; the original capture was a mislabeled 200.",
     summary: "www.acme.com exposes the .git directory; source code can be recovered",
     evidence:
       "GET /.git/HEAD → 200; git-dumper recovered the backend source with a commented database connection string.",
@@ -660,6 +676,8 @@ export const findings: Finding[] = [
     vulnclass: "Default Credentials",
     severity: "high",
     status: "pending",
+    poe_level: 3,
+    verification_status: "verified",
     summary: "admin.acme.com admin console uses the default credentials admin/admin123",
     evidence: "Login succeeded, entered the admin console, and can manage users and orders.",
     intent_id: "i-3",
@@ -673,6 +691,7 @@ export const findings: Finding[] = [
     vulnclass: "Open Redirect",
     severity: "low",
     status: "pending",
+    verification_status: "not_assessed",
     summary: "The next parameter after login allows arbitrary redirects",
     evidence: "/login?next=https://evil.example redirects 302 to an external site after login.",
     task_id: "t-acme-web",

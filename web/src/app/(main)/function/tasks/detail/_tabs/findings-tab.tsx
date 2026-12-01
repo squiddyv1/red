@@ -11,6 +11,7 @@ import { StatusBadge } from "@/components/status-badge";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { VerificationBadge } from "@/components/verification-badge";
 import { api } from "@/lib/api";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import { statusMeta } from "@/lib/status";
@@ -106,7 +107,7 @@ function Row({
           ))}
           {assets.length > 2 && <span className="text-xs text-muted-foreground">+{assets.length - 2}</span>}
         </div>
-        <span className="flex shrink-0 justify-start sm:w-28">
+        <span className="flex shrink-0 flex-col items-start justify-start gap-1 sm:w-28">
           {f.finding_id && !f.inherited ? (
             <Select value={f.status} onValueChange={(v) => onStatus(f, v as FindingStatus)}>
               <SelectTrigger
@@ -128,6 +129,7 @@ function Row({
           ) : (
             <StatusBadge domain="finding" value={f.status} dot />
           )}
+          <VerificationBadge finding={f} />
         </span>
         <span className="hidden w-28 shrink-0 text-right font-mono text-[11px] text-muted-foreground tabular-nums md:block">
           {fmtTs(f.ts)}

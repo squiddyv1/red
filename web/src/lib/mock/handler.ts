@@ -591,10 +591,13 @@ function mockFilterFindings(q: URLSearchParams): (typeof mockFindings)[number][]
   let list = mockFindings.filter((finding) => mockFindingMatchesQuery(finding, q.get("q")));
   const severity = q.get("severity");
   const status = q.get("status");
+  const verification = q.get("verification_status");
   const vulnclass = q.get("vulnclass");
   const taskID = q.get("task_id");
   if (severity) list = list.filter((finding) => finding.severity === severity);
   if (status) list = list.filter((finding) => finding.status === status);
+  // The backend defaults findings without a verification row to "unverified".
+  if (verification) list = list.filter((finding) => (finding.verification_status ?? "unverified") === verification);
   if (vulnclass) list = list.filter((finding) => finding.vulnclass === vulnclass);
   if (taskID === "__unassigned__") list = list.filter((finding) => !finding.task_id);
   else if (taskID) list = list.filter((finding) => finding.task_id === taskID);
@@ -2364,6 +2367,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     );
     return {
       ...f,
+      verification_status: f.verification_status ?? "unverified",
       finding_id: f.id,
       traffic_count: mockTrafficCount(f.id),
       ...(inherited ? { inherited: true, source_task_id: f.task_id } : {}),
@@ -2375,6 +2379,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     const withFid = (f: (typeof mockFindings)[number]) => ({
       ...f,
       report: undefined,
+      verification_status: f.verification_status ?? "unverified",
       finding_id: f.id,
       traffic_count: mockTrafficCount(f.id),
     });
