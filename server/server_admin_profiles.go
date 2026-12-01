@@ -42,6 +42,14 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		db.LLMProfile
 		APIKey    string `json:"api_key"`
 		Streaming *bool  `json:"streaming"`
+		// Cost-ledger prices shadow the embedded float64 fields: a pointer tells
+		// an omitted price (nil, keep the stored value) from an explicit 0 (clear
+		// it). Every save rewrites all four columns, so without this an API client
+		// that never sends prices would wipe them.
+		PriceInputPerM      *float64 `json:"price_input_per_m"`
+		PriceOutputPerM     *float64 `json:"price_output_per_m"`
+		PriceCacheReadPerM  *float64 `json:"price_cache_read_per_m"`
+		PriceCacheWritePerM *float64 `json:"price_cache_write_per_m"`
 	}
 	if !decodeJSON(w, r, &body) {
 		return
@@ -66,11 +74,24 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p.UserAgent = ua
+	// One stored-row read serves every check below: the API-key route check needs
+	// the saved key, an omitted price keeps the saved value, and a masked proxy
+	// placeholder keeps the stored proxy.
+	needStored := p.ID != 0 && (strings.TrimSpace(p.APIKey) == "" || isMaskedSecret(p.Proxy) ||
+		body.PriceInputPerM == nil || body.PriceOutputPerM == nil ||
+		body.PriceCacheReadPerM == nil || body.PriceCacheWritePerM == nil)
+	var stored *db.LLMProfile
+	if needStored {
+		var err error
+		if stored, err = pg.ProfileByID(p.ID); err != nil {
+			writeErr(w, 500, err.Error())
+			return
+		}
+	}
 	// The list returns the proxy masked: the placeholder sent back keeps the
 	// stored proxy and is never stored itself.
 	if isMaskedSecret(p.Proxy) {
-		stored, err := pg.ProfileByID(p.ID)
-		if p.ID == 0 || err != nil || stored == nil {
+		if p.ID == 0 || stored == nil {
 			writeErr(w, 400, "proxy is a masked placeholder but no stored proxy to keep; enter the proxy or clear it")
 			return
 		}
@@ -80,17 +101,32 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 	// stay with the provider, base URL and proxy it was saved for: a changed
 	// route needs the key entered again.
 	if p.ID != 0 && strings.TrimSpace(p.APIKey) == "" {
-		stored, err := pg.ProfileByID(p.ID)
-		if err != nil {
-			writeErr(w, 500, err.Error())
-			return
-		}
 		if stored != nil && stored.APIKey != "" &&
 			!sameLLMRoute(p.Format, p.BaseURL, p.Proxy, stored.Format, stored.BaseURL, stored.Proxy) {
 			writeErr(w, 400, "enter the API key when changing the provider, base URL or proxy; the saved key is only sent over the route it was saved for")
 			return
 		}
 	}
+	// Prices: EUR per 1M tokens, negative = unset (clamped to 0). A field the
+	// request omits keeps the stored price; a create without one starts at 0.
+	var kept db.LLMProfile
+	if stored != nil {
+		kept = *stored
+	}
+	price := func(in *float64, out *float64, have float64) {
+		switch {
+		case in != nil:
+			*out = max(*in, 0)
+		case stored != nil:
+			*out = have
+		default:
+			*out = 0
+		}
+	}
+	price(body.PriceInputPerM, &p.PriceInputPerM, kept.PriceInputPerM)
+	price(body.PriceOutputPerM, &p.PriceOutputPerM, kept.PriceOutputPerM)
+	price(body.PriceCacheReadPerM, &p.PriceCacheReadPerM, kept.PriceCacheReadPerM)
+	price(body.PriceCacheWritePerM, &p.PriceCacheWritePerM, kept.PriceCacheWritePerM)
 	id, err := pg.SaveProfile(&p)
 	if err != nil {
 		writeErr(w, 500, err.Error())
