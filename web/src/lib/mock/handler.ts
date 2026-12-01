@@ -37,6 +37,9 @@ import type {
   TaskTemplate,
   TrafficEvidenceRole,
   TrafficEvidenceSnapshot,
+  TrafficRewriteAction,
+  TrafficRewriteRule,
+  TrafficRewriteRuleInput,
 } from "../types";
 import * as D from "./data";
 
@@ -55,6 +58,80 @@ const mockTaskCategories = structuredClone(D.taskCategories);
 const mockConversations = structuredClone(D.conversations);
 const mockRetests: FindingRetest[] = [];
 const mockRetestMessages: Record<number, Activity[]> = {};
+
+// Capture rewrite rules. Same contract as the backend: create stores the rule
+// disabled, a sensitive value is never returned, and an update that leaves a
+// sensitive value out keeps the stored one when exactly one stored action
+// matches its type, header name and regex — and the host did not change.
+const mockRewriteRules: TrafficRewriteRule[] = structuredClone(D.trafficRewriteRules);
+let mockRewriteRuleNextID = Math.max(0, ...mockRewriteRules.map((rule) => rule.id)) + 1;
+
+function mockRewriteRuleDTO(rule: TrafficRewriteRule): TrafficRewriteRule {
+  return {
+    ...rule,
+    actions: rule.actions.map((action) => {
+      if (!action.sensitive) return { ...action };
+      const rest: TrafficRewriteAction = { ...action };
+      delete rest.value;
+      rest.value_set = action.type !== "delete_header";
+      return rest;
+    }),
+  };
+}
+
+function mockRewriteRuleSave(
+  stored: TrafficRewriteRule | undefined,
+  input: TrafficRewriteRuleInput,
+): TrafficRewriteRule {
+  if (!input.name.trim()) throw new Error("name cannot be empty");
+  if (!Array.isArray(input.actions) || input.actions.length === 0) throw new Error("a rule needs at least one action");
+  const now = new Date().toISOString();
+  let kept = false;
+  const actions = input.actions.map((action, index) => {
+    const out: TrafficRewriteAction = { ...action };
+    if (out.type === "delete_header") {
+      delete out.value;
+      return out;
+    }
+    if (out.value === "" || out.value === undefined) {
+      delete out.value;
+      if (out.sensitive) {
+        const matches =
+          stored?.actions.filter(
+            (old) =>
+              old.sensitive &&
+              old.type === out.type &&
+              (old.name ?? "").toLowerCase() === (out.name ?? "").toLowerCase() &&
+              (old.regex ?? "") === (out.regex ?? ""),
+          ) ?? [];
+        if (matches.length !== 1) {
+          throw new Error(`action ${index + 1} (${out.type}): a sensitive action needs a value`);
+        }
+        out.value = matches[0].value;
+        kept = true;
+      }
+    }
+    if (!out.sensitive) delete out.sensitive;
+    return out;
+  });
+  if (kept && (stored?.matchers.host ?? "").toLowerCase() !== (input.matchers.host ?? "").toLowerCase()) {
+    throw new Error(
+      "destination changed (host matcher) while a stored sensitive value was kept: send the value again or clear it",
+    );
+  }
+  return {
+    id: stored?.id ?? mockRewriteRuleNextID++,
+    name: input.name.trim(),
+    enabled: input.enabled,
+    phase: input.phase,
+    priority: input.priority,
+    matchers: input.matchers ?? {},
+    actions,
+    note: input.note ?? "",
+    created_at: stored?.created_at ?? now,
+    updated_at: now,
+  };
+}
 
 // ── notification channels ──────────────────────────────────────────────────────────────────
 // /system/notify reads /notify/meta, /notify/channels and /notify/deliveries. Without routes the generic
@@ -2572,6 +2649,34 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
 
   // ── traffic / audit / settings ──
   if (path === "/audit") return D.audit;
+  if (path === "/traffic/rewrite-rules" && m === "GET") return { rules: mockRewriteRules.map(mockRewriteRuleDTO) };
+  if (path === "/traffic/rewrite-rules" && m === "POST") {
+    const rule = mockRewriteRuleSave(undefined, b as unknown as TrafficRewriteRuleInput);
+    rule.enabled = false; // a create always starts disabled
+    mockRewriteRules.push(rule);
+    return mockRewriteRuleDTO(rule);
+  }
+  if (seg[0] === "traffic" && seg[1] === "rewrite-rules" && seg.length === 3) {
+    const rule = mockRewriteRules.find((item) => item.id === Number(seg[2]));
+    if (!rule) throw new Error("rewrite rule not found");
+    if (m === "PUT") {
+      const next = mockRewriteRuleSave(rule, b as unknown as TrafficRewriteRuleInput);
+      const at = mockRewriteRules.indexOf(rule);
+      mockRewriteRules[at] = next;
+      return mockRewriteRuleDTO(next);
+    }
+    if (m === "DELETE") {
+      mockRewriteRules.splice(mockRewriteRules.indexOf(rule), 1);
+      return { deleted: rule.id };
+    }
+  }
+  if (seg[0] === "traffic" && seg[1] === "rewrite-rules" && seg[3] === "toggle" && m === "POST") {
+    const rule = mockRewriteRules.find((item) => item.id === Number(seg[2]));
+    if (!rule) throw new Error("rewrite rule not found");
+    rule.enabled = b.enabled === true;
+    rule.updated_at = new Date().toISOString();
+    return mockRewriteRuleDTO(rule);
+  }
   if (path === "/traffic" && m === "DELETE") return { deleted: 0 };
   if (path === "/traffic/hosts" && m === "DELETE") return { deleted: (b.hosts as unknown[])?.length ?? 0 };
   if (path === "/traffic/hosts") return { hosts: D.trafficHosts };

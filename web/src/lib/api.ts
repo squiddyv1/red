@@ -109,6 +109,8 @@ import type {
   TrafficReplayRequest,
   TrafficReplayResult,
   TrafficResp,
+  TrafficRewriteRule,
+  TrafficRewriteRuleInput,
   TrafficStreamDirection,
   TrafficStreamPage,
   UsageStats,
@@ -971,6 +973,15 @@ export const api = {
   // Purges every exchange and compacts the index; `reclaimed` is the bytes of
   // index handed back to the filesystem. Evidence bound to findings is kept.
   trafficDeleteAll: () => del<{ deleted: number; reclaimed: number }>(`/traffic/all`),
+  // Capture-proxy rewrite rules. Create stores the rule disabled whatever the
+  // payload says; the toggle or a later update enables it.
+  trafficRewriteRules: () => get<{ rules: TrafficRewriteRule[] }>(`/traffic/rewrite-rules`).then((r) => arr(r.rules)),
+  trafficRewriteCreate: (rule: TrafficRewriteRuleInput) => post<TrafficRewriteRule>(`/traffic/rewrite-rules`, rule),
+  trafficRewriteUpdate: (id: number, rule: TrafficRewriteRuleInput) =>
+    put<TrafficRewriteRule>(`/traffic/rewrite-rules/${id}`, rule),
+  trafficRewriteDelete: (id: number) => del<{ deleted: number }>(`/traffic/rewrite-rules/${id}`),
+  trafficRewriteToggle: (id: number, enabled: boolean) =>
+    post<TrafficRewriteRule>(`/traffic/rewrite-rules/${id}/toggle`, { enabled }),
 
   // ---- app settings (runtime toggles) ----
   settings: () => get<Settings>(`/settings`),

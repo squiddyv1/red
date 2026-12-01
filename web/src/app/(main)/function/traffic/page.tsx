@@ -24,6 +24,7 @@ import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
 import { PageHeader } from "@/components/page-header";
 import { TrafficReplayPanel } from "@/components/traffic-replay-panel";
+import { TrafficRewriteRules } from "@/components/traffic-rewrite-rules";
 import { StreamMessagesPanel } from "@/components/traffic-stream-messages";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -549,390 +550,409 @@ export default function TrafficPage() {
         </Alert>
       ) : null}
 
-      {/* Toolbar */}
-      <div className="flex flex-wrap items-center gap-2">
-        <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
-          <PopoverTrigger asChild>
-            <Button variant="outline" size="sm" className="h-8">
-              <ListChecksIcon className="size-3.5" />
-              {selectedHosts.length > 0 ? `Select targets (${selectedHosts.length})` : "Select targets…"}
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent
-            className="w-[calc(100vw-2rem)] p-0 data-open:animate-none data-closed:animate-none sm:w-80"
-            align="start"
-            collisionPadding={16}
-          >
-            <div className="flex items-center justify-between border-b px-3 py-2">
-              <span className="text-xs font-medium text-muted-foreground">Batch delete by target</span>
-              <div className="flex items-center gap-1">
-                {hosts.length > 0 && (
-                  <Tooltip>
-                    <TooltipTrigger asChild>
+      <Tabs defaultValue="captures" className="flex min-h-0 flex-1 flex-col gap-3">
+        <TabsList>
+          <TabsTrigger value="captures">Captures</TabsTrigger>
+          <TabsTrigger value="rules">Rewrite rules</TabsTrigger>
+        </TabsList>
+        <TabsContent value="captures" className="mt-0 flex min-h-0 flex-1 flex-col gap-4">
+          {/* Toolbar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" className="h-8">
+                  <ListChecksIcon className="size-3.5" />
+                  {selectedHosts.length > 0 ? `Select targets (${selectedHosts.length})` : "Select targets…"}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                className="w-[calc(100vw-2rem)] p-0 data-open:animate-none data-closed:animate-none sm:w-80"
+                align="start"
+                collisionPadding={16}
+              >
+                <div className="flex items-center justify-between border-b px-3 py-2">
+                  <span className="text-xs font-medium text-muted-foreground">Batch delete by target</span>
+                  <div className="flex items-center gap-1">
+                    {hosts.length > 0 && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon-xs"
+                            onClick={() =>
+                              setHostCountSortDirection((current) => (current === "desc" ? "asc" : "desc"))
+                            }
+                            aria-label={
+                              hostCountSortDirection === "desc"
+                                ? "Packet count is currently descending; click to switch to ascending"
+                                : "Packet count is currently ascending; click to switch to descending"
+                            }
+                          >
+                            {hostCountSortDirection === "desc" ? (
+                              <ArrowDownWideNarrowIcon />
+                            ) : (
+                              <ArrowUpNarrowWideIcon />
+                            )}
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>
+                          By packet count, {hostCountSortDirection === "desc" ? "descending" : "ascending"}
+                        </TooltipContent>
+                      </Tooltip>
+                    )}
+                    {hosts.length > 0 && (
                       <Button
                         variant="ghost"
-                        size="icon-xs"
-                        onClick={() => setHostCountSortDirection((current) => (current === "desc" ? "asc" : "desc"))}
-                        aria-label={
-                          hostCountSortDirection === "desc"
-                            ? "Packet count is currently descending; click to switch to ascending"
-                            : "Packet count is currently ascending; click to switch to descending"
-                        }
+                        size="sm"
+                        className="h-6 px-2 text-xs"
+                        onClick={() => setSelectedHosts(allSelected ? [] : hosts.map((h) => h.host))}
                       >
-                        {hostCountSortDirection === "desc" ? <ArrowDownWideNarrowIcon /> : <ArrowUpNarrowWideIcon />}
+                        {allSelected ? "Clear all" : "Select all"}
                       </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      By packet count, {hostCountSortDirection === "desc" ? "descending" : "ascending"}
-                    </TooltipContent>
-                  </Tooltip>
-                )}
-                {hosts.length > 0 && (
+                    )}
+                  </div>
+                </div>
+                <div className="max-h-64 overflow-y-auto">
+                  {hosts.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-xs text-muted-foreground">No traffic records</div>
+                  ) : (
+                    sortedHosts.map((h, index) => (
+                      <label
+                        key={h.host}
+                        htmlFor={`traffic-host-${index}`}
+                        className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent"
+                      >
+                        <Checkbox
+                          id={`traffic-host-${index}`}
+                          checked={selectedHosts.includes(h.host)}
+                          onCheckedChange={() =>
+                            setSelectedHosts((prev) =>
+                              prev.includes(h.host) ? prev.filter((x) => x !== h.host) : [...prev, h.host],
+                            )
+                          }
+                        />
+                        <span className="truncate font-mono">{h.host}</span>
+                        <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{h.count}</span>
+                      </label>
+                    ))
+                  )}
+                </div>
+                <div className="border-t p-2">
                   <Button
-                    variant="ghost"
+                    variant="destructive"
                     size="sm"
-                    className="h-6 px-2 text-xs"
-                    onClick={() => setSelectedHosts(allSelected ? [] : hosts.map((h) => h.host))}
+                    className="w-full"
+                    disabled={selectedHosts.length === 0}
+                    onClick={() => {
+                      setDeleteMode("selected");
+                      setPickerOpen(false);
+                    }}
                   >
-                    {allSelected ? "Clear all" : "Select all"}
+                    Delete selected ({selectedHosts.length})
                   </Button>
-                )}
-              </div>
+                </div>
+              </PopoverContent>
+            </Popover>
+            <div className="relative w-48">
+              <Input placeholder="host…" value={host} onChange={(e) => setHost(e.target.value)} className="h-8" />
             </div>
-            <div className="max-h-64 overflow-y-auto">
-              {hosts.length === 0 ? (
-                <div className="px-3 py-6 text-center text-xs text-muted-foreground">No traffic records</div>
-              ) : (
-                sortedHosts.map((h, index) => (
-                  <label
-                    key={h.host}
-                    htmlFor={`traffic-host-${index}`}
-                    className="flex cursor-pointer items-center gap-2 px-3 py-1.5 text-xs hover:bg-accent"
-                  >
-                    <Checkbox
-                      id={`traffic-host-${index}`}
-                      checked={selectedHosts.includes(h.host)}
-                      onCheckedChange={() =>
-                        setSelectedHosts((prev) =>
-                          prev.includes(h.host) ? prev.filter((x) => x !== h.host) : [...prev, h.host],
-                        )
-                      }
-                    />
-                    <span className="truncate font-mono">{h.host}</span>
-                    <span className="ml-auto shrink-0 tabular-nums text-muted-foreground">{h.count}</span>
-                  </label>
-                ))
-              )}
+            <Button
+              variant="destructive"
+              size="sm"
+              className="h-8"
+              disabled={!hostQ || deleting}
+              title={hostQ ? undefined : "Select a target on the left or enter a host first"}
+              onClick={() => setDeleteMode("filter")}
+            >
+              <Trash2Icon className="size-3.5" />
+              Delete this target
+            </Button>
+            {/* Outline rather than a second destructive button: this one ignores every
+                filter, so it must not look one mis-click away from "Delete this target". */}
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+              disabled={!traffic?.count || deleting}
+              title={traffic?.count ? "Delete all traffic and compact storage" : "No traffic records yet"}
+              onClick={() => setDeleteMode("all")}
+            >
+              <EraserIcon className="size-3.5" />
+              Purge all
+            </Button>
+            <div className="relative max-w-sm flex-1">
+              <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                placeholder="Search everything (URL / method / type / status…)"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                className="h-8 pl-8"
+              />
             </div>
-            <div className="border-t p-2">
+            <Select value={method} onValueChange={setMethod}>
+              <SelectTrigger size="sm" className="w-32">
+                <SelectValue placeholder="Method" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All methods</SelectItem>
+                {METHODS.map((m) => (
+                  <SelectItem key={m} value={m}>
+                    {m}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
+              <SelectTrigger size="sm" className="w-28">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {PAGE_SIZES.map((n) => (
+                  <SelectItem key={n} value={String(n)}>
+                    {n} / page
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+              <span className="tabular-nums">
+                {rangeStart}–{rangeEnd} / {total}
+              </span>
               <Button
-                variant="destructive"
-                size="sm"
-                className="w-full"
-                disabled={selectedHosts.length === 0}
-                onClick={() => {
-                  setDeleteMode("selected");
-                  setPickerOpen(false);
-                }}
+                variant="outline"
+                size="icon"
+                className="size-8"
+                disabled={page <= 0}
+                onClick={() => setPage((p) => Math.max(0, p - 1))}
               >
-                Delete selected ({selectedHosts.length})
+                <ChevronLeftIcon />
+              </Button>
+              <span className="tabular-nums">
+                {page + 1} / {pageCount}
+              </span>
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-8"
+                disabled={page + 1 >= pageCount}
+                onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
+              >
+                <ChevronRightIcon />
               </Button>
             </div>
-          </PopoverContent>
-        </Popover>
-        <div className="relative w-48">
-          <Input placeholder="host…" value={host} onChange={(e) => setHost(e.target.value)} className="h-8" />
-        </div>
-        <Button
-          variant="destructive"
-          size="sm"
-          className="h-8"
-          disabled={!hostQ || deleting}
-          title={hostQ ? undefined : "Select a target on the left or enter a host first"}
-          onClick={() => setDeleteMode("filter")}
-        >
-          <Trash2Icon className="size-3.5" />
-          Delete this target
-        </Button>
-        {/* Outline rather than a second destructive button: this one ignores every
-            filter, so it must not look one mis-click away from "Delete this target". */}
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-          disabled={!traffic?.count || deleting}
-          title={traffic?.count ? "Delete all traffic and compact storage" : "No traffic records yet"}
-          onClick={() => setDeleteMode("all")}
-        >
-          <EraserIcon className="size-3.5" />
-          Purge all
-        </Button>
-        <div className="relative max-w-sm flex-1">
-          <SearchIcon className="absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-          <Input
-            placeholder="Search everything (URL / method / type / status…)"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="h-8 pl-8"
-          />
-        </div>
-        <Select value={method} onValueChange={setMethod}>
-          <SelectTrigger size="sm" className="w-32">
-            <SelectValue placeholder="Method" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All methods</SelectItem>
-            {METHODS.map((m) => (
-              <SelectItem key={m} value={m}>
-                {m}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={String(size)} onValueChange={(v) => setSize(Number(v))}>
-          <SelectTrigger size="sm" className="w-28">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {PAGE_SIZES.map((n) => (
-              <SelectItem key={n} value={String(n)}>
-                {n} / page
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
-          <span className="tabular-nums">
-            {rangeStart}–{rangeEnd} / {total}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page <= 0}
-            onClick={() => setPage((p) => Math.max(0, p - 1))}
-          >
-            <ChevronLeftIcon />
-          </Button>
-          <span className="tabular-nums">
-            {page + 1} / {pageCount}
-          </span>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            disabled={page + 1 >= pageCount}
-            onClick={() => setPage((p) => Math.min(pageCount - 1, p + 1))}
-          >
-            <ChevronRightIcon />
-          </Button>
-        </div>
-      </div>
-
-      {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/50 px-3 py-2">
-        <span className="pl-1 text-xs font-medium text-muted-foreground">Advanced filters</span>
-        <div className="relative w-56">
-          <Input
-            placeholder="Response content (body keyword, ≥3 chars)"
-            value={body}
-            onChange={(e) => setBody(e.target.value)}
-            className="h-8"
-          />
-        </div>
-        <div className="relative w-52">
-          <Input
-            placeholder="Path (e.g. /api/user/…)"
-            value={path}
-            onChange={(e) => setPath(e.target.value)}
-            className="h-8"
-          />
-        </div>
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger size="sm" className="w-28">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            {STATUS_BUCKETS.map((s) => (
-              <SelectItem key={s} value={s}>
-                {s}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select value={rewrittenFilter} onValueChange={setRewrittenFilter}>
-          <SelectTrigger size="sm" className="w-40">
-            <SelectValue placeholder="Capture" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All captures</SelectItem>
-            <SelectItem value="rewritten">Rewritten</SelectItem>
-            <SelectItem value="original">Original</SelectItem>
-          </SelectContent>
-        </Select>
-        <div className="flex items-center gap-1 text-xs text-muted-foreground">
-          <span>Response size</span>
-          <Input
-            type="number"
-            min={0}
-            placeholder="Min (B)"
-            value={respMin}
-            onChange={(e) => setRespMin(e.target.value)}
-            className="h-8 w-24"
-          />
-          <span>–</span>
-          <Input
-            type="number"
-            min={0}
-            placeholder="Max (B)"
-            value={respMax}
-            onChange={(e) => setRespMax(e.target.value)}
-            className="h-8 w-24"
-          />
-        </div>
-        {hasAdvancedFilter ? (
-          <Button variant="ghost" size="sm" className="h-8" onClick={resetAdvancedFilters}>
-            <FilterXIcon className="size-3.5" />
-            Clear filters
-          </Button>
-        ) : null}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm text-muted-foreground">{selectedFlows.size} flows selected</span>
-        <Button variant="outline" size="sm" disabled={selectedFlows.size === 0} onClick={() => setLinking(true)}>
-          Link to finding
-        </Button>
-        {selectedFlows.size > 0 ? (
-          <Button variant="ghost" size="sm" onClick={() => setSelectedFlows(new Set())}>
-            Clear selection
-          </Button>
-        ) : null}
-      </div>
-      {/* History table */}
-      <div className="flex h-[calc(100vh-23rem)] min-h-0 flex-col">
-        <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
-          <div className="min-h-0 flex-1 overflow-auto">
-            <Table>
-              <TableHeader className="sticky top-0 z-10 bg-card">
-                <TableRow>
-                  <TableHead className="w-10">
-                    <Checkbox
-                      aria-label="Select this page's traffic"
-                      checked={exchanges.length > 0 && exchanges.every((e) => selectedFlows.has(e.id))}
-                      onCheckedChange={(checked) =>
-                        setSelectedFlows((previous) => {
-                          const next = new Set(previous);
-                          for (const e of exchanges) {
-                            if (checked === true) next.add(e.id);
-                            else next.delete(e.id);
-                          }
-                          return next;
-                        })
-                      }
-                    />
-                  </TableHead>
-                  <SortableHead
-                    field="ts"
-                    label="Time"
-                    activeField={sort.field}
-                    direction={sort.direction}
-                    onSort={toggleSort}
-                    className="w-36"
-                  />
-                  <TableHead className="w-44">Host</TableHead>
-                  <TableHead className="w-20">Method</TableHead>
-                  <TableHead>URL</TableHead>
-                  <SortableHead
-                    field="status"
-                    label="Status"
-                    activeField={sort.field}
-                    direction={sort.direction}
-                    onSort={toggleSort}
-                    className="w-20"
-                  />
-                  <TableHead className="w-36">Content type</TableHead>
-                  <SortableHead
-                    field="resp_len"
-                    label="Response size"
-                    activeField={sort.field}
-                    direction={sort.direction}
-                    onSort={toggleSort}
-                    align="right"
-                    className="w-24 text-right"
-                  />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {exchanges.map((e) => (
-                  <TableRow
-                    key={e.id}
-                    className={cn("cursor-pointer", selected?.id === e.id && "bg-accent hover:bg-accent")}
-                    onClick={() => setSelected(e)}
-                  >
-                    <TableCell>
-                      <Checkbox
-                        aria-label={`Select traffic ${e.id}`}
-                        checked={selectedFlows.has(e.id)}
-                        onClick={(event) => event.stopPropagation()}
-                        onCheckedChange={(checked) =>
-                          setSelectedFlows((previous) => {
-                            const next = new Set(previous);
-                            if (checked === true) next.add(e.id);
-                            else next.delete(e.id);
-                            return next;
-                          })
-                        }
-                      />
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
-                      {fmtTime(e.ts)}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs">{e.host}</TableCell>
-                    <TableCell>
-                      <MethodBadge method={e.method} />
-                    </TableCell>
-                    <TableCell className="max-w-0">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="min-w-0 truncate font-mono text-xs">{e.url}</span>
-                        {e.rewritten ? (
-                          <span
-                            className="shrink-0 rounded-full bg-ochre px-2 py-0.5 text-[11px] font-medium text-ochre-strong"
-                            title="A capture rewrite rule changed this exchange. The row shows the original request and response values."
-                          >
-                            rewritten
-                          </span>
-                        ) : null}
-                      </div>
-                    </TableCell>
-                    <TableCell>
-                      <span
-                        className={cn(
-                          "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums",
-                          httpStatusChipClass(e.status),
-                        )}
-                      >
-                        {e.status}
-                      </span>
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-muted-foreground">{e.content_type}</TableCell>
-                    <TableCell className="text-right font-mono text-xs tabular-nums">{fmtBytes(e.resp_len)}</TableCell>
-                  </TableRow>
-                ))}
-                {exchanges.length === 0 && (
-                  <TableRow>
-                    <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                      {traffic === null ? "Loading…" : "No matching traffic."}
-                    </TableCell>
-                  </TableRow>
-                )}
-              </TableBody>
-            </Table>
           </div>
-        </Card>
-      </div>
+
+          {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
+          <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/50 px-3 py-2">
+            <span className="pl-1 text-xs font-medium text-muted-foreground">Advanced filters</span>
+            <div className="relative w-56">
+              <Input
+                placeholder="Response content (body keyword, ≥3 chars)"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                className="h-8"
+              />
+            </div>
+            <div className="relative w-52">
+              <Input
+                placeholder="Path (e.g. /api/user/…)"
+                value={path}
+                onChange={(e) => setPath(e.target.value)}
+                className="h-8"
+              />
+            </div>
+            <Select value={statusFilter} onValueChange={setStatusFilter}>
+              <SelectTrigger size="sm" className="w-28">
+                <SelectValue placeholder="Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All statuses</SelectItem>
+                {STATUS_BUCKETS.map((s) => (
+                  <SelectItem key={s} value={s}>
+                    {s}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select value={rewrittenFilter} onValueChange={setRewrittenFilter}>
+              <SelectTrigger size="sm" className="w-40">
+                <SelectValue placeholder="Capture" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All captures</SelectItem>
+                <SelectItem value="rewritten">Rewritten</SelectItem>
+                <SelectItem value="original">Original</SelectItem>
+              </SelectContent>
+            </Select>
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <span>Response size</span>
+              <Input
+                type="number"
+                min={0}
+                placeholder="Min (B)"
+                value={respMin}
+                onChange={(e) => setRespMin(e.target.value)}
+                className="h-8 w-24"
+              />
+              <span>–</span>
+              <Input
+                type="number"
+                min={0}
+                placeholder="Max (B)"
+                value={respMax}
+                onChange={(e) => setRespMax(e.target.value)}
+                className="h-8 w-24"
+              />
+            </div>
+            {hasAdvancedFilter ? (
+              <Button variant="ghost" size="sm" className="h-8" onClick={resetAdvancedFilters}>
+                <FilterXIcon className="size-3.5" />
+                Clear filters
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm text-muted-foreground">{selectedFlows.size} flows selected</span>
+            <Button variant="outline" size="sm" disabled={selectedFlows.size === 0} onClick={() => setLinking(true)}>
+              Link to finding
+            </Button>
+            {selectedFlows.size > 0 ? (
+              <Button variant="ghost" size="sm" onClick={() => setSelectedFlows(new Set())}>
+                Clear selection
+              </Button>
+            ) : null}
+          </div>
+          {/* History table */}
+          <div className="flex h-[calc(100vh-26rem)] min-h-0 flex-col">
+            <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
+              <div className="min-h-0 flex-1 overflow-auto">
+                <Table>
+                  <TableHeader className="sticky top-0 z-10 bg-card">
+                    <TableRow>
+                      <TableHead className="w-10">
+                        <Checkbox
+                          aria-label="Select this page's traffic"
+                          checked={exchanges.length > 0 && exchanges.every((e) => selectedFlows.has(e.id))}
+                          onCheckedChange={(checked) =>
+                            setSelectedFlows((previous) => {
+                              const next = new Set(previous);
+                              for (const e of exchanges) {
+                                if (checked === true) next.add(e.id);
+                                else next.delete(e.id);
+                              }
+                              return next;
+                            })
+                          }
+                        />
+                      </TableHead>
+                      <SortableHead
+                        field="ts"
+                        label="Time"
+                        activeField={sort.field}
+                        direction={sort.direction}
+                        onSort={toggleSort}
+                        className="w-36"
+                      />
+                      <TableHead className="w-44">Host</TableHead>
+                      <TableHead className="w-20">Method</TableHead>
+                      <TableHead>URL</TableHead>
+                      <SortableHead
+                        field="status"
+                        label="Status"
+                        activeField={sort.field}
+                        direction={sort.direction}
+                        onSort={toggleSort}
+                        className="w-20"
+                      />
+                      <TableHead className="w-36">Content type</TableHead>
+                      <SortableHead
+                        field="resp_len"
+                        label="Response size"
+                        activeField={sort.field}
+                        direction={sort.direction}
+                        onSort={toggleSort}
+                        align="right"
+                        className="w-24 text-right"
+                      />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {exchanges.map((e) => (
+                      <TableRow
+                        key={e.id}
+                        className={cn("cursor-pointer", selected?.id === e.id && "bg-accent hover:bg-accent")}
+                        onClick={() => setSelected(e)}
+                      >
+                        <TableCell>
+                          <Checkbox
+                            aria-label={`Select traffic ${e.id}`}
+                            checked={selectedFlows.has(e.id)}
+                            onClick={(event) => event.stopPropagation()}
+                            onCheckedChange={(checked) =>
+                              setSelectedFlows((previous) => {
+                                const next = new Set(previous);
+                                if (checked === true) next.add(e.id);
+                                else next.delete(e.id);
+                                return next;
+                              })
+                            }
+                          />
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                          {fmtTime(e.ts)}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs">{e.host}</TableCell>
+                        <TableCell>
+                          <MethodBadge method={e.method} />
+                        </TableCell>
+                        <TableCell className="max-w-0">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="min-w-0 truncate font-mono text-xs">{e.url}</span>
+                            {e.rewritten ? (
+                              <span
+                                className="shrink-0 rounded-full bg-ochre px-2 py-0.5 text-[11px] font-medium text-ochre-strong"
+                                title="A capture rewrite rule changed this exchange. The row shows the original request and response values."
+                              >
+                                rewritten
+                              </span>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <span
+                            className={cn(
+                              "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+                              httpStatusChipClass(e.status),
+                            )}
+                          >
+                            {e.status}
+                          </span>
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">{e.content_type}</TableCell>
+                        <TableCell className="text-right font-mono text-xs tabular-nums">
+                          {fmtBytes(e.resp_len)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                    {exchanges.length === 0 && (
+                      <TableRow>
+                        <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
+                          {traffic === null ? "Loading…" : "No matching traffic."}
+                        </TableCell>
+                      </TableRow>
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            </Card>
+          </div>
+        </TabsContent>
+        <TabsContent value="rules" className="mt-0 flex min-h-0 flex-1 flex-col">
+          <TrafficRewriteRules />
+        </TabsContent>
+      </Tabs>
 
       {linking ? (
         <LinkTrafficDialog

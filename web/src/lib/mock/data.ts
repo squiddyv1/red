@@ -43,6 +43,7 @@ import type {
   TrafficDetail,
   TrafficHost,
   TrafficResp,
+  TrafficRewriteRule,
   TrafficStreamMessage,
 } from "@/lib/types";
 
@@ -3011,6 +3012,63 @@ export const traffic: TrafficResp = {
 const hostCounts: Record<string, number> = {};
 for (const [, host] of exchanges) hostCounts[host] = (hostCounts[host] ?? 0) + 1;
 export const trafficHosts: TrafficHost[] = Object.entries(hostCounts).map(([host, count]) => ({ host, count }));
+
+// Capture rewrite rules. Like the backend DTO, a sensitive action carries no
+// value: it has value_set instead and keeps its stored value across updates.
+export const trafficRewriteRules: TrafficRewriteRule[] = [
+  {
+    id: 1,
+    name: "Admin API — inject demo session",
+    enabled: true,
+    phase: "request",
+    priority: 10,
+    matchers: { host: "admin.acme.com", url_regex: "^/api/" },
+    actions: [{ type: "set_header", name: "Cookie", sensitive: true, value_set: true }],
+    note: "Skips the login wall so the users API can be explored.",
+    created_at: T("2026-07-24T08:12:00Z"),
+    updated_at: T("2026-07-26T02:41:00Z"),
+  },
+  {
+    id: 2,
+    name: "Checkout — normalise error responses",
+    enabled: true,
+    phase: "response",
+    priority: 0,
+    matchers: { host: "shop.acme.com", status: ["5xx"] },
+    actions: [
+      { type: "set_status", value: "200" },
+      { type: "replace_body", regex: "Internal Server Error", value: "Unavailable" },
+    ],
+    note: "Keeps the import endpoint returning JSON the worker can parse.",
+    created_at: T("2026-07-24T08:40:00Z"),
+    updated_at: T("2026-07-25T11:05:00Z"),
+    last_error: { class: "timeout", at: "2026-07-26T04:18:00Z", count: 2 },
+  },
+  {
+    id: 3,
+    name: "Strip origin headers from POSTs",
+    enabled: false,
+    phase: "request",
+    priority: 5,
+    matchers: { methods: ["POST"], host: "*.acme.com", headers: [{ name: "Origin" }] },
+    actions: [{ type: "delete_header", name: "Origin" }],
+    note: "Removes the CORS pre-check that hides reflected payloads.",
+    created_at: T("2026-07-23T15:20:00Z"),
+    updated_at: T("2026-07-23T15:20:00Z"),
+  },
+  {
+    id: 4,
+    name: "Rewrite legacy order path",
+    enabled: true,
+    phase: "request",
+    priority: 0,
+    matchers: { host: "api.acme.com", url_regex: "^/v1/orders" },
+    actions: [{ type: "replace_url", regex: "^/v1/orders", value: "/v2/orders" }],
+    note: "The v1 route is retired upstream; map it to v2.",
+    created_at: T("2026-07-22T09:30:00Z"),
+    updated_at: T("2026-07-26T01:12:00Z"),
+  },
+];
 
 export const trafficDetail: TrafficDetail = {
   req: `GET /v1/orders?id=1002 HTTP/1.1

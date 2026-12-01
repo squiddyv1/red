@@ -972,6 +972,85 @@ export interface TrafficResp {
   rewrite?: TrafficRewriteStats;
 }
 
+// ---- capture-proxy rewrite rules (GET/POST/PUT/DELETE /traffic/rewrite-rules) ----
+export type TrafficRewritePhase = "request" | "response";
+
+export type TrafficRewriteActionType =
+  | "set_method"
+  | "set_path_query"
+  | "replace_url"
+  | "delete_header"
+  | "set_header"
+  | "replace_header"
+  | "set_body"
+  | "replace_body"
+  | "set_status";
+
+// A header matcher matches by name; an empty value_regex only tests presence.
+export interface TrafficRewriteHeaderMatcher {
+  name: string;
+  value_regex?: string;
+}
+
+// Matchers are ANDed; an absent one is true. status, resp_headers and
+// resp_body_regex are response-phase only.
+export interface TrafficRewriteMatchers {
+  methods?: string[];
+  host?: string;
+  url_regex?: string;
+  headers?: TrafficRewriteHeaderMatcher[];
+  body_regex?: string;
+  status?: string[];
+  resp_headers?: TrafficRewriteHeaderMatcher[];
+  resp_body_regex?: string;
+}
+
+// One action of a rule. A sensitive value is never returned: the action carries
+// value_set instead, and an update that leaves value out keeps the stored one
+// when exactly one stored sensitive action matches its type, header and regex.
+export interface TrafficRewriteAction {
+  type: TrafficRewriteActionType;
+  name?: string; // header actions
+  regex?: string; // replace_* actions
+  value?: string;
+  sensitive?: boolean;
+  value_set?: boolean;
+}
+
+export interface TrafficRewriteLastError {
+  class: string;
+  at: string;
+  count: number;
+}
+
+export interface TrafficRewriteRule {
+  id: number;
+  name: string;
+  enabled: boolean;
+  phase: TrafficRewritePhase;
+  priority: number;
+  matchers: TrafficRewriteMatchers;
+  actions: TrafficRewriteAction[];
+  note: string;
+  created_at: string;
+  updated_at: string;
+  // Why an enabled rule is left out of the running snapshot.
+  load_error?: string;
+  // Most recent run-time error (memory only).
+  last_error?: TrafficRewriteLastError;
+}
+
+// What POST and PUT accept. Create always stores the rule disabled.
+export interface TrafficRewriteRuleInput {
+  name: string;
+  enabled: boolean;
+  phase: TrafficRewritePhase;
+  priority: number;
+  matchers: TrafficRewriteMatchers;
+  actions: TrafficRewriteAction[];
+  note: string;
+}
+
 // Full raw request/response of one exchange (lazy-loaded on row select).
 // stream_kind is set for a recorded WebSocket ("websocket") or SSE ("sse")
 // exchange, whose messages come from the separate stream endpoint.

@@ -157,6 +157,14 @@ const planning: Record<string, StatusMeta> = {
   needs_attention: { label: "Planning needs attention", tone: "red" },
 };
 
+// Capture rewrite rules: an enabled rule is in the running snapshot, unless it
+// failed to load.
+const rewrite: Record<string, StatusMeta> = {
+  enabled: { label: "Enabled", tone: "green" },
+  disabled: { label: "Disabled", tone: "slate" },
+  not_loaded: { label: "Not loaded", tone: "red" },
+};
+
 const maps = {
   intent,
   task,
@@ -170,6 +178,7 @@ const maps = {
   node,
   delivery,
   planning,
+  rewrite,
 } as const;
 
 export type StatusDomain = keyof typeof maps;
