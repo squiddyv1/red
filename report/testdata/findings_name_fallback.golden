@@ -19,6 +19,10 @@
 - **Class**: xss
 - **Status**: pending
 - **Found at**: 0001-01-01 00:00:00
+- **Finding record**: #2
+- **PoE level**: 0
+- **Verification**: Unverified
+- **Proof**: no bound traffic evidence
 
 ---
 
@@ -27,6 +31,10 @@
 - **Class**: csrf
 - **Status**: pending
 - **Found at**: 0001-01-01 00:00:00
+- **Finding record**: #3
+- **PoE level**: 0
+- **Verification**: Unverified
+- **Proof**: no bound traffic evidence
 
 ---
 

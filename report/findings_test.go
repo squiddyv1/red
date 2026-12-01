@@ -39,6 +39,7 @@ func findingFull() *db.DBFinding {
 		CreatedAt:             time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
 		EvidenceVersion:       3,
 		ReportEvidenceVersion: 3,
+		TrafficCount:          2,
 		TrafficBindings: []db.FindingTrafficBinding{
 			{
 				ID:        21,
@@ -95,6 +96,7 @@ func findingStale() *db.DBFinding {
 		CreatedAt:             time.Date(2025, time.December, 31, 23, 59, 58, 0, time.UTC),
 		EvidenceVersion:       2,
 		ReportEvidenceVersion: 1,
+		TrafficCount:          1,
 		TrafficBindings: []db.FindingTrafficBinding{
 			{
 				ID:        31,
@@ -123,6 +125,7 @@ func findingBindingsNoReport() *db.DBFinding {
 		CreatedAt:             time.Date(2026, time.February, 1, 0, 0, 0, 0, time.UTC),
 		EvidenceVersion:       1,
 		ReportEvidenceVersion: 0,
+		TrafficCount:          1,
 		TrafficBindings: []db.FindingTrafficBinding{
 			{
 				ID:        41,
@@ -183,6 +186,7 @@ func findingsSeveral() []*db.DBFinding {
 			CreatedAt:             time.Date(2026, time.February, 4, 4, 5, 6, 0, time.UTC),
 			EvidenceVersion:       2,
 			ReportEvidenceVersion: 1,
+			TrafficCount:          1,
 			Report:                "Outdated report.",
 			TrafficBindings: []db.FindingTrafficBinding{
 				{

@@ -107,7 +107,8 @@ func findingBody(b *strings.Builder, f *db.DBFinding, mode findingBodyMode, gene
 	if single {
 		fmt.Fprintf(b, "- **Generated at**: %s\n", generatedAt.Format("2006-01-02 15:04:05"))
 	}
-	b.WriteString("\n")
+	q := qualityFromDBFinding(f)
+	b.WriteString(qualityBullets(q, false))
 
 	if s := strings.TrimSpace(f.Summary); s != "" {
 		if single {
@@ -123,18 +124,11 @@ func findingBody(b *strings.Builder, f *db.DBFinding, mode findingBodyMode, gene
 			fmt.Fprintf(b, "**Evidence:**\n\n```\n%s\n```\n\n", e)
 		}
 	}
-	if rep := strings.TrimSpace(f.Report); rep != "" {
-		if single {
-			b.WriteString("## Detailed Report\n\n")
-		} else {
-			b.WriteString("**Detailed report:**\n\n")
-		}
-		b.WriteString(rep)
-		if single {
-			b.WriteString("\n")
-		} else {
-			b.WriteString("\n\n")
-		}
+	b.WriteString(qualityNarrative(q))
+	if single {
+		b.WriteString(detailedReportFull(f.Report, "## Detailed Report"))
+	} else {
+		b.WriteString(detailedReportFull(f.Report, "**Detailed report:**"))
 	}
 	b.WriteString(findingTrafficMarkdown(f, single))
 }
@@ -196,16 +190,14 @@ func findingTrafficIDs(f *db.DBFinding) string {
 }
 
 func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
-	stale := f.Report != "" && f.EvidenceVersion != f.ReportEvidenceVersion
+	stale := reportStale(f.Report, f.EvidenceVersion, f.ReportEvidenceVersion)
 	if len(f.TrafficBindings) == 0 && !stale {
 		return ""
 	}
 	var out strings.Builder
 	out.WriteString("\n## Related Traffic Evidence\n\n")
 	fmt.Fprintf(&out, "Evidence version: %d; bindings: %d.\n\n", f.EvidenceVersion, len(f.TrafficBindings))
-	if stale {
-		out.WriteString("The evidence has changed; the detailed report needs updating.\n\n")
-	}
+	out.WriteString(staleReportNotice(stale))
 	for i, b := range f.TrafficBindings {
 		fmt.Fprintf(&out, "%d. **Evidence #%d · %s** — `%s %s`, status %d\n", i+1, b.ID, b.Role, b.Snapshot.Method, strings.ReplaceAll(b.Snapshot.URL, "`", "%60"), b.Snapshot.Status)
 		if b.Note != "" {

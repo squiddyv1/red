@@ -19,6 +19,9 @@
 - **Class**: ssrf
 - **Status**: in_progress
 - **Found at**: 2025-12-31 23:59:58
+- **Finding record**: #9
+- **PoE level**: 0
+- **Verification**: Unverified
 
 The proxy fetches arbitrary URLs.
 

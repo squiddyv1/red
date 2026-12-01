@@ -778,8 +778,9 @@ func (d *DB) SetFindingVulnClass(id int64, vulnclass string) (int64, error) {
 	return d.setFindingCol(id, "vulnclass", "vulnclass", vulnclass)
 }
 
-// FindingMeta is the standalone-row data (id, triage state, anchored assets) the
-// per-task view grafts onto its exploration-node findings.
+// FindingMeta is the standalone-row data (id, triage state, anchored assets, and
+// the proof-strength fields the per-task findings list renders) the per-task
+// view grafts onto its exploration-node findings.
 type FindingMeta struct {
 	TrafficCount int
 
@@ -792,6 +793,31 @@ type FindingMeta struct {
 	VerificationNote   string
 }
 
+// FindingQuality is the report-only view of one standalone row: the triage meta
+// plus the two reporter-written attestations, the reporter-written body and the
+// two evidence versions that decide whether that body still describes the
+// current evidence.
+//
+// VerificationNote / Counterevidence / ConfidenceRationale are optional; ""
+// means "not given" and stays distinguishable from an empty assertion. Report
+// "" means the reporter never wrote one.
+type FindingQuality struct {
+	FindingMeta
+
+	Counterevidence       string
+	ConfidenceRationale   string
+	Report                string
+	EvidenceVersion       int64
+	ReportEvidenceVersion int64
+}
+
+// ReportStale reports whether the stored report predates the evidence it
+// describes: it was written against an older evidence version, so it must be
+// read as outdated rather than as the current claim.
+func (q FindingQuality) ReportStale() bool {
+	return q.Report != "" && q.EvidenceVersion != q.ReportEvidenceVersion
+}
+
 // FindingMetaByNodeID maps a task's finding node ids to their standalone-row
 // metadata (status + anchored asset ids) via the asset store, so callers holding
 // only an AssetStore (e.g. the agent ToolSet) can reach it without a raw *DB.
@@ -799,16 +825,20 @@ func (a *AssetStore) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, e
 	return a.db.FindingMetaByNodeID(taskID)
 }
 
+// findingTrafficCountCol is the per-row bound-evidence count, spelled once so
+// every node-id lookup counts the same way.
+const findingTrafficCountCol = `(SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id)`
+
 // FindingMetaByNodeID maps a task's finding node ids to their standalone-row
 // metadata, so the per-task view (which reads exploration nodes) can show and
-// edit the same status — and the same anchored assets — as the global findings
-// page.
+// edit the same status — and the same anchored assets and proof strength — as
+// the global findings page.
 func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 	out := map[int64]FindingMeta{}
 	if taskID <= 0 {
 		return out, nil
 	}
-	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, (SELECT count(*) FROM finding_traffic_bindings b WHERE b.finding_id=findings.id), duplicate_of,
+	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, `+findingTrafficCountCol+`, duplicate_of,
 		poe_level, COALESCE(verification_status,'unverified'), COALESCE(verification_note,'') FROM findings
 		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
 	if err != nil {
@@ -824,6 +854,45 @@ func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
 		}
 		_ = json.Unmarshal([]byte(aidsJSON), &m.AssetIDs)
 		out[nid] = m
+	}
+	return out, rows.Err()
+}
+
+// FindingQualityByNodeID maps a task's finding node ids to everything the report
+// renders about them: triage meta, poe level, verification state and note, the
+// two attestations, the reporter-written body and both evidence versions. One
+// query, because the report shows all of it together and a report render is a
+// single on-demand document.
+//
+// The column order below is load-bearing: it is the FindingMetaByNodeID order
+// followed by the report-only columns, so the Scan target order can be checked
+// column by column against the SELECT instead of being guessed.
+func (d *DB) FindingQualityByNodeID(taskID int64) (map[int64]FindingQuality, error) {
+	out := map[int64]FindingQuality{}
+	if taskID <= 0 {
+		return out, nil
+	}
+	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, `+findingTrafficCountCol+`, duplicate_of,
+			poe_level, COALESCE(verification_status,'unverified'), COALESCE(verification_note,''),
+			COALESCE(counterevidence,''), COALESCE(confidence_rationale,''),
+			evidence_version, report_evidence_version, COALESCE(report,'')
+		FROM findings
+		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var nid int64
+		var q FindingQuality
+		var aidsJSON string
+		if err := rows.Scan(&nid, &q.ID, &q.Status, &aidsJSON, &q.TrafficCount, &q.DuplicateOf,
+			&q.PoELevel, &q.VerificationStatus, &q.VerificationNote, &q.Counterevidence, &q.ConfidenceRationale,
+			&q.EvidenceVersion, &q.ReportEvidenceVersion, &q.Report); err != nil {
+			return out, err
+		}
+		_ = json.Unmarshal([]byte(aidsJSON), &q.AssetIDs)
+		out[nid] = q
 	}
 	return out, rows.Err()
 }
