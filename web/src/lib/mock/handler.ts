@@ -17,6 +17,8 @@ import type {
   CompanyScopeRule,
   Conversation,
   EvidenceBodyPreview,
+  FindingDuplicateReview,
+  FindingDuplicateSummary,
   FindingRetest,
   FindingTraffic,
   FindingTrafficBinding,
@@ -998,6 +1000,96 @@ function parseBody(body?: BodyInit | null): Record<string, unknown> {
   }
 }
 
+// ── possible-duplicate reviews ────────────────────────────────────────────────────────────
+// The demo has no real detection, so it derives one deterministic sample review per task:
+// the pair of findings with the strongest similarity signal (shared assets / text overlap).
+// Resolving a review is remembered in memory; a consolidated duplicate gets status `duplicate`.
+const mockResolvedDuplicateReviews = new Set<string>();
+
+function mockDuplicateTokens(text: string): Set<string> {
+  return new Set(text.toLowerCase().match(/[a-z][a-z0-9_.-]{2,}/g) ?? []);
+}
+
+function mockDuplicateSummary(finding: (typeof mockFindings)[number]): FindingDuplicateSummary {
+  return {
+    id: finding.id,
+    name: finding.name ?? "",
+    vulnclass: finding.vulnclass,
+    severity: finding.severity,
+    summary: finding.summary,
+    created_at: finding.ts,
+    status: finding.status,
+  };
+}
+
+function mockDuplicateReview(taskID: string): FindingDuplicateReview | null {
+  const pool = mockFindings.filter((finding) => finding.task_id === taskID);
+  if (pool.length < 2) return null;
+  let best: {
+    pair: [(typeof pool)[number], (typeof pool)[number]];
+    overlap: number;
+    sharedAssets: number;
+    quality: number;
+  } | null = null;
+  for (let i = 0; i < pool.length; i += 1) {
+    for (let j = i + 1; j < pool.length; j += 1) {
+      const a = pool[i];
+      const b = pool[j];
+      const tokensA = mockDuplicateTokens(`${a.summary} ${a.evidence}`);
+      const tokensB = mockDuplicateTokens(`${b.summary} ${b.evidence}`);
+      const shared = [...tokensA].filter((token) => tokensB.has(token)).length;
+      const union = new Set([...tokensA, ...tokensB]).size || 1;
+      const idsA = new Set((a.assets ?? []).map((asset) => asset.id));
+      const sharedAssets = (b.assets ?? []).filter((asset) => idsA.has(asset.id)).length;
+      const overlap = shared / union;
+      const quality = overlap + sharedAssets * 0.5 + (a.vulnclass === b.vulnclass ? 0.5 : 0);
+      if (!best || quality > best.quality) {
+        best = { pair: [a, b], overlap, sharedAssets, quality };
+      }
+    }
+  }
+  if (!best) return null;
+  const ordered = [...best.pair].sort((a, b) => Date.parse(a.ts) - Date.parse(b.ts));
+  const primary = ordered[0];
+  const duplicate = ordered[ordered.length - 1];
+  const sameClass = primary.vulnclass === duplicate.vulnclass;
+  const score = Math.min(
+    0.97,
+    0.62 + best.overlap * 0.25 + (best.sharedAssets > 0 ? 0.08 : 0) + (sameClass ? 0.05 : 0),
+  );
+  const parts: string[] = [];
+  if (sameClass) parts.push(`same class (${primary.vulnclass.toLowerCase()})`);
+  if (best.overlap > 0) parts.push(`${Math.round(best.overlap * 100)}% text overlap`);
+  if (best.sharedAssets > 0) {
+    const primaryAssetIDs = new Set((primary.assets ?? []).map((asset) => asset.id));
+    const labels = (duplicate.assets ?? [])
+      .filter((asset) => primaryAssetIDs.has(asset.id))
+      .map((asset) => asset.label);
+    parts.push(
+      labels.length === 1
+        ? `same asset (${labels[0]})`
+        : `shares ${best.sharedAssets} assets (${labels.slice(0, 2).join(", ")})`,
+    );
+  }
+  return {
+    id: `dup-${primary.id}-${duplicate.id}`,
+    task_id: taskID,
+    score,
+    reason: parts.join("; "),
+    created_at: primary.ts,
+    primary: mockDuplicateSummary(primary),
+    duplicate: mockDuplicateSummary(duplicate),
+  };
+}
+
+function mockFindDuplicateReview(id: string): { taskID: string; review: FindingDuplicateReview } | null {
+  for (const candidate of mockTasks) {
+    const review = mockDuplicateReview(candidate.id);
+    if (review?.id === id) return { taskID: candidate.id, review };
+  }
+  return null;
+}
+
 export async function mockHandle<T>(method: string, rawPath: string, body?: BodyInit | null): Promise<T> {
   advanceMockRetests();
   await delay();
@@ -1917,6 +2009,34 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
       page,
       page_size: pageSize,
     };
+  }
+  // Possible-duplicate reviews: pending pair for the task, resolve removes it.
+  if (seg[0] === "exploration" && seg[1] === "findings" && seg[2] === "duplicates") {
+    if (m === "GET") {
+      if (!task) throw new Error("task is required");
+      const review = mockDuplicateReview(task);
+      return { items: review && !mockResolvedDuplicateReviews.has(review.id) ? [review] : [] };
+    }
+    if (m === "POST" && seg.length === 5 && seg[3] && seg[4] === "resolve") {
+      const found = mockFindDuplicateReview(seg[3]);
+      if (!found) throw new Error("duplicate review not found");
+      if (mockResolvedDuplicateReviews.has(found.review.id)) throw new Error("duplicate review already resolved");
+      const action = typeof b.action === "string" ? b.action : "";
+      if (action !== "consolidate" && action !== "keep") throw new Error("action must be consolidate or keep");
+      if (action === "consolidate") {
+        const duplicate = mockFindings.find((finding) => finding.id === found.review.duplicate.id);
+        if (duplicate) {
+          duplicate.status = "duplicate";
+          duplicate.duplicate_of = found.review.primary.id;
+        }
+      }
+      mockResolvedDuplicateReviews.add(found.review.id);
+      return {
+        id: found.review.id,
+        status: action === "consolidate" ? "consolidated" : "kept_separate",
+        primary_finding_id: found.review.primary.id,
+      };
+    }
   }
   if (path === "/exploration/findings/retests/active" && m === "GET") {
     return {

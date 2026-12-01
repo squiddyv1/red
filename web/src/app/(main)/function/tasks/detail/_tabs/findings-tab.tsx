@@ -14,8 +14,10 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger } from "@
 import { api } from "@/lib/api";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import { statusMeta } from "@/lib/status";
-import type { Finding, FindingStatus } from "@/lib/types";
+import type { Finding, FindingDuplicateReview, FindingStatus } from "@/lib/types";
 import { cn } from "@/lib/utils";
+
+import { DuplicateReviewCard } from "./duplicate-review-card";
 
 type FindingSortField = "time";
 
@@ -139,6 +141,8 @@ function Row({
 
 export function FindingsTab({ taskId }: { taskId: string }) {
   const [findings, setFindings] = React.useState<Finding[]>([]);
+  const [duplicateReviews, setDuplicateReviews] = React.useState<FindingDuplicateReview[]>([]);
+  const [reloadKey, setReloadKey] = React.useState(0);
   const [sortPreference, setSortPreference] = useStoredSortPreference(
     FINDING_SORT_PREFERENCE_KEY,
     FINDING_SORT_FIELDS,
@@ -148,6 +152,7 @@ export function FindingsTab({ taskId }: { taskId: string }) {
 
   React.useEffect(() => {
     let active = true;
+    void reloadKey; // Re-run the loader immediately after a duplicate review is resolved.
     const load = () => {
       api
         .findings(taskId)
@@ -157,6 +162,14 @@ export function FindingsTab({ taskId }: { taskId: string }) {
         .catch(() => {
           // Keep the last successful snapshot during transient refresh failures.
         });
+      api
+        .findingDuplicates(taskId)
+        .then((reviews) => {
+          if (active) setDuplicateReviews(reviews);
+        })
+        .catch(() => {
+          // Duplicate reviews are best-effort; a failure never blocks the findings list.
+        });
     };
     load();
     const t = setInterval(load, 3000);
@@ -164,7 +177,13 @@ export function FindingsTab({ taskId }: { taskId: string }) {
       active = false;
       clearInterval(t);
     };
-  }, [taskId]);
+  }, [taskId, reloadKey]);
+
+  // After a review is resolved, drop its card immediately and reload findings + pending reviews.
+  const onDuplicateResolved = React.useCallback((id: string) => {
+    setDuplicateReviews((cur) => cur.filter((review) => review.id !== id));
+    setReloadKey((key) => key + 1);
+  }, []);
 
   const onStatus = React.useCallback(async (f: Finding, next: FindingStatus) => {
     if (f.inherited || !f.finding_id || next === f.status) return;
@@ -188,43 +207,48 @@ export function FindingsTab({ taskId }: { taskId: string }) {
     });
 
   return (
-    <Card className="overflow-hidden py-0">
-      <CardContent className="px-0">
-        <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
-          <span className="min-w-0 flex-1">Vulnerabilities</span>
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 outline-none focus-visible:underline"
-            aria-label={`Discovery time currently ${sortPreference.direction === "asc" ? "ascending" : "descending"}, click to toggle sort direction`}
-            onClick={() =>
-              setSortPreference((current) => ({
-                field: "time",
-                direction: current.direction === "asc" ? "desc" : "asc",
-              }))
-            }
-          >
-            <span>Discovery time</span>
-            {sortPreference.direction === "asc" ? (
-              <ArrowUpIcon className="size-3.5" />
-            ) : (
-              <ArrowDownIcon className="size-3.5" />
-            )}
-          </button>
-        </div>
-        {items.map((f) => (
-          <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
-        ))}
-        {items.length === 0 && (
-          <div className="flex flex-col items-center gap-2 px-4 py-10">
-            <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
-              <ShieldCheckIcon className="size-4" />
-            </span>
-            <p className="text-center text-muted-foreground text-sm">
-              No confirmed findings yet for this task or its directly linked tasks.
-            </p>
+    <div className="flex flex-col gap-3">
+      {duplicateReviews.map((review) => (
+        <DuplicateReviewCard key={review.id} review={review} contextTaskId={taskId} onResolved={onDuplicateResolved} />
+      ))}
+      <Card className="overflow-hidden py-0">
+        <CardContent className="px-0">
+          <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1">Vulnerabilities</span>
+            <button
+              type="button"
+              className="inline-flex items-center gap-1 outline-none focus-visible:underline"
+              aria-label={`Discovery time currently ${sortPreference.direction === "asc" ? "ascending" : "descending"}, click to toggle sort direction`}
+              onClick={() =>
+                setSortPreference((current) => ({
+                  field: "time",
+                  direction: current.direction === "asc" ? "desc" : "asc",
+                }))
+              }
+            >
+              <span>Discovery time</span>
+              {sortPreference.direction === "asc" ? (
+                <ArrowUpIcon className="size-3.5" />
+              ) : (
+                <ArrowDownIcon className="size-3.5" />
+              )}
+            </button>
           </div>
-        )}
-      </CardContent>
-    </Card>
+          {items.map((f) => (
+            <Row key={f.id} f={f} contextTaskId={taskId} onStatus={onStatus} />
+          ))}
+          {items.length === 0 && (
+            <div className="flex flex-col items-center gap-2 px-4 py-10">
+              <span className="flex size-8 items-center justify-center rounded-lg border bg-muted text-muted-foreground">
+                <ShieldCheckIcon className="size-4" />
+              </span>
+              <p className="text-center text-muted-foreground text-sm">
+                No confirmed findings yet for this task or its directly linked tasks.
+              </p>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
   );
 }
