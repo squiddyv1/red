@@ -6,6 +6,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -63,7 +64,9 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 	// Keyless formats (Ollama) need no key; the others keep/require one.
 	if cfg.APIKey == "" && cfg.NeedsAPIKey() {
 		s.cfgMu.Lock()
-		cfg.APIKey = s.llmCfg.APIKey // keep existing key if not re-entered
+		if sameLLMRoute(cfg.Provider(), cfg.BaseURL, cfg.Proxy, s.llmCfg.Provider(), s.llmCfg.BaseURL, s.llmCfg.Proxy) {
+			cfg.APIKey = s.llmCfg.APIKey // keep the existing key only on the same route
+		}
 		s.cfgMu.Unlock()
 	}
 	if cfg.APIKey == "" && cfg.NeedsAPIKey() {
@@ -182,12 +185,14 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 	if cfg.NeedsAPIKey() {
 		// API key resolution precedence: form input > the named profile's stored key > the global config's key.
 		// A stored profile's key is never sent back to the browser, so the form is empty when testing a stored profile and the key comes from the DB.
-		// A saved key is only sent to the endpoint it was saved for: base_url and
-		// provider come from the form, so without this check the test button sends
-		// the saved key to any host typed into the form.
+		// Saved credentials follow only their saved endpoint and proxy: base_url,
+		// provider and proxy come from the form, so without this check the test
+		// button sends the saved key to any host/proxy typed into the form. An
+		// HTTP proxy can observe a plaintext gateway request even when its URL is
+		// unchanged.
 		withheld := false
 		if stored != nil && cfg.APIKey == "" {
-			if sameLLMEndpoint(req.Provider, req.BaseURL, stored.Format, stored.BaseURL) {
+			if sameLLMCredentialRoute(cfg, stored.Format, stored.BaseURL, stored.Proxy) {
 				// Trim like ConfigFrom does for form values: a key stored with
 				// surrounding whitespace runs fine in conversations (the runtime
 				// path re-trims) but would be sent raw here and fail auth.
@@ -201,7 +206,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 			global := s.llmCfg
 			s.cfgMu.Unlock()
 			if global.APIKey != "" {
-				if sameLLMEndpoint(req.Provider, req.BaseURL, global.Provider(), global.BaseURL) {
+				if sameLLMCredentialRoute(cfg, global.Provider(), global.BaseURL, global.Proxy) {
 					cfg.APIKey = global.APIKey
 				} else {
 					withheld = true
@@ -211,12 +216,39 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 		if cfg.APIKey == "" {
 			msg := "no API key provided"
 			if withheld {
-				msg = "no API key provided: the saved key is only sent to the endpoint it was saved for; enter the key to test a different base URL or provider"
+				msg = "no API key provided: the saved key is only sent through its saved endpoint and proxy; enter the key to test a different base URL, provider, or proxy"
 			}
 			writeJSON(w, 200, map[string]any{"ok": false, "error": msg})
 			return
 		}
 	}
+	// The test sends a real request to the base URL and proxy the form names and
+	// returns the reply or the error text. Same guard as POST /api/llm/models:
+	// both URLs are validated before anything is sent (only public addresses,
+	// or an exact host:port listed in ARTEX_LLM_PRIVATE_ENDPOINTS), and every
+	// connection and redirect goes through it, so the button cannot reach
+	// loopback, private or instance-metadata addresses. The code-owned default
+	// Ollama endpoint keeps working.
+	guard := newModelURLGuard(s)
+	var proxyURL *url.URL
+	if p := strings.TrimSpace(cfg.Proxy); p != "" {
+		if proxyURL, err = guard.validateURL(r.Context(), p, "proxy"); err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	}
+	if cfg.Format == agent.FormatOllama && strings.TrimSpace(req.BaseURL) == "" {
+		guard.allowDefaultOllama()
+	} else if strings.TrimSpace(cfg.BaseURL) != "" {
+		if _, err := guard.validateURL(r.Context(), cfg.BaseURL, "endpoint"); err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+	}
+	transport := s.modelTransport(guard, proxyURL)
+	defer transport.CloseIdleConnections()
+	cfg.HTTPTransport = transport
+	cfg.RedirectPolicy = guard
 	// Retry params do [not] go into the connection test: the test has a 30s hard timeout, and stacking the configured retry counts/long intervals on top
 	// would only turn a perfectly usable endpoint into a "timeout failure". The test asks "does this endpoint work at all"; retry pacing
 	// is a runtime concern.
@@ -239,6 +271,21 @@ func sameLLMEndpoint(provA, baseA, provB, baseB string) bool {
 	a := agent.ConfigFrom(provA, "", baseA, "", "")
 	b := agent.ConfigFrom(provB, "", baseB, "", "")
 	return a.Format == b.Format && a.BaseURL == b.BaseURL
+}
+
+// sameLLMCredentialRoute reports whether a request's provider/base URL/proxy
+// route is the one cfg's saved credentials belong to.
+func sameLLMCredentialRoute(cfg agent.Config, provider, baseURL, proxy string) bool {
+	return sameLLMRoute(cfg.Provider(), cfg.BaseURL, cfg.Proxy, provider, baseURL, proxy)
+}
+
+// sameLLMRoute reports whether two provider/base URL/proxy triples resolve to the
+// same credential route: the same format and scheme/host/port/path (after
+// ConfigFrom's normalization) reached through the same egress proxy. A saved key
+// or custom header is only sent over the exact route it was saved for.
+func sameLLMRoute(providerA, baseURLA, proxyA, providerB, baseURLB, proxyB string) bool {
+	return sameLLMEndpoint(providerA, baseURLA, providerB, baseURLB) &&
+		strings.TrimSpace(proxyA) == strings.TrimSpace(proxyB)
 }
 
 // truncateReply clips a connection-test reply for display. A model told to answer

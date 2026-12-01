@@ -44,6 +44,13 @@ type Server struct {
 	authHashKey    string
 	authVersionKey string
 
+	// Test-only seams for the model URL guard (pgListModels, testLLM). All
+	// remain zero/nil in production (strict public-only default; only exact
+	// host:port entries in ARTEX_LLM_PRIVATE_ENDPOINTS may resolve to private
+	// addresses).
+	allowLoopbackModels bool
+	modelLookupIP       func(ctx context.Context, host string) ([]netip.Addr, error)
+
 	loginLimit     *loginLimiter  // per-IP attempt limit on POST /api/auth/login
 	pwdLimit       *loginLimiter  // attempt limit on POST /api/auth/change-password (IP + session token)
 	trustedProxies []netip.Prefix // ARTEX_TRUSTED_PROXIES; see clientIP

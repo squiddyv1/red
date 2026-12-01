@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 )
 
 // pgListModels fetches available models from the provider's API endpoint.
@@ -28,17 +30,21 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	// Resolve API key: form input > profile stored key. The stored key is only
-	// sent to the endpoint it was saved for, since base_url comes from the form.
+	// Resolve the stored profile once: its key is only sent over the exact
+	// endpoint and proxy route it was saved for.
+	var storedProfile *db.LLMProfile
+	if req.ProfileID != nil {
+		if p, err := s.m.pg.ProfileByID(*req.ProfileID); err == nil && p != nil {
+			storedProfile = p
+		}
+	}
 	apiKey := strings.TrimSpace(req.APIKey)
 	withheld := false
-	if apiKey == "" && req.ProfileID != nil {
-		if p, err := s.m.pg.ProfileByID(*req.ProfileID); err == nil && p != nil {
-			if sameLLMEndpoint(req.Provider, req.BaseURL, p.Format, p.BaseURL) {
-				apiKey = p.APIKey
-			} else {
-				withheld = p.APIKey != ""
-			}
+	if apiKey == "" && storedProfile != nil {
+		if sameLLMRoute(req.Provider, req.BaseURL, req.Proxy, storedProfile.Format, storedProfile.BaseURL, storedProfile.Proxy) {
+			apiKey = storedProfile.APIKey
+		} else {
+			withheld = storedProfile.APIKey != ""
 		}
 	}
 	provider := strings.TrimSpace(req.Provider)
@@ -46,13 +52,15 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 	if apiKey == "" && provider != "ollama" {
 		msg := "no API Key provided"
 		if withheld {
-			msg = "no API Key provided: the saved key is only sent to the endpoint it was saved for; enter the key to list models from a different base URL or provider"
+			msg = "no API Key provided: the saved key is only sent over the endpoint and proxy it was saved for; enter the key to list models from a different base URL, provider, or proxy"
 		}
 		writeJSON(w, 200, map[string]any{"ok": false, "error": msg})
 		return
 	}
 
-	baseURL := strings.TrimRight(strings.TrimSpace(req.BaseURL), "/")
+	rawBaseURL := strings.TrimSpace(req.BaseURL)
+	baseURL := strings.TrimRight(rawBaseURL, "/")
+	defaultOllama := provider == "ollama" && rawBaseURL == ""
 
 	// Candidate endpoints to try in order. Some Anthropic-compatible providers
 	// (e.g. DeepSeek) implement /v1/messages under an /anthropic path but expose
@@ -116,14 +124,41 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Build HTTP client with optional proxy.
-	transport := &http.Transport{}
+	// Validate the proxy and every candidate URL before sending any request.
+	// Pre-request validation is required in addition to the dial-time guard
+	// because a caller-supplied HTTP proxy fetches the target URL itself.
+	guard := newModelURLGuard(s)
+	var proxyURL *url.URL
 	if p := strings.TrimSpace(req.Proxy); p != "" {
-		if pu, err := url.Parse(p); err == nil {
-			transport.Proxy = http.ProxyURL(pu)
+		var err error
+		proxyURL, err = guard.validateURL(r.Context(), p, "proxy")
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+			return
 		}
 	}
-	client := &http.Client{Transport: transport, Timeout: 30 * time.Second}
+	if defaultOllama {
+		// The built-in Ollama default is code-owned, not caller input: allow
+		// dialing its exact host:port without relaxing caller-supplied URLs.
+		guard.allowDefaultOllama()
+	} else {
+		for _, c := range candidates {
+			if _, err := guard.validateURL(r.Context(), c.url, "endpoint"); err != nil {
+				writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+				return
+			}
+		}
+	}
+
+	// Build the HTTP client: strict dial guard, redirect validation, optional
+	// proxy, and no *_PROXY environment fallback.
+	transport := s.modelTransport(guard, proxyURL)
+	defer transport.CloseIdleConnections()
+	client := &http.Client{
+		Transport:     transport,
+		Timeout:       30 * time.Second,
+		CheckRedirect: guard.CheckRedirect,
+	}
 
 	// Try each candidate; return the first that yields a non-empty model list.
 	var lastErr string
@@ -137,13 +172,20 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 		httpReq.Header = c.hdr
 		resp, err := client.Do(httpReq)
 		if err != nil {
+			var refusal *modelURLRefusalError
+			if errors.As(err, &refusal) {
+				writeJSON(w, 200, map[string]any{"ok": false, "error": refusal.Error()})
+				return
+			}
 			lastErr = "request failed: " + err.Error()
 			continue
 		}
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
-			lastErr = fmt.Sprintf("API returned %d: %s", resp.StatusCode, string(body[:min(len(body), 512)]))
+			// The status only: echoing the body would let the caller read what
+			// any host this endpoint can reach answers.
+			lastErr = fmt.Sprintf("API returned %d %s (the response body is not shown)", resp.StatusCode, http.StatusText(resp.StatusCode))
 			continue
 		}
 		// Both OpenAI and Anthropic return {"data": [{"id": "..."},...]}.
