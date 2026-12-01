@@ -153,7 +153,7 @@ function NumField({
       id={id}
       type="number"
       min={min}
-      className="w-28 shrink-0"
+      className="w-28 shrink-0 tabular-nums"
       value={text}
       placeholder={placeholder}
       onChange={(e) => {
@@ -183,7 +183,7 @@ export function RetryRuleFields({
   const meta = RETRY_LAYERS[layer];
   const human = humanMs(value.interval_ms);
   return (
-    <div className={compact ? "grid gap-2" : "grid gap-3 rounded-lg border p-3"}>
+    <div className={compact ? "grid gap-2" : "grid gap-3 rounded-2xl bg-muted/40 p-4"}>
       <div className="grid gap-0.5">
         <div className="flex flex-wrap items-baseline gap-2">
           <Label className="text-sm">{meta.title}</Label>
@@ -224,7 +224,9 @@ export function RetryRuleFields({
             placeholder="Default backoff"
             onChange={(n) => onChange({ ...value, interval_ms: n })}
           />
-          <span className="text-muted-foreground text-xs">{human ? `Fixed ${human}` : meta.defInterval}</span>
+          <span className="text-muted-foreground text-xs tabular-nums">
+            {human ? <span className="font-mono">Fixed {human}</span> : meta.defInterval}
+          </span>
         </div>
       </div>
       {!compact && <p className="text-muted-foreground text-xs">Empty = use the default; {meta.offHint}.</p>}
@@ -241,7 +243,7 @@ export function ProfileRetryFields({
   onChange: (o: LLMRetryOverride) => void;
 }) {
   return (
-    <div className="grid gap-3 rounded-lg border p-3">
+    <div className="grid gap-3 rounded-2xl bg-muted/40 p-4">
       <div className="grid gap-0.5">
         <Label className="text-sm">Retry overrides</Label>
         <p className="text-muted-foreground text-xs">
@@ -306,7 +308,7 @@ export function RetryPolicyPanel() {
 
   if (loading) {
     return (
-      <div className="flex items-center gap-2 rounded-lg border border-dashed p-10 text-muted-foreground text-sm">
+      <div className="flex items-center gap-2 rounded-2xl bg-muted/40 p-10 text-muted-foreground text-sm">
         <Loader2Icon className="size-4 animate-spin" /> Loading retry policy…
       </div>
     );
@@ -314,7 +316,7 @@ export function RetryPolicyPanel() {
 
   return (
     <div className="grid gap-4">
-      <div className="rounded-lg border bg-muted/30 p-3 text-muted-foreground text-xs leading-relaxed">
+      <div className="rounded-2xl bg-muted/40 p-4 text-muted-foreground text-xs leading-relaxed">
         A failed model call passes through five retry layers in turn, innermost to outermost:
         <span className="text-foreground">
           {" "}

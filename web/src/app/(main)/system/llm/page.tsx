@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -84,26 +85,26 @@ type Health = { label: string; cls: string; hint?: string };
 function healthOf(p: LLMProfile, m?: LLMPoolMember): Health {
   if (!p.api_key_hint && p.format !== "ollama") {
     return {
-      label: "No Key configured",
-      cls: "border-muted-foreground/40 text-muted-foreground",
+      label: "No key configured",
+      cls: "border-transparent bg-muted text-muted-foreground",
       hint: "No API Key set; cannot be called",
     };
   }
   if (m?.state === "tripped") {
     return {
       label: m.cooldown_secs > 0 ? `Tripped · ${cooldownText(m.cooldown_secs)}` : "Tripped",
-      cls: "border-destructive/50 text-destructive",
+      cls: "border-transparent bg-accent text-accent-foreground",
       hint: m.last_error,
     };
   }
   if (m?.state === "degraded") {
     return {
       label: `Degraded · failed ${m.fails} times`,
-      cls: "border-amber-500/50 text-amber-600 dark:text-amber-400",
+      cls: "border-transparent bg-ochre text-ochre-strong",
       hint: m.last_error,
     };
   }
-  return { label: "Healthy", cls: "border-emerald-500/50 text-emerald-600 dark:text-emerald-400" };
+  return { label: "Healthy", cls: "border-transparent bg-sage text-sage-strong" };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -178,7 +179,7 @@ function PoolSheet({
         </SheetHeader>
 
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 pb-6">
-          <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+          <div className="flex items-center justify-between gap-4 rounded-2xl bg-muted/40 p-4">
             <div className="grid gap-0.5">
               <Label className="text-sm">Enable pool</Label>
               <p className="text-muted-foreground text-xs">
@@ -195,7 +196,7 @@ function PoolSheet({
 
           {enabled && (
             <>
-              <div className="flex items-center justify-between gap-4 rounded-lg border p-3">
+              <div className="flex items-center justify-between gap-4 rounded-2xl bg-muted/40 p-4">
                 <div className="grid gap-0.5">
                   <Label className="text-sm">Also fall back when a pinned config fails</Label>
                   <p className="text-muted-foreground text-xs">
@@ -236,30 +237,28 @@ function PoolSheet({
                     <div
                       key={m.profile_id}
                       className={cn(
-                        "grid gap-1 rounded-lg border p-2.5 text-sm",
+                        "grid gap-1 rounded-xl bg-muted/40 p-3 text-sm",
                         excluded && "opacity-55",
-                        m.state === "tripped" && "border-destructive/40",
+                        m.state === "tripped" && "bg-accent/40",
                       )}
                     >
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className="w-5 shrink-0 text-center font-mono text-muted-foreground text-xs">
+                        <span className="w-5 shrink-0 text-center font-mono text-muted-foreground text-xs tabular-nums">
                           {order ?? "—"}
                         </span>
                         <span className="font-medium">{m.name}</span>
-                        {m.active && (
-                          <Badge variant="outline" className="border-amber-400/50 text-amber-500">
-                            Active
-                          </Badge>
-                        )}
+                        {m.active && <Badge className="font-normal">Active</Badge>}
                         {excluded && <Badge variant="outline">Excluded from pool</Badge>}
                         <div className="ml-auto flex items-center gap-2">
                           {m.state === "tripped" && m.cooldown_secs > 0 && (
-                            <span className="text-muted-foreground text-xs">
-                              Cooldown {cooldownText(m.cooldown_secs)}
+                            <span className="text-muted-foreground text-xs tabular-nums">
+                              Cooldown <span className="font-mono">{cooldownText(m.cooldown_secs)}</span>
                             </span>
                           )}
                           {m.state === "degraded" && (
-                            <span className="text-muted-foreground text-xs">{m.fails} consecutive failures</span>
+                            <span className="text-muted-foreground text-xs tabular-nums">
+                              {m.fails} consecutive failures
+                            </span>
                           )}
                           {m.state !== "ok" && (
                             <Button
@@ -277,7 +276,7 @@ function PoolSheet({
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 pl-7 text-muted-foreground text-xs">
                         <code className="truncate font-mono">{m.model}</code>
-                        {!m.active && <span>Priority {m.priority}</span>}
+                        {!m.active && <span className="tabular-nums">Priority {m.priority}</span>}
                       </div>
                       {m.last_error && (
                         <p className="truncate pl-7 font-mono text-muted-foreground text-xs" title={m.last_error}>
@@ -288,13 +287,13 @@ function PoolSheet({
                   );
                 })}
                 {chain.length === 0 && (
-                  <div className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-sm">
+                  <div className="rounded-2xl bg-muted/40 p-4 text-center text-muted-foreground text-sm">
                     No profiles yet
                   </div>
                 )}
               </div>
 
-              <div className="rounded-lg border border-dashed p-3 text-muted-foreground text-xs leading-relaxed">
+              <div className="rounded-2xl bg-muted/40 p-4 text-muted-foreground text-xs leading-relaxed">
                 The active profile is always first; the rest follow priority from high to low (set per profile). After a
                 failure a profile enters a cooldown (60s → 5min → 30min), is skipped while cooling down, and switches
                 back automatically once recovered. Profiles whose context window cannot fit the current request are
@@ -498,11 +497,7 @@ function ProfileSheet({
         <SheetHeader className="px-4">
           <SheetTitle className="flex items-center gap-2">
             {isNew ? "New model profile" : `Edit: ${profile?.name}`}
-            {profile?.is_default && (
-              <Badge variant="outline" className="border-amber-400/50 text-amber-500">
-                Active
-              </Badge>
-            )}
+            {profile?.is_default && <Badge className="font-normal">Active</Badge>}
           </SheetTitle>
           <SheetDescription>
             {isNew
@@ -682,7 +677,7 @@ function ProfileSheet({
             the 200K default, capped at 1000 (i.e. 1M). Setting it too high keeps compression from ever triggering.
           </p>
 
-          <div className="grid gap-3 rounded-lg border p-3">
+          <div className="grid gap-3 rounded-2xl bg-muted/40 p-4">
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
                 <Label htmlFor="p-priority" className="text-sm">
@@ -726,7 +721,7 @@ function ProfileSheet({
             </div>
           </div>
 
-          <div className="grid gap-3 rounded-lg border p-3">
+          <div className="grid gap-3 rounded-2xl bg-muted/40 p-4">
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
                 <Label htmlFor="p-max-tokens" className="text-sm">
@@ -773,7 +768,7 @@ function ProfileSheet({
             </div>
           </div>
 
-          <div className="grid gap-3 rounded-lg border p-3">
+          <div className="grid gap-3 rounded-2xl bg-muted/40 p-4">
             <div className="flex items-center justify-between gap-4">
               <div className="grid gap-0.5">
                 <Label className="text-sm">Thinking switch · thinking.type</Label>
@@ -910,28 +905,21 @@ export default function LLMPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="font-semibold text-xl tracking-tight">LLM</h1>
-          <p className="text-muted-foreground text-sm">
-            Format / model / rate-limit settings shared by all agents. Click a card to edit it; the starred card is the
-            active profile.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
-            <ZapIcon /> Pool settings
-            {poolOn && (
-              <Badge variant="outline" className="ml-1 border-emerald-500/50 text-emerald-600 dark:text-emerald-400">
-                On
-              </Badge>
-            )}
-          </Button>
-          <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
-            <PlusIcon /> Create
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="LLM"
+        subtitle="Format, model and rate-limit settings shared by all agents. Click a card to edit it; the starred card is the active profile."
+        actions={
+          <>
+            <Button size="sm" variant="outline" onClick={() => setPoolOpen(true)}>
+              <ZapIcon /> Pool settings
+              {poolOn && <Badge className="ml-1 bg-sage text-sage-strong">On</Badge>}
+            </Button>
+            <Button size="sm" variant="outline" onClick={() => openEditor(null)}>
+              <PlusIcon /> Create
+            </Button>
+          </>
+        }
+      />
 
       <Tabs defaultValue="profiles" className="flex-1">
         <TabsList>
@@ -957,8 +945,8 @@ export default function LLMPage() {
                     }
                   }}
                   className={cn(
-                    "cursor-pointer gap-0 py-4 outline-none transition-colors hover:border-foreground/30",
-                    p.is_default && "border-amber-400/50 bg-amber-400/5",
+                    "cursor-pointer gap-0 py-4 outline-none transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring/40",
+                    p.is_default && "bg-accent/40",
                   )}
                 >
                   <CardContent className="grid gap-2 px-4">
@@ -966,16 +954,16 @@ export default function LLMPage() {
                       <StarIcon
                         className={cn(
                           "mt-0.5 size-4 shrink-0",
-                          p.is_default ? "fill-amber-400 text-amber-400" : "text-muted-foreground",
+                          p.is_default ? "fill-accent-foreground text-accent-foreground" : "text-muted-foreground",
                         )}
                       />
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate font-medium text-sm">{p.name}</span>
-                          <Badge variant="outline" className="uppercase">
+                          <Badge variant="outline" className="font-mono font-normal">
                             {p.format}
                           </Badge>
-                          <Badge variant="outline" className={cn("ml-auto", h.cls)} title={h.hint}>
+                          <Badge className={cn("ml-auto font-normal", h.cls)} title={h.hint}>
                             {h.label}
                           </Badge>
                         </div>
@@ -983,12 +971,12 @@ export default function LLMPage() {
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs">
-                      {p.api_key_hint && <span>{p.api_key_hint}</span>}
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 pl-6 text-muted-foreground text-xs tabular-nums">
+                      {p.api_key_hint && <span className="font-mono">{p.api_key_hint}</span>}
                       <span>
                         {p.rate_per_second}/s · {p.rate_per_minute}/min
                       </span>
-                      {p.proxy && <span className="truncate">Proxy {p.proxy}</span>}
+                      {p.proxy && <span className="truncate font-mono">Proxy {p.proxy}</span>}
                       {p.reasoning_effort && (
                         <span>Thinking {p.reasoning_effort === "off" ? "off" : p.reasoning_effort}</span>
                       )}
@@ -1028,7 +1016,7 @@ export default function LLMPage() {
               );
             })}
             {profiles.length === 0 && (
-              <div className="col-span-full rounded-lg border border-dashed p-10 text-center text-muted-foreground text-sm">
+              <div className="col-span-full rounded-[20px] bg-muted/40 p-10 text-center text-muted-foreground text-sm">
                 No model profiles yet — click "Create" in the top right to add the first one.
               </div>
             )}

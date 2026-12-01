@@ -5,6 +5,7 @@ import * as React from "react";
 import { PlayIcon, PlusIcon, RotateCcwIcon, SaveIcon, SearchIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -184,7 +185,7 @@ function ToolEditor({
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4">
         {trafficGated && (
-          <div className="border-amber-500/40 bg-amber-500/10 text-muted-foreground rounded-md border px-3 py-2 text-xs">
+          <div className="rounded-2xl bg-ochre px-3 py-2 text-xs text-ochre-strong">
             This tool depends on <b>traffic capture</b>. Enable traffic capture under "System settings" first before
             binding it to agents and enabling it.
           </div>
@@ -238,21 +239,23 @@ function ToolEditor({
             <div
               key={(r.parentKey ?? "") + "." + r.name}
               className={
-                r.parentKey ? "border-l-2 border-muted ml-3 pl-3 grid gap-2 py-2" : "grid gap-2 rounded-md border p-3"
+                r.parentKey
+                  ? "ml-3 grid gap-2 border-l-2 border-border py-2 pl-3"
+                  : "grid gap-2 rounded-xl bg-muted/40 p-3"
               }
             >
               <div className="flex flex-wrap items-center gap-2">
                 {r.parentKey && <span className="text-muted-foreground font-mono text-[10px]">↳</span>}
                 <span className="font-mono text-sm">{r.name}</span>
-                <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+                <Badge variant="secondary" className="font-normal">
                   {r.type || "?"}
                 </Badge>
                 {r.required && (
-                  <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+                  <Badge variant="outline" className="font-normal">
                     Required
                   </Badge>
                 )}
-                {r.parentKey && <span className="text-muted-foreground text-[10px]">items sub-field</span>}
+                {r.parentKey && <span className="text-muted-foreground text-[11px]">items sub-field</span>}
               </div>
               <div className="grid gap-2">
                 <div className="grid gap-1">
@@ -266,7 +269,7 @@ function ToolEditor({
                 <div className="grid gap-1">
                   <Label className="text-muted-foreground text-[11px]">Default</Label>
                   <Input
-                    className="text-xs"
+                    className="font-mono text-xs tabular-nums"
                     placeholder={r.scalar ? "(empty = no default)" : "scalars only"}
                     disabled={!r.scalar}
                     value={r.defaultStr}
@@ -298,32 +301,28 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
     <button
       type="button"
       onClick={onClick}
-      className="hover:border-primary/50 hover:bg-muted/40 focus-visible:ring-ring flex flex-col gap-2 rounded-lg border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:outline-none"
+      className="focus-visible:ring-ring flex flex-col gap-2 rounded-2xl bg-muted/40 p-4 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:outline-none"
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-sm font-medium">{tool.key}</span>
         {tool.system ? (
-          <Badge variant="secondary" className="px-1.5 py-0 text-[10px]">
+          <Badge variant="outline" className="font-normal">
             System
           </Badge>
         ) : (
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
-            Custom · {tool.kind}
+          <Badge variant="outline" className="font-normal">
+            Custom · <span className="font-mono">{tool.kind}</span>
           </Badge>
         )}
         {tool.deferred && (
-          <Badge variant="outline" className="px-1.5 py-0 text-[10px]">
+          <Badge variant="outline" className="font-normal">
             deferred
           </Badge>
         )}
-        {!tool.enabled && (
-          <Badge variant="outline" className="text-destructive px-1.5 py-0 text-[10px]">
-            Disabled
-          </Badge>
-        )}
+        {!tool.enabled && <Badge className="font-normal">Disabled</Badge>}
         <Badge
-          variant="secondary"
-          className="ml-auto px-1.5 py-0 text-[10px] tabular-nums"
+          variant="outline"
+          className="ml-auto text-muted-foreground tabular-nums"
           title={`${tool.calls ?? 0} calls in total`}
         >
           {tool.calls ?? 0} calls
@@ -331,9 +330,9 @@ function ToolGridCard({ tool, onClick }: { tool: Tool; onClick: () => void }) {
       </div>
       <p className="text-muted-foreground line-clamp-1 h-4 text-xs">{tool.description || "(no description)"}</p>
       <div className="mt-auto flex flex-wrap gap-1 pt-1">
-        {tool.agents.length === 0 && <span className="text-muted-foreground text-[10px]">(no agents bound)</span>}
+        {tool.agents.length === 0 && <span className="text-muted-foreground text-[11px]">(no agents bound)</span>}
         {tool.agents.map((a) => (
-          <Badge key={a} variant="outline" className="px-1.5 py-0 text-[10px]">
+          <Badge key={a} variant="outline" className="font-mono font-normal">
             {a}
           </Badge>
         ))}
@@ -395,23 +394,22 @@ export default function ToolsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Tools</h1>
-          <p className="text-muted-foreground text-sm">
-            Descriptions/bindings for system tools, plus custom tools (command/script/http)
-          </p>
-        </div>
-        <div className="relative w-64">
-          <SearchIcon className="text-muted-foreground absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2" />
-          <Input
-            className="h-8 pl-8 text-sm"
-            placeholder="Search tool name, description, agent…"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </div>
-      </div>
+      <PageHeader
+        title="Tools"
+        subtitle="Descriptions and bindings for system tools, plus custom command, script and HTTP tools"
+        actions={
+          <div className="relative w-full sm:w-72">
+            <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
+            <Input
+              className="pl-9"
+              placeholder="Search tool name, description, agent…"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              aria-label="Search tools"
+            />
+          </div>
+        }
+      />
 
       <Tabs defaultValue="system">
         <TabsList>
@@ -482,7 +480,10 @@ export default function ToolsPage() {
       </Tabs>
 
       <Sheet open={!!selected} onOpenChange={(o) => !o && setSelectedKey(null)}>
-        <SheetContent side="right" className="gap-0 p-0 data-[side=right]:w-[30vw] data-[side=right]:sm:max-w-[30vw]">
+        <SheetContent
+          side="right"
+          className="gap-0 p-0 data-[side=right]:w-full data-[side=right]:sm:w-[30rem] data-[side=right]:sm:max-w-[30rem]"
+        >
           {selected && (
             <>
               <SheetHeader className="px-4">
@@ -929,7 +930,7 @@ function CustomToolDialog({
           </div>
 
           {kind !== "shell" && (
-            <div className="grid gap-1.5 rounded-md border p-3">
+            <div className="grid gap-1.5 rounded-2xl bg-muted/40 p-4">
               <Label className="text-xs font-medium">Test run (uses the current form, nothing is saved)</Label>
               <Textarea
                 className="font-mono text-xs"
@@ -946,7 +947,7 @@ function CustomToolDialog({
               {testResult && (
                 <pre
                   className={
-                    "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-muted p-2 font-mono text-xs " +
+                    "max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-xl bg-background p-2 font-mono text-xs " +
                     (testResult.is_error ? "text-destructive" : "")
                   }
                 >
