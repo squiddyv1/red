@@ -105,6 +105,8 @@ import type {
   TrafficEvidenceRole,
   TrafficHost,
   TrafficResp,
+  TrafficStreamDirection,
+  TrafficStreamPage,
   UsageStats,
   WorkspaceFile,
   WorkspaceListing,
@@ -832,6 +834,23 @@ export const api = {
         (opts.order ? `&order=${encodeURIComponent(opts.order)}` : ""),
     ),
   trafficExchange: (id: string) => get<TrafficDetail>(`/traffic/exchange?id=${encodeURIComponent(id)}`),
+  // One page of a WebSocket/SSE exchange's messages. direction narrows to one
+  // side of the conversation; offset and total then apply to the filtered list.
+  trafficStream: (id: string, offset = 0, limit = 50, direction: TrafficStreamDirection = "") =>
+    get<TrafficStreamPage>(
+      `/traffic/stream?exchange=${encodeURIComponent(id)}&offset=${offset}&limit=${limit}` +
+        (direction ? `&direction=${direction}` : ""),
+    ),
+  // Raw bytes of a spilled payload by its sha256, for the "load full payload" action.
+  trafficBlob: async (hash: string): Promise<Uint8Array> => {
+    if (MOCK) return new TextEncoder().encode(`(demo) spilled payload ${hash}`);
+    const token = getToken();
+    const r = await fetch(`/api/traffic/blob?hash=${encodeURIComponent(hash)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!r.ok) throw new Error(`GET /traffic/blob: ${r.status}`);
+    return new Uint8Array(await r.arrayBuffer());
+  },
   trafficHosts: () => get<{ hosts: TrafficHost[] }>(`/traffic/hosts`),
   trafficDeleteHost: (host: string) => del<{ deleted: number }>(`/traffic?host=${encodeURIComponent(host)}`),
   trafficDeleteHosts: (hosts: string[]) => del<{ deleted: number }>(`/traffic/hosts`, { hosts }),

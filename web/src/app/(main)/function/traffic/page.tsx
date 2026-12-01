@@ -20,6 +20,7 @@ import { toast } from "sonner";
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
 import { PageHeader } from "@/components/page-header";
+import { StreamMessagesPanel } from "@/components/traffic-stream-messages";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -132,6 +133,17 @@ const SORT_STORAGE_KEY = "traffic-sort";
 // Status-class buckets for the filter dropdown; the value is sent as `status`,
 // which the backend reads as either an exact code or an "Nxx" class band.
 const STATUS_BUCKETS = ["2xx", "3xx", "4xx", "5xx"];
+
+// A WebSocket (101, content type "websocket") or SSE (text/event-stream)
+// exchange gets a Stream tab. The list row already carries the content type, so
+// the tab appears before the detail request lands; the detail response confirms.
+function streamKindOf(detail: TrafficDetail | null, selected: TrafficExchange | null): "websocket" | "sse" | null {
+  if (detail?.stream_kind === "websocket" || detail?.stream_kind === "sse") return detail.stream_kind;
+  const contentType = selected?.content_type ?? "";
+  if (contentType === "websocket") return "websocket";
+  if (contentType.includes("text/event-stream")) return "sse";
+  return null;
+}
 
 export default function TrafficPage() {
   const [selectedFlows, setSelectedFlows] = React.useState<Set<string>>(() => new Set());
@@ -354,6 +366,7 @@ export default function TrafficPage() {
     );
 
   const exchanges = React.useMemo(() => traffic?.exchanges ?? [], [traffic]);
+  const streamKind = streamKindOf(detail, selected);
   const total = traffic?.total ?? exchanges.length;
   const pageCount = Math.max(1, Math.ceil(total / size));
   const rangeStart = total === 0 ? 0 : page * size + 1;
@@ -778,9 +791,10 @@ export default function TrafficPage() {
                 <SheetDescription className="break-all font-mono">{selected.url}</SheetDescription>
               </SheetHeader>
               <Tabs defaultValue="request" className="min-h-0 flex-1 gap-0">
-                <TabsList className="mx-5 mt-4 grid w-auto grid-cols-2">
+                <TabsList className={cn("mx-5 mt-4 grid w-auto", streamKind ? "grid-cols-3" : "grid-cols-2")}>
                   <TabsTrigger value="request">Request</TabsTrigger>
                   <TabsTrigger value="response">Response</TabsTrigger>
+                  {streamKind ? <TabsTrigger value="stream">Stream</TabsTrigger> : null}
                 </TabsList>
                 <TabsContent value="request" className="min-h-0 overflow-auto">
                   {detailLoading ? (
@@ -802,6 +816,11 @@ export default function TrafficPage() {
                     <HttpCodeBlock raw={detail?.resp ?? ""} />
                   )}
                 </TabsContent>
+                {streamKind ? (
+                  <TabsContent value="stream" className="min-h-0 overflow-auto">
+                    <StreamMessagesPanel exchangeId={selected.id} kind={streamKind} />
+                  </TabsContent>
+                ) : null}
               </Tabs>
             </>
           )}

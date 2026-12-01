@@ -43,6 +43,7 @@ import type {
   TrafficDetail,
   TrafficHost,
   TrafficResp,
+  TrafficStreamMessage,
 } from "@/lib/types";
 
 const T = (iso: string) => iso; // readability helper for timestamps
@@ -2983,6 +2984,8 @@ const exchanges = [
   ["x-17", "10.10.10.20", "GET", "http://10.10.10.20:8080/script", 200, "text/html", 14200],
   ["x-18", "10.10.10.20", "POST", "http://10.10.10.20:8080/scriptText", 200, "text/plain", 86],
   ["x-19", "10.10.10.10", "POST", "https://10.10.10.10:445/psexec", 200, "application/octet-stream", 0],
+  ["x-20", "socket.acme.com", "GET", "wss://socket.acme.com/notifications", 101, "websocket", 84],
+  ["x-21", "api.acme.com", "GET", "https://api.acme.com/v1/events", 200, "text/event-stream", 163],
 ] as const;
 
 export const traffic: TrafficResp = {
@@ -3029,6 +3032,73 @@ Content-Length: 655
   "phone": "138****6021",
   "items": [{ "sku": "A-100", "qty": 1 }]
 }`,
+};
+
+// WebSocket/SSE demo exchanges and their recorded messages, so the Stream tab
+// has something to show in mock mode.
+export const trafficStreamKinds: Record<string, "websocket" | "sse"> = {
+  "x-20": "websocket",
+  "x-21": "sse",
+};
+
+export const trafficStreamMessages: Record<string, TrafficStreamMessage[]> = {
+  "x-20": [
+    { seq: 1, ts: 1785643100, direction: "c2s", kind: 1, type: "text", size: 18, payload: '{"op":"subscribe"}' },
+    { seq: 2, ts: 1785643100, direction: "s2c", kind: 1, type: "text", size: 11, payload: '{"ok":true}' },
+    {
+      seq: 3,
+      ts: 1785643101,
+      direction: "s2c",
+      kind: 1,
+      type: "text",
+      size: 54,
+      payload: '{"event":"order","order_id":1002,"amount":1299.00}',
+    },
+    {
+      seq: 4,
+      ts: 1785643102,
+      direction: "s2c",
+      kind: 2,
+      type: "binary",
+      size: 24,
+      payload: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYX",
+      encoding: "base64",
+    },
+  ],
+  "x-21": [
+    {
+      seq: 1,
+      ts: 1785643105,
+      direction: "s2c",
+      kind: 0,
+      type: "event",
+      event: "message",
+      event_id: "1",
+      size: 28,
+      payload: '{"type":"heartbeat","up":true}',
+    },
+    {
+      seq: 2,
+      ts: 1785643108,
+      direction: "s2c",
+      kind: 0,
+      type: "event",
+      event: "message",
+      event_id: "2",
+      size: 45,
+      payload: '{"type":"order","id":1002,"status":"shipped"}',
+    },
+    {
+      seq: 3,
+      ts: 1785643110,
+      direction: "s2c",
+      kind: 0,
+      type: "event",
+      event: "done",
+      size: 12,
+      payload: '{"end":true}',
+    },
+  ],
 };
 
 // ── Security / Audit ─────────────────────────────────────────────────────────

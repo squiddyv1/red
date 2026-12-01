@@ -957,9 +957,43 @@ export interface TrafficResp {
 }
 
 // Full raw request/response of one exchange (lazy-loaded on row select).
+// stream_kind is set for a recorded WebSocket ("websocket") or SSE ("sse")
+// exchange, whose messages come from the separate stream endpoint.
 export interface TrafficDetail {
   req: string;
   resp: string;
+  stream_count?: number;
+  stream_kind?: "" | "websocket" | "sse";
+}
+
+// Message direction filter: "" = both sides of the conversation.
+export type TrafficStreamDirection = "" | "c2s" | "s2c";
+
+// One recorded WebSocket message or SSE event. Meta rows carry the recorder's
+// dropped-message counts when a stream exceeded its limits.
+export interface TrafficStreamMessage {
+  seq: number;
+  ts: number; // unix seconds
+  direction: "c2s" | "s2c" | "meta";
+  kind: number; // WebSocket opcode: 1 text, 2 binary, 0 for SSE/meta
+  type: "text" | "binary" | "event" | "meta";
+  event?: string;
+  event_id?: string;
+  retry?: number;
+  size: number;
+  // Text payload; binary payloads are base64 (encoding="base64").
+  payload: string;
+  encoding?: "base64";
+  blob?: string; // sha256 of the spilled full payload
+  truncated?: boolean;
+}
+
+export interface TrafficStreamPage {
+  items: TrafficStreamMessage[];
+  // Row total, including meta limit markers (drives pagination).
+  total: number;
+  // Recorded messages only, excluding meta markers (drives the header count).
+  message_total: number;
 }
 
 // One distinct recorded host with its exchange count (target picker).
