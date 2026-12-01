@@ -592,6 +592,7 @@ export const findings: Finding[] = [
     name: "Error-based SQL injection in the site search API",
     severity: "high",
     status: "pending",
+    report_state: "submitted",
     poe_level: 3,
     verification_status: "verified",
     counterevidence:
@@ -614,6 +615,7 @@ export const findings: Finding[] = [
     vulnclass: "IDOR",
     severity: "high",
     status: "pending",
+    report_state: "accepted",
     poe_level: 4,
     verification_status: "verified",
     summary: "api.acme.com/v1/orders?id= can read other users' orders without authorization",
@@ -660,6 +662,7 @@ export const findings: Finding[] = [
     vulnclass: "Exposed .git",
     severity: "medium",
     status: "pending",
+    report_state: "rejected",
     verification_status: "false_positive",
     verification_note:
       "The directory now returns 404 from every egress point; the original capture was a mislabeled 200.",
@@ -676,6 +679,7 @@ export const findings: Finding[] = [
     vulnclass: "Default Credentials",
     severity: "high",
     status: "pending",
+    report_state: "accepted",
     poe_level: 3,
     verification_status: "verified",
     summary: "admin.acme.com admin console uses the default credentials admin/admin123",

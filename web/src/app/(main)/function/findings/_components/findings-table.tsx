@@ -38,7 +38,14 @@ import { Spinner } from "@/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { VerificationBadge } from "@/components/verification-badge";
 import { statusMeta } from "@/lib/status";
-import type { ActiveFindingRetest, Finding, FindingStatus, Severity, VerificationStatus } from "@/lib/types";
+import type {
+  ActiveFindingRetest,
+  Finding,
+  FindingReportState,
+  FindingStatus,
+  Severity,
+  VerificationStatus,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export const SEVERITIES: Severity[] = ["critical", "high", "medium", "low"];
@@ -62,6 +69,8 @@ export const VERIFICATION_STATUSES: VerificationStatus[] = [
   "not_assessed",
   "false_positive",
 ];
+
+export const FINDING_REPORT_STATES: FindingReportState[] = ["none", "submitted", "accepted", "rejected", "duplicate"];
 
 export const UNASSIGNED_TASK = "__unassigned__";
 
@@ -109,6 +118,7 @@ interface FindingsTableProps {
   saving: boolean;
   onSave: (finding: Finding) => void;
   onStatusChange: (finding: Finding, next: FindingStatus) => void;
+  onReportStateChange: (finding: Finding, next: FindingReportState) => void;
   onRetest: (finding: Finding) => void;
   activeRetests: Record<string, ActiveFindingRetest>;
   onDeepen: (finding: Finding) => void;
@@ -134,6 +144,7 @@ export function FindingsTable({
   saving,
   onSave,
   onStatusChange,
+  onReportStateChange,
   onRetest,
   activeRetests,
   onDeepen,
@@ -141,7 +152,7 @@ export function FindingsTable({
   selectAllLabel = "Select all on this page",
   dense = false,
 }: FindingsTableProps) {
-  const columnCount = dense ? 8 : 9;
+  const columnCount = dense ? 9 : 10;
   const selectableIds = items.map((finding) => finding.finding_id).filter((id): id is string => Boolean(id));
   const selectedCount = selectableIds.filter((id) => selectedIds.has(id)).length;
   let headerChecked: boolean | "indeterminate" = false;
@@ -153,7 +164,7 @@ export function FindingsTable({
 
   return (
     /* Fixed column widths keep expanded content from stretching the table; narrow screens scroll horizontally inside the table only. */
-    <Table className={cn("table-fixed", dense ? "min-w-[46rem]" : "min-w-[60rem]")}>
+    <Table className={cn("table-fixed", dense ? "min-w-[52rem]" : "min-w-[68rem]")}>
       <TableHeader>
         <TableRow>
           <TableHead className="w-8">
@@ -168,6 +179,7 @@ export function FindingsTable({
           <TableHead>Vulnerability</TableHead>
           <TableHead className={dense ? "w-36" : "w-44"}>Asset</TableHead>
           <TableHead className={dense ? "w-28" : "w-32"}>Status</TableHead>
+          <TableHead className={dense ? "w-28" : "w-36"}>Report</TableHead>
           {!dense && <TableHead className="w-32">Task</TableHead>}
           <TableHead className={dense ? "w-20" : "w-24"}>Time</TableHead>
           <TableHead className={dense ? "w-24" : "w-48"}>Actions</TableHead>
@@ -273,6 +285,30 @@ export function FindingsTable({
                     )}
                     <VerificationBadge finding={f} />
                   </div>
+                </TableCell>
+                <TableCell onClick={(e) => e.stopPropagation()}>
+                  {f.finding_id ? (
+                    <Select
+                      value={f.report_state ?? "none"}
+                      onValueChange={(v) => onReportStateChange(f, v as FindingReportState)}
+                    >
+                      <SelectTrigger
+                        size="sm"
+                        className="h-6 w-fit gap-1 rounded-full bg-transparent px-0 shadow-none hover:bg-transparent focus-visible:ring-2 [&_svg]:size-3"
+                      >
+                        <StatusBadge domain="report" value={f.report_state ?? "none"} />
+                      </SelectTrigger>
+                      <SelectContent position="popper" align="end">
+                        {FINDING_REPORT_STATES.map((st) => (
+                          <SelectItem key={st} value={st}>
+                            {statusMeta("report", st).label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <StatusBadge domain="report" value={f.report_state ?? "none"} />
+                  )}
                 </TableCell>
                 {!dense && (
                   <TableCell>

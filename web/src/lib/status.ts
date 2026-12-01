@@ -106,6 +106,16 @@ const verification: Record<string, StatusMeta> = {
   false_positive: { label: "False positive", tone: "red" },
 };
 
+// Report-stage workflow after triage (findings.report_state), distinct from the
+// verdict: a finding can be confirmed and submitted at the same time.
+const report: Record<string, StatusMeta> = {
+  none: { label: "Not submitted", tone: "slate" },
+  submitted: { label: "Submitted", tone: "amber" },
+  accepted: { label: "Accepted", tone: "green" },
+  rejected: { label: "Rejected", tone: "red" },
+  duplicate: { label: "Duplicate report", tone: "neutral" },
+};
+
 const engine: Record<string, StatusMeta> = {
   exploring: { label: "Exploring", tone: "green" },
   paused: { label: "Paused", tone: "amber" },
@@ -153,6 +163,7 @@ const maps = {
   severity,
   finding,
   verification,
+  report,
   engine,
   goal,
   audit,
