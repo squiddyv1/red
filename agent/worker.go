@@ -455,7 +455,8 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
 	}
 	opts := w.runOptions(runInput{system: system, boundary: boundary, tools: tools, def: def, dir: runDir}, maxDur, settle, actool.NewTodoStore())
-	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
+	opts.MaxTurns = w.turnCap(ctx) // own cap, clamped by the intent run budget
+	if hooks != nil {              // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
 	}
 	if w.tx != nil { // persist raw LLM conversation; one file per worked intent

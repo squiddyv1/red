@@ -361,6 +361,13 @@ func plannerSystem(goal, dataDir, workDir string) string {
 // for time/heartbeat wakes). They are spelled out at the top of the prompt so the
 // planner looks first at the actual change (which intent, its output/finding).
 func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, emit func(db.Activity)) (met bool, reason string, err error) {
+	// Run budget (off by default, see budget.go): the round meter rides on ctx.
+	// Fold this round into the task's per-round estimate when it ends (normal
+	// rounds only; the forced wrap-up never skews the estimate).
+	budgetRound := budgetRoundFrom(ctx)
+	if budgetRound.Meter != nil {
+		defer budgetRound.Meter.Finish()
+	}
 	// cold-digest §2.3/§7: advance this task's planner-round counter, maintain the
 	// cold_since_round stamps, and (if a threshold is hit) kick off background
 	// compaction. Synchronous part is cheap (a few queries); the LLM compaction
@@ -399,6 +406,9 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	if tc.Final {
 		situational += "\n\n[Task endgame wrap-up (special instruction for this round, overriding the normal planning flow above)]: " + resolveTaskTimeoutWrapup("planner")
 	}
+	// Run budget (off by default, see budget.go): the remaining-budget line, and on
+	// the forced wrap-up round the budget wrap-up instruction. Empty without a budget.
+	situational += plannerBudgetBlock(ctx)
 	// This task's work dir <workDir>/tasks/<taskID>; create it first.
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})
@@ -416,6 +426,13 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		settle = wrapupSettlementForTask("planner", nil, clamped)
 	}
 	opts := p.runOptions(runInput{system: system, boundary: boundary, tools: tools, def: def, dir: taskDir}, maxDur, settle, p.todoFor(ts.ID()))
+	// The run budget clamps this round's turns and gates its tool calls; the
+	// provider guard fails closed once lifetime spend passed the hard ceiling.
+	opts.MaxTurns = p.turnCap(ctx)
+	opts.Hooks = wrapPlannerBudgetHooks(opts.Hooks, budgetRound)
+	if budgetRound.Meter != nil {
+		opts.Provider = &budgetGuardProvider{Provider: p.prov, meter: budgetRound.Meter}
+	}
 	if p.tx != nil { // persist raw LLM conversation; one accumulating file per task's planner
 		opts.Transcript = p.tx
 		opts.SessionID = fmt.Sprintf("exp%d-planner", ts.ID())
