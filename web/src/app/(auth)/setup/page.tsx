@@ -58,89 +58,86 @@ export default function SetupPage() {
     }
   }
 
-  if (checking) return null;
+  if (checking) {
+    return (
+      <div role="status" className="flex items-center justify-center py-12 text-muted-foreground text-sm">
+        Checking setup state…
+      </div>
+    );
+  }
 
   return (
-    <div className="flex h-dvh">
-      {/* Left panel */}
-      <div className="hidden flex-col items-center justify-center bg-[var(--panel-ink)] lg:flex lg:w-[38%]">
-        <div className="flex flex-col items-center gap-6">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/logo.png" alt="Red" width={32} height={32} className="size-8 brightness-0 invert" />
-          <div className="flex flex-col items-center gap-1.5">
-            <span className="font-medium text-[var(--panel-ink-foreground)] text-lg tracking-tight">Red</span>
-            <span className="text-[var(--panel-ink-foreground)]/55 text-xs">Security testing workspace</span>
-          </div>
-        </div>
+    <div className="space-y-6">
+      <div className="space-y-1.5">
+        <h1 className="font-heading font-medium text-[30px] leading-[1.15] tracking-[-0.01em]">
+          {unavailable ? "Cannot confirm initialization state" : "Set initial password"}
+        </h1>
+        <p className="text-muted-foreground text-sm">
+          {unavailable
+            ? "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed — restore the service and try again."
+            : "First time using Red? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)"}
+        </p>
       </div>
-
-      {/* Right panel */}
-      <div className="flex w-full items-center justify-center bg-background px-6 py-12 lg:w-[62%]">
-        <div className="w-full max-w-sm space-y-8">
-          <div className="space-y-1.5">
-            <h1 className="font-medium text-xl tracking-tight">
-              {unavailable ? "Cannot confirm initialization state" : "Set initial password"}
-            </h1>
-            <p className="text-[13px] text-muted-foreground">
-              {unavailable
-                ? "The backend or database is temporarily unavailable. To avoid overwriting a password already set on this instance, setup is temporarily closed — restore the service and try again."
-                : "First time using Red? Enter the setup token from the server log, then set a login password for the account (at least 12 characters)"}
+      {unavailable ? (
+        <div className="space-y-4">
+          {error && (
+            <p role="alert" className="rounded-2xl bg-accent px-4 py-3 text-accent-foreground text-sm">
+              {error}
             </p>
-          </div>
-          {unavailable ? (
-            <div className="space-y-4">
-              {error && <p className="text-[13px] text-destructive">{error}</p>}
-              <Button type="button" className="h-10 w-full" onClick={() => window.location.reload()}>
-                Retry
-              </Button>
-            </div>
-          ) : (
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <Label htmlFor="setup-token">Setup token</Label>
-                <Input
-                  id="setup-token"
-                  value={setupToken}
-                  onChange={(e) => setSetupToken(e.target.value)}
-                  placeholder="Printed in the server log at startup"
-                  autoFocus
-                  autoComplete="off"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="password">New password</Label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="At least 12 characters"
-                  autoComplete="new-password"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="confirm">Confirm password</Label>
-                <Input
-                  id="confirm"
-                  type="password"
-                  value={confirm}
-                  onChange={(e) => setConfirm(e.target.value)}
-                  placeholder="Enter the password again"
-                  autoComplete="new-password"
-                />
-              </div>
-              {error && <p className="text-[13px] text-destructive">{error}</p>}
-              <Button
-                type="submit"
-                className="h-10 w-full"
-                disabled={loading || !setupToken.trim() || !password || !confirm}
-              >
-                {loading ? "Saving..." : "Set password and sign in"}
-              </Button>
-            </form>
           )}
+          <Button type="button" className="h-10 w-full" onClick={() => window.location.reload()}>
+            Retry
+          </Button>
         </div>
-      </div>
+      ) : (
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="space-y-2">
+            <Label htmlFor="setup-token">Setup token</Label>
+            <Input
+              id="setup-token"
+              value={setupToken}
+              onChange={(e) => setSetupToken(e.target.value)}
+              placeholder="Printed in the server log at startup"
+              autoFocus
+              autoComplete="off"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="password">New password</Label>
+            <Input
+              id="password"
+              type="password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="At least 12 characters"
+              autoComplete="new-password"
+            />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="confirm">Confirm password</Label>
+            <Input
+              id="confirm"
+              type="password"
+              value={confirm}
+              onChange={(e) => setConfirm(e.target.value)}
+              placeholder="Enter the password again"
+              autoComplete="new-password"
+            />
+          </div>
+          {error && (
+            <p role="alert" className="rounded-2xl bg-accent px-4 py-3 text-accent-foreground text-sm">
+              {error}
+            </p>
+          )}
+          <Button
+            type="submit"
+            className="h-10 w-full"
+            disabled={loading || !setupToken.trim() || !password || !confirm}
+          >
+            {loading ? "Saving..." : "Set password and sign in"}
+          </Button>
+        </form>
+      )}
     </div>
   );
 }
