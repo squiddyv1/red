@@ -53,11 +53,12 @@ import { cn } from "@/lib/utils";
 
 function fmtTime(ts?: string) {
   if (!ts) return "Never called";
-  return new Date(ts).toLocaleString("zh-CN", {
+  return new Date(ts).toLocaleString("en-US", {
     month: "2-digit",
     day: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    hour12: false,
   });
 }
 
