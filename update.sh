@@ -11,6 +11,7 @@ ok(){   printf '\033[32m[+]\033[0m %s\n' "$*"; }
 warn(){ printf '\033[33m[!]\033[0m %s\n' "$*"; }
 die(){  printf '\033[31m[x]\033[0m %s\n' "$*" >&2; exit 1; }
 ask(){  local p="$1" d="${2:-}" a; read -rp "$p${d:+ [$d]}: " a; echo "${a:-$d}"; }
+rand(){ head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24; }
 
 # ── Optional: sync the repo to the latest code (compose/scripts/local build sources all update through it) ───────
 sync_repo(){
@@ -30,24 +31,66 @@ RECOVER
   fi
 }
 
+# ensure_docker_engine refuses a container engine the sandbox cannot use, before
+# the images are rebuilt. Rootless Podman answers the Docker CLI through its
+# compat socket, but artex-runner mounts /var/run/docker.sock inside its
+# container, so the update would end with an unhealthy runner after a full build.
+ensure_docker_engine(){
+  local info
+  if ! info="$(docker info 2>&1)"; then
+    warn "the Docker engine is not reachable:"
+    printf '%s\n' "$info" | sed 's/^/      /' >&2
+    die "start Docker (or add your user to the docker group and log in again), then rerun this script"
+  fi
+  case "${DOCKER_HOST:-}" in
+    *podman*)
+      die "rootless Podman is not supported by the sandbox: artex-runner mounts /var/run/docker.sock, while Podman exposes its socket under XDG_RUNTIME_DIR. Use Docker Engine (docker-ce or Docker Desktop)" ;;
+  esac
+  if docker version 2>/dev/null | grep -qi podman; then
+    die "rootless Podman is not supported by the sandbox: artex-runner mounts /var/run/docker.sock, while Podman exposes its socket under XDG_RUNTIME_DIR. Use Docker Engine (docker-ce or Docker Desktop)"
+  fi
+  if [ -n "${DOCKER_HOST:-}" ] && [ ! -S /var/run/docker.sock ]; then
+    die "the sandbox runner needs /var/run/docker.sock but it is missing, and DOCKER_HOST is set to ${DOCKER_HOST}. Run Docker with its default socket, or make it available at /var/run/docker.sock"
+  fi
+}
+
+# ensure_runner_token fills ARTEX_RUNNER_TOKEN in .env once. An existing .env
+# from before the sandbox gets one before the upgrade; compose refuses to start
+# without it.
+ensure_runner_token(){
+  [ -f .env ] || return 0
+  grep -q '^ARTEX_RUNNER_TOKEN=.' .env && return 0
+  if grep -q '^ARTEX_RUNNER_TOKEN=' .env; then
+    sed -i.bak "s|^ARTEX_RUNNER_TOKEN=.*|ARTEX_RUNNER_TOKEN=$(rand)|" .env
+    rm -f .env.bak
+  else
+    printf '\nARTEX_RUNNER_TOKEN=%s\n' "$(rand)" >> .env
+  fi
+  ok "ARTEX_RUNNER_TOKEN generated"
+}
+
 # ── (1) Docker update ───────────────────────────────
 update_docker(){
   command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 \
     || die "docker / docker compose not detected; install and deploy with ./install.sh first"
   [ -f .env ] || die ".env not found; run ./install.sh first to complete the initial deployment"
+  ensure_docker_engine
+  ensure_runner_token
 
-  # Touch only artex: postgres is pinned to 16-alpine and does not need upgrading along
-  # (pulling it wastes bandwidth, and a major version bump risks compatibility). artex
-  # declares depends_on postgres, so an up with the service name starts pg if needed and leaves a running one untouched.
-  info "Building the image from this checkout (artex only)…"
-  docker compose build artex
-  info "Recreating artex (schema migrates automatically on restart)…"
+  # Touch only artex and artex-runner: postgres is pinned to 16-alpine and does not
+  # need upgrading along (pulling it wastes bandwidth, and a major version bump risks
+  # compatibility). The worker and proxy images are built locally because the runner
+  # creates one container of each per task.
+  info "Building the panel and the sandbox images from this checkout…"
+  docker compose build artex artex-runner
+  docker compose --profile build-only build artex-worker artex-egress-proxy
+  info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
   docker compose up -d artex
   ok "Update complete → http://localhost:8787"
   info "Agent isolation is on by default: agent shells, custom tools and stdio MCP"
-  info "servers run as uid 10001. The server tightens keys/ to 0700 itself; data/ and"
-  info "skills/ must be traversable by uid 10001 and not writable by it (root-owned"
-  info "0755 is correct). No chown of the bind mounts is needed."
+  info "servers run in a disposable per-task worker container (ARTEX_SANDBOX=required)."
+  info "The panel tightens keys/ to 0700 itself; data/ and skills/ must be traversable"
+  info "by uid 10001 and not writable by it (root-owned 0755 is correct)."
   info "View logs: docker compose logs -f artex"
   info "Clean up old images (optional): docker image prune -f"
 }
