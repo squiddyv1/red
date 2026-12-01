@@ -125,9 +125,13 @@ func (s *Server) applyLLM(cfg agent.Config) error {
 	var prov llm.Provider
 	// A persisted active profile must use the same cached provider as task chains
 	// and Agent bindings, otherwise each path owns a separate rate limiter.
+	// profileID is that row's id, and only when cfg really came from it: an
+	// environment config is not any profile, so it must not update one's breaker.
+	var profileID int64
 	if active, _ := s.m.pg.ActiveProfile(); active != nil {
 		if activeCfg, ok := s.loadProfileConfig(active.ID); ok && activeCfg == cfg {
 			prov, _, _ = s.providerForProfile(active.ID)
+			profileID = active.ID
 		}
 	}
 	if prov == nil {
@@ -174,6 +178,7 @@ func (s *Server) applyLLM(cfg agent.Config) error {
 	s.chatAgent.SetNoaEnabled(s.m.NoaCompactionEnabled) // experimental: noa context compaction (read per run)
 	s.llmProv = prov
 	s.llmCfg = cfg
+	s.llmProfileID = profileID
 	s.llmOn = true
 	s.cfgMu.Unlock()
 	s.invalidateTaskAgents()

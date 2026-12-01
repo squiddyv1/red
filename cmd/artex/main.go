@@ -120,10 +120,15 @@ func run() int {
 		log.Printf("[config] trusted proxies: %v", trusted)
 	}
 	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted))
+	// ReadTimeout bounds how long the request headers and body may take to
+	// arrive. It does not limit how long a handler runs, so the event streams
+	// stay open. WriteTimeout is left unset: a write deadline would cut them.
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
 	}
 
 	go func() {
@@ -140,6 +145,10 @@ func run() int {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	// The health writer flushes on ctx cancellation. Wait for it before the
+	// deferred manager close, so the last cooling-off window is not written at a
+	// closed database.
+	srv.FlushLLMHealth()
 	return 0
 }
 

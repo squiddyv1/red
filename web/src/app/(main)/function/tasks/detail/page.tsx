@@ -217,6 +217,7 @@ function TaskDetailInner() {
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [archiving, setArchiving] = React.useState(false);
+  const [resumingPlanning, setResumingPlanning] = React.useState(false);
 
   React.useEffect(() => {
     api
@@ -291,6 +292,22 @@ function TaskDetailInner() {
     }
   }
 
+  // resume_planning clears the planner recovery state of a running task; the
+  // server turns it into the full resume for a paused one.
+  async function resumePlanning() {
+    setResumingPlanning(true);
+    try {
+      await api.controlTask(id, "resume_planning");
+      setPaused(false);
+      toast.success("Exploration resumed");
+      load();
+    } catch (e) {
+      toast.error("Operation failed: " + (e as Error).message);
+    } finally {
+      setResumingPlanning(false);
+    }
+  }
+
   async function archiveTask() {
     if (!task || archiving) return;
     setArchiving(true);
@@ -333,6 +350,11 @@ function TaskDetailInner() {
     archiveDisabledReason = `The task is directly inherited by unarchived task #${task.archive_blocked_by_task_id}; archive the dependent task first`;
   }
   const engineMode = paused ? "paused" : (task.engine_mode ?? "idle");
+  // Planner recovery states worth an operator's eye; a terminal task no longer plans.
+  const planning =
+    !terminal && task.planning && ["stalled", "retrying", "needs_attention"].includes(task.planning.state)
+      ? task.planning
+      : null;
   let controlVariant: "default" | "secondary" | "outline" = "outline";
   let controlIcon = <PauseIcon data-icon="inline-start" />;
   let controlLabel = "Pause";
@@ -383,6 +405,34 @@ function TaskDetailInner() {
               <>
                 <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
                 <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+                {planning && (
+                  <>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="inline-flex">
+                          <StatusBadge domain="planning" value={planning.state} dot />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-sm break-words">{planning.reason}</TooltipContent>
+                    </Tooltip>
+                    {/* A paused task has the normal resume in the control button. */}
+                    {!paused && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void resumePlanning()}
+                        disabled={resumingPlanning}
+                      >
+                        {resumingPlanning ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <PlayIcon data-icon="inline-start" />
+                        )}
+                        Resume planning
+                      </Button>
+                    )}
+                  </>
+                )}
                 {canArchive ? (
                   <AlertDialog>
                     <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>

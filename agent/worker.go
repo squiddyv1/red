@@ -345,6 +345,10 @@ func renderWorkerGraphOverview(data map[string]any, env dataEnvelope) string {
 	// worker view. data is a fresh map dedicated to this worker, so deleting the key
 	// doesn't affect the planner.
 	delete(data, "coverage")
+	// Continuation candidates belong to planning; a worker receives the evidence
+	// directly referenced by its own intent below, independently of graph windows.
+	delete(data, "planning_continuations")
+	delete(data, "planning_continuations_error")
 	sections := renderOverviewSections(data, env)
 	if sections == "" {
 		return "" // fall back silently: the worker just won't have the global context
@@ -419,7 +423,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// The run-wide intent is not the current tool action. Do not forward it or
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
-	overview := renderWorkerGraphOverview(tsx.graphOverviewData(), newDataEnvelope())
+	overview := renderWorkerGraphOverview(tsx.graphOverviewDataFor(ctx, false), newDataEnvelope())
 	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir) + frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution

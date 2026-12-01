@@ -43,7 +43,11 @@ func (s *ExplorationStore) AddIntent(payload map[string]any, priority int, ancho
 	if origin == "" {
 		origin = "planner"
 	}
-	return s.AddNode("intent", payload, priority, "open", origin, anchors)
+	normalized, err := normalizeIntentSchedule(payload)
+	if err != nil {
+		return 0, err
+	}
+	return s.AddNode("intent", normalized, priority, "open", origin, anchors)
 }
 
 // AddGoal writes a goal node (state open).

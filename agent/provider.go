@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log"
 	"net/http"
 	"net/url"
@@ -29,6 +30,7 @@ import (
 	"github.com/Autumn-27/norma/compaction"
 	"github.com/Autumn-27/norma/llm"
 	acperm "github.com/Autumn-27/norma/permission"
+	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
 )
 
@@ -46,8 +48,10 @@ type Config struct {
 	// using the provider (0 = that window unlimited).
 	RatePerSecond float64
 	RatePerMinute float64
-	// ContextWindowK is the model's context window in K tokens (user-configured),
-	// used to size compaction thresholds. 0 = default; see CompactionWindow.
+	// ContextWindowK is the model's context window in K tokens (user-configured).
+	// CompactionWindow applies a 32K floor for compaction math; ContextWindowTokens
+	// does not, so routing and side-question budgets see the real window.
+	// 0 = default; see CompactionWindow.
 	ContextWindowK int
 	// ThinkingType independently controls the thinking "on/off" field (thinking.type):
 	//   "" = don't send (default, compatible with models that don't support the field);
@@ -194,6 +198,22 @@ func (c Config) CompactionWindow() int {
 	}
 	if k < minWindowK {
 		k = minWindowK
+	}
+	if k > maxWindowK {
+		k = maxWindowK
+	}
+	return k * 1000
+}
+
+// ContextWindowTokens returns the model's actual configured context window in
+// tokens (0/unset → 200K, capped at 1M) WITHOUT the 32K compaction floor.
+// Failover pre-filtering and side-question budgets use this: with the floor, an
+// 8K/16K profile looked like 32K, accepted an oversize request, 400'd, and never
+// failed over (shouldFailover ignores 400s).
+func (c Config) ContextWindowTokens() int {
+	k := c.ContextWindowK
+	if k <= 0 {
+		k = defaultWindowK
 	}
 	if k > maxWindowK {
 		k = maxWindowK
@@ -667,6 +687,7 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 	// effects.
 	ctx = transcript.WithSessionID(ctx, "conntest-"+transcript.NewSessionID())
 	start := time.Now()
+	probe := &connTestProvider{inner: prov}
 	// MaxTokens must be generous: reasoning models (e.g. deepseek-v4-pro) emit a long
 	// stretch of thinking before answering (measured ~2900 tokens even for a one-word
 	// "ping"). Given only 32, the model stays stuck "thinking" until it hits the
@@ -676,16 +697,29 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 	// EscalateMaxTokens stays false: don't raise the cap and retry on truncation, to
 	// avoid burning tokens in a resume loop.
 	reply, err := agentcore.Run(ctx, agentcore.Options{
-		Provider:       prov,
-		SystemPrompt:   []string{"You are a connection test. Just output the two characters OK — no thinking, no explanation, nothing else."},
-		PermissionMode: acperm.ModeBypass,
-		MaxTurns:       1,
-		MaxTokens:      8192,
-		NonStreaming:   !c.Stream, // use this profile's real send/receive mode for the connection test
+		Provider:     probe,
+		SystemPrompt: []string{"You are a connection test. Just output the two characters OK — no thinking, no explanation, nothing else."},
+		// A bare chat request: no host tools, and no SDK background-task tools
+		// (TaskOutput/TaskStop/TaskList/Monitor). Given those, some models answer
+		// the test with a call to one of them instead of OK, and a local reasoning
+		// model can spend the whole 30s budget deliberating (#526).
+		Tools:                  []actool.CoreTool{}, // not nil: nil means the SDK's default file/shell tool set
+		DisableBackgroundTasks: true,
+		PermissionMode:         acperm.ModeBypass,
+		MaxTurns:               1,
+		MaxTokens:              8192,
+		NonStreaming:           !c.Stream, // use this profile's real send/receive mode for the connection test
 	}, "ping")
 	lat := time.Since(start)
 	if err != nil {
 		return lat, "", err
+	}
+	// A tool-call reply is not a working conversation reply for this probe: the
+	// test asked for plain text with no tools, so a tool call (or a
+	// tool_calls/tool_use stop reason) must not be reported as Connected even
+	// when text accompanied it (#526).
+	if probe.sawToolCall || isToolCallStopReason(probe.stopReason) {
+		return lat, "", fmt.Errorf("the model returned a tool call instead of a text reply (finish_reason=%q)", probe.stopReason)
 	}
 	// err==nil is not enough: requests that go through while the model emits nothing
 	// at all really happen (thinking burned the whole budget, the body got swallowed
@@ -697,4 +731,54 @@ func TestConnection(ctx context.Context, c Config) (time.Duration, string, error
 		return lat, "", fmt.Errorf("the model returned no content (the request went through, but no text was returned)")
 	}
 	return lat, reply, nil
+}
+
+// connTestProvider observes the raw provider response during TestConnection so a
+// tool-call reply or a tool_calls/tool_use stop reason is rejected (#526).
+type connTestProvider struct {
+	inner       llm.Provider
+	sawToolCall bool
+	stopReason  string
+}
+
+func (p *connTestProvider) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[llm.StreamEvent, error] {
+	return func(yield func(llm.StreamEvent, error) bool) {
+		for ev, err := range p.inner.Stream(ctx, req) {
+			if err == nil {
+				if ev.Type == llm.SEToolUseStart {
+					p.sawToolCall = true
+				}
+				if ev.StopReason != "" {
+					p.stopReason = ev.StopReason
+				}
+			}
+			if !yield(ev, err) {
+				return
+			}
+		}
+	}
+}
+
+func (p *connTestProvider) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Message, string, llm.Usage, error) {
+	msg, stopReason, usage, err := p.inner.Complete(ctx, req)
+	if err == nil {
+		if len(msg.ToolUses()) > 0 {
+			p.sawToolCall = true
+		}
+		if stopReason != "" {
+			p.stopReason = stopReason
+		}
+	}
+	return msg, stopReason, usage, err
+}
+
+// isToolCallStopReason reports whether a provider stop/finish reason describes a
+// tool call rather than a text answer.
+func isToolCallStopReason(stopReason string) bool {
+	switch strings.ToLower(strings.TrimSpace(stopReason)) {
+	case "tool_use", "tool_calls":
+		return true
+	default:
+		return false
+	}
 }

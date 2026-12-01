@@ -419,10 +419,15 @@ func jsonStrSlice(raw json.RawMessage) []string {
 	return out
 }
 
+// jsonStrMap decodes MCP env JSON. It always returns a writable map: JSON null
+// unmarshals into a nil map, and syncBrowserMCPProxy assigns into it.
 func jsonStrMap(raw json.RawMessage) map[string]string {
 	out := map[string]string{}
-	if len(raw) > 0 {
-		_ = json.Unmarshal(raw, &out)
+	if len(raw) == 0 {
+		return out
+	}
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return map[string]string{}
 	}
 	return out
 }

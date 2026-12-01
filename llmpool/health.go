@@ -10,6 +10,8 @@
 package llmpool
 
 import (
+	"context"
+	"errors"
 	"sync"
 	"time"
 )
@@ -46,7 +48,10 @@ type Registry struct {
 	m  map[int64]*State
 
 	// persist / forget mirror state to the DB so a cooling-off window survives a
-	// restart. Both may be nil (no DB); both are called off the hot path.
+	// restart. Both may be nil (no DB). Both run while r.mu is held, so a later
+	// change to the same profile cannot enqueue ahead of this one. They must not
+	// call back into the registry or wait on database I/O — the caller is expected
+	// to hand the state to its own queue.
 	persist func(id int64, st State)
 	forget  func(id int64)
 
@@ -118,16 +123,14 @@ func (r *Registry) IsOpen(id int64) bool { return r.Get(id).Open() }
 // recovers is fully trusted again (and drops the persisted row).
 func (r *Registry) Pass(id int64) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	st := r.m[id]
 	if st == nil || (st.Fails == 0 && st.Trips == 0 && st.OpenUntil.IsZero()) {
-		r.mu.Unlock()
 		return // already clean — nothing to write
 	}
 	delete(r.m, id)
-	forget := r.forget
-	r.mu.Unlock()
-	if forget != nil {
-		forget(id)
+	if r.forget != nil {
+		r.forget(id)
 	}
 }
 
@@ -137,6 +140,7 @@ func (r *Registry) Pass(id int64) {
 // true when this call is what opened the breaker, so the caller can log it once.
 func (r *Registry) Trip(id int64, errMsg string, hard bool) (tripped bool) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	st := r.m[id]
 	if st == nil {
 		st = &State{}
@@ -152,23 +156,63 @@ func (r *Registry) Trip(id int64, errMsg string, hard bool) (tripped bool) {
 		st.Fails = 0 // counted into this trip; start fresh for the half-open probe
 		tripped = true
 	}
-	snap := *st
-	persist := r.persist
-	r.mu.Unlock()
-	if persist != nil {
-		persist(id, snap)
+	if r.persist != nil {
+		r.persist(id, *st)
 	}
 	return tripped
+}
+
+// RecordCall applies the failover health policy to one provider call. The Pool
+// calls it for every member attempt, and a caller that runs a provider directly
+// (a task selection that bypasses the Pool) calls it too, so a profile's state
+// does not depend on which path the request took.
+//
+// stream tells a streaming call from an atomic one; committed says whether any
+// event already reached the caller (streaming only). The rules are the ones the
+// Pool applies:
+//
+//   - a completed call (err == nil) clears the state with Pass;
+//   - a deterministic failure that does not trigger failover (a 4xx the provider
+//     would repeat everywhere) clears the state on both transports, so a profile
+//     is not blamed for a malformed request — our fork's fix for the old
+//     Stream/Complete asymmetry (ticket 31);
+//   - a cancelled or timed-out call is ignored: it says nothing about the profile;
+//   - a failover-eligible stream failure trips only before the first event: after
+//     that the caller already has output and the state is left alone;
+//   - a failover-eligible atomic failure trips.
+//
+// id 0 is a no-op (no profile to key, e.g. an environment-only configuration). It
+// returns whether this call opened the breaker, and the shortened error stored
+// with it.
+func (r *Registry) RecordCall(ctx context.Context, id int64, stream, committed bool, err error) (tripped bool, errMsg string) {
+	if id == 0 {
+		return false, ""
+	}
+	if err == nil {
+		r.Pass(id)
+		return false, ""
+	}
+	if !shouldFailover(ctx, err) {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, "" // the caller stopped it; not a health signal
+		}
+		r.Pass(id)
+		return false, ""
+	}
+	if stream && committed {
+		return false, ""
+	}
+	msg := trimErr(err)
+	return r.Trip(id, msg, isHardFailure(err)), msg
 }
 
 // Reset clears one profile's state — the UI's "Recover now" action.
 func (r *Registry) Reset(id int64) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	delete(r.m, id)
-	forget := r.forget
-	r.mu.Unlock()
-	if forget != nil {
-		forget(id)
+	if r.forget != nil {
+		r.forget(id)
 	}
 }
 

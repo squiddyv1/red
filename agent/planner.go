@@ -3,8 +3,10 @@ package agent
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
@@ -20,6 +22,9 @@ import (
 // assets, judges whether the task goal is met, and emits 0..N exploration intents
 // into the frontier. It is the sole intent generator.
 type Planner struct {
+	runTimeout        time.Duration // own wall-clock budget per round (0 = unlimited)
+	settlementGrace   time.Duration // extra time for the wrap-up after runTimeout (0 = 2 min)
+	planBlocked       func() bool   // engine budget gate: true = no new round/retry may start
 	findingRecorder   FindingRecorder
 	prov              llm.Provider
 	model             string
@@ -56,6 +61,17 @@ func NewPlanner(prov llm.Provider, model, workDir string, tx *transcript.Store, 
 }
 
 func (p *Planner) SetCompactionWindowResolver(fn func() int) { p.windowFn = fn }
+
+// SetRunTimeout bounds one planning round's own wall-clock budget (0 = no own
+// budget, today's behavior). The wrapper gives the round runTimeout plus a
+// settlement grace before the context is cancelled, so a stuck round is
+// recoverable rather than unbounded.
+func (p *Planner) SetRunTimeout(run time.Duration) { p.runTimeout = run }
+
+// SetBudgetGate wires the engine's planner-round budget gate (run budgets, see
+// budget.go). It reports true when another planner round may not start; the
+// immediate empty-round retry then stops and the persisted state holds it.
+func (p *Planner) SetBudgetGate(fn func() bool) { p.planBlocked = fn }
 
 // SetCompactor wires the cold-node compactor (cold-digest §7). Called each
 // planner wake-up to advance the round counter, maintain cold stamps, and
@@ -256,6 +272,9 @@ func renderTriggers(evs []TriggerEvent, env dataEnvelope, look triggerLookup) st
 			b.WriteString(fmt.Sprintf("\n- The human deleted this goal: %s — the goal has been removed; re-judge the remaining goals/directions accordingly (no need to dispatch intents for it anymore).", ev.Detail))
 		case "goal_edited":
 			b.WriteString(fmt.Sprintf("\n- The human edited a goal, from \"%s\" to \"%s\" — please adjust exploration directions to the new goal (stop dispatching the old directions if they no longer apply).", ev.OldGoal, ev.NewGoal))
+		case "planning_recovery":
+			b.WriteString("\nThe previous round left no executable work. Dispatch useful authorized work or report a validated wait.\n")
+			b.WriteString(env.wrap("planning_recovery", ev.Detail))
 		case "finding":
 			b.WriteString(fmt.Sprintf("\n- The worker of intent #%d reported a finding:\n%s\n%s", ev.IntentID,
 				env.wrap("intent_summary", look.intentSummary(ev.IntentID)), env.wrap("finding", ev.Detail)))
@@ -369,8 +388,8 @@ const plannerDefaultTmpl = `You are the "planner" of a network-security platform
 Task goal: {{.Goal}}
 
 **How many intents should this round produce (think this through first)**:
-- **Hard floor (top priority)**: as long as [the goal is unmet] AND [there are currently no open or running intents] (frontier_open=0 and running_intents is empty), this round [must] produce at least one intent advancing toward the goal — with no running work to wait for and no queued direction, producing 0 intents = the task stalls; even if every known direction appears only in recent_done, open a new one or re-dispatch one per the done/exhausted/blocked judgment below.
-- Beyond the hard floor, **producing 0 intents is a normal outcome, but it needs a legitimate reason** (not "fewer is safer" as a default): ①**Already covered** — every direction you can think of is already handled by intents still open/running (re-emitting an existing intent in different wording is a serious error); ②**Waiting on a dependency** — the next step depends on the output of currently running work that isn't out yet (dispatching now would leave the downstream spinning without its prerequisite; wait for the next wake after the graph updates).
+- **Round acceptance**: when the goal is unmet and no ready/running work exists, dispatch useful authorized work or call report_planning_wait with real prerequisite IDs. Never duplicate paused/scheduled work or mark an unmet goal complete.
+- Beyond this acceptance check, **producing 0 intents is a normal outcome, but it needs a legitimate reason** (not "fewer is safer" as a default): ①**Already covered** — every direction you can think of is already handled by intents still open/running (re-emitting an existing intent in different wording is a serious error); ②**Waiting on a dependency** — the next step depends on the output of currently running work that isn't out yet (dispatching now would leave the downstream spinning without its prerequisite; wait for the next wake after the graph updates).
 - Conversely: when there IS a genuinely [uncovered, and not dependent on running work] new direction, or the goal is unmet and untested surfaces remain in scope, dispatch it.
 
 **Decision flow for each wake**:
@@ -413,7 +432,7 @@ No duplicates, no padding; but when the goal is unmet and there are uncovered, d
 // the planner's own todos, and last the code-owned goal anchor, so the operator's
 // goal is the final thing read after all the data.
 func plannerRoundInput(lead, situational, todos, goal, constraints string) string {
-	return lead + situational + "\n\nJudge the goals from the situation above and use prove_goal for every goal the evidence truly satisfies. Apply the hard floor from the planning rules: with the goal unmet and no open/running intent, this round must produce at least one advancing intent." +
+	return lead + situational + "\n\nJudge the goals from the situation above and use prove_goal for every goal the evidence truly satisfies. Round acceptance: when the goal remains unmet and the queue is empty, dispatch useful work or register a validated prerequisite wait." +
 		todos + plannerGoalAnchor(goal, constraints)
 }
 
@@ -440,27 +459,25 @@ func plannerSystem(goal, dataDir, workDir string) string {
 	return body + untrustedDataRules + artifactSpec(workDir)
 }
 
-// Plan runs one planning round. emit, if non-nil, receives the planner's execution
-// steps (so users can see how it reads the situation and judges goals — the
-// planner is the intent generator and was previously a black box). Returns whether
-// the planner judged the goal met.
-// triggers carries the concrete change(s) that fired this round — worker(s) done
-// and/or finding(s) reported (may be several — the engine debounces a burst; empty
-// for time/heartbeat wakes). They are spelled out at the top of the prompt so the
-// planner looks first at the actual change (which intent, its output/finding).
-func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, hooks harness.HookRunner, emit func(db.Activity)) (met bool, reason string, err error) {
+// planOnce runs one raw planning round. Plan wraps it with empty-round
+// recovery; emit, if non-nil, receives the planner's execution steps. Returns
+// whether the planner judged the goal met. triggers carries the concrete
+// change(s) that fired this round — worker(s) done and/or finding(s) reported
+// (may be several — the engine debounces a burst; empty for time/heartbeat wakes).
+func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore, ts *db.ExplorationStore, goal string, triggers []TriggerEvent, hooks harness.HookRunner, emit func(db.Activity)) (met bool, reason string, err error) {
 	// Run budget (off by default, see budget.go): the round meter rides on ctx.
 	// Fold this round into the task's per-round estimate when it ends (normal
 	// rounds only; the forced wrap-up never skews the estimate).
 	budgetRound := budgetRoundFrom(ctx)
-	if budgetRound.Meter != nil {
-		defer budgetRound.Meter.Finish()
+	if ts == nil {
+		msg := fmt.Sprintf("task %d: refusing to plan on empty context (exploration store is nil)", taskID)
+		log.Printf("[planner] %s", msg)
+		return false, "", fmt.Errorf("%s", msg)
 	}
-	// cold-digest §2.3/§7: advance this task's planner-round counter, maintain the
-	// cold_since_round stamps, and (if a threshold is hit) kick off background
-	// compaction. Synchronous part is cheap (a few queries); the LLM compaction
-	// runs in a detached goroutine so it never adds latency to this round.
-	p.compactor.OnPlannerRound(ctx, ts)
+	before, err := ts.PlanningSnapshot(ctx)
+	if err != nil {
+		return false, "", err
+	}
 	tsx := NewToolSet(ts, "planner")
 	tsx.SetFindingRecorder(p.findingRecorder)
 	if as != nil {
@@ -487,7 +504,7 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 	// risk). situational is spliced into input below.
 	// One envelope (one fresh nonce) per user message (#124, F3).
 	env := newDataEnvelope()
-	situational := plannerSituational(triggers, storeTriggerLookup(ts), tsx.graphOverviewData(), env)
+	situational := plannerSituational(triggers, storeTriggerLookup(ts), tsx.graphOverviewDataFor(ctx, true), env)
 	// Task-level deadline / endgame mode (injected via ctx, see taskclock.go). On the
 	// endgame round, the task-timeout planner wrap-up prompt is spliced into this
 	// round's user input (along with situational) as [this round's operating
@@ -509,10 +526,10 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		sysBody += constraints // inject the operation constraints (if any) into the system prompt, bounding exploration
 	}
 	system, boundary := deferredSystem(sysBody, def)
-	// The planner has no wall-clock budget of its own; when a deadline exists, clamp
-	// MaxDuration to the remainder so a running planning round enters wrap-up when the
-	// task hits its deadline (timeout → task-timeout prompt; turns → per-run prompt).
-	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, 0)
+	// Run budget (off by default): the planner round is bounded by its own
+	// run_seconds when configured, clamped by the task deadline; the forced
+	// wrap-up reports the matching prompt.
+	maxDur, clamped := clampMaxDuration(tc.DeadlineUnix, p.runTimeout)
 	settle := wrapupSettlement("planner", nil)
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("planner", nil, clamped)
@@ -525,8 +542,11 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		opts.Hooks = hooks
 	}
 	opts.Hooks = wrapPlannerBudgetHooks(opts.Hooks, budgetRound)
+	observedProvider := &planningProvider{Provider: p.prov}
 	if budgetRound.Meter != nil {
-		opts.Provider = &budgetGuardProvider{Provider: p.prov, meter: budgetRound.Meter}
+		opts.Provider = &budgetGuardProvider{Provider: observedProvider, meter: budgetRound.Meter}
+	} else {
+		opts.Provider = observedProvider
 	}
 	if p.tx != nil { // persist raw LLM conversation; one accumulating file per task's planner
 		opts.Transcript = p.tx
@@ -550,21 +570,35 @@ func (p *Planner) Plan(ctx context.Context, taskID int64, as *db.AssetStore, ts 
 		// intent at all → exploration has stalled (no worker running, no queued
 		// direction). Tell the planner explicitly and force it to add new directions
 		// this round, rather than spinning a round after only reviewing running intents.
-		if active, err := ts.HasActiveIntent(); err == nil && !active {
-			lead = "This round is a **scheduled patrol (heartbeat)** wake-up, and there are currently **no open or running intents at all** — no worker is running and no direction is queued; exploration has stalled. You **must** produce one or more new intents this round that advance toward the goal and **don't duplicate** existing ones (producing 0 intents is not allowed); first judge from the situation below whether the goal is met, and if not, add directions immediately:"
+		if active, err := ts.HasRunnableOrRunningIntent(); err == nil && !active {
+			lead = "This round is a **scheduled patrol (heartbeat)** wake-up, and there are currently **no open or running intents at all** — no worker is running and no direction is queued; exploration has stalled. Dispatch useful non-duplicate authorized work or call report_planning_wait with real prerequisites; prove_goal is reserved for goals actually met:"
 		}
 	}
 	input := plannerRoundInput(lead, situational, renderPlannerTodos(opts.Todos.List(), env), goal, constraints)
+	// The large-graph planning contract is code-owned and appended after the
+	// editable prompt body, like the goal anchor.
+	input += "\n\n" + planningRoundContract
+	var toolErrors []string
 	// MaxDuration now interrupts an in-flight tool at the wall-clock deadline and
 	// enters wrap-up in place (on the live ctx), so a stuck single round no longer
 	// bypasses wrap-up — no external hard-ctx backstop needed. ctx carries only
 	// pause / kill / shutdown.
-	_, _, err = captureRun(ctx, opts, input,
+	_, terminal, err := captureRun(ctx, opts, input,
 		func(r db.Activity) {
+			if r.Kind == "tool_result" && len(toolErrors) < 4 && (r.IsError || (r.Tool == "add_intent" && strings.Contains(r.Detail, `"errors"`))) {
+				detail := r.Summary
+				if r.Detail != "" {
+					detail = truncOutput(r.Detail, 2000)
+				}
+				toolErrors = append(toolErrors, r.Tool+": "+detail)
+			}
 			if emit != nil {
 				r.Worker = "planner" // planner activity has no intent_id (it generates them)
 				emit(r)
 			}
 		})
+	if err == nil && !tsx.GoalMet && !tc.Final && !budgetRound.WrapUp {
+		err = p.checkPlanningProgress(ctx, ts, tsx, before, terminal, observedProvider.refused.Load(), toolErrors)
+	}
 	return tsx.GoalMet, tsx.Reason, err
 }

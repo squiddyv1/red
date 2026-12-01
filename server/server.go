@@ -69,6 +69,10 @@ type Server struct {
 	llmCfg    agent.Config // current LLM config (key not exposed)
 	llmOn     bool
 	llmProf   string // active LLM profile name (for llmrec tagging)
+	// llmProfileID is the llm_profiles row the global provider was built from
+	// (0 = environment-only configuration), used to key breaker health for the
+	// global path when failover is off and no Pool records it.
+	llmProfileID int64
 
 	// taskChatRuns guards the per-task main-agent run: the chat handler launches
 	// the agent on the server's background ctx (not the request ctx) and returns
@@ -115,6 +119,9 @@ type Server struct {
 	// (saving an unrelated profile, flipping a setting) must not erase what we
 	// learned about which backends are out of credit / rate-limited.
 	llmHealth *llmpool.Registry
+	// llmHealthSync is the writer behind llmHealth's persistence: one ordered,
+	// coalescing queue. Flushed on shutdown before the database closes.
+	llmHealthSync *healthSync
 
 	// Explicit task chains use one task-scoped dynamic provider shared by goals,
 	// planner, workers, and the main agent. Bundles are stable; their runtime reads
@@ -156,12 +163,13 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
+	health, healthSync := newLLMHealthRegistry(ctx, m.pg)
 	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key,
 		taskChatRuns: newChatRuns(), convRuns: newChatRuns(),
 		triggerQ:      map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
 		profChatAgents: map[int64]*agent.ChatAgent{},
-		provByProfile:  map[int64]*provEntry{}, llmHealth: newLLMHealthRegistry(m.pg),
+		provByProfile:  map[int64]*provEntry{}, llmHealth: health, llmHealthSync: healthSync,
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
 	for _, o := range opts {
@@ -391,6 +399,7 @@ func (s *Server) Handler() http.Handler {
 		consoleHeaders(w.Header())
 		webui.ServeHTTP(w, r)
 	})
-	// securityHeaders wraps the whole tree so no route can forget them.
-	return s.securityHeaders(root)
+	// limitRequestBody caps every body before a handler reads it, and
+	// securityHeaders wraps the whole tree so no route can forget the headers.
+	return s.securityHeaders(limitRequestBody(root))
 }

@@ -333,7 +333,10 @@ func (e *Engine) cancelExec(taskID string, cause error) {
 }
 
 // Resume un-pauses a task and nudges a fresh planning round. The next exec under
-// it gets a fresh (uncancelled) context.
+// it gets a fresh (uncancelled) context. It leaves the planner recovery state
+// (planner_progress) alone: automatic resumes (a compensated pause or
+// admission, a queue start) must not clear needs_attention. An operator resume
+// calls ResumePlanning after it.
 func (e *Engine) Resume(t *Task) {
 	// BeginDelete owns the pause barrier once deletion starts. A concurrent
 	// resume must never clear it and let a planner/worker re-enter while cleanup
@@ -347,6 +350,27 @@ func (e *Engine) Resume(t *Task) {
 		return
 	}
 	e.paused.Delete(t.ID)
+	t.Notify()
+}
+
+// ResumePlanning clears the planner recovery state (planner_progress) and
+// nudges a fresh planning round, leaving the pause and admission state alone.
+// Only operator actions call it, after Resume: the resume task control (whose
+// admission resumes the task, or queues it) and resume_planning.
+func (e *Engine) ResumePlanning(t *Task) {
+	if t == nil || e.IsDeleting(t.ID) {
+		return
+	}
+	if t.Store != nil {
+		// A round still running can save its failure after this reset; it
+		// sees the counter change and clears the state again (plannerLoop).
+		t.planResets.Add(1)
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		if err := t.Store.ResetPlanningProgress(ctx); err != nil {
+			log.Printf("[planner] task %s could not clear recovery state on resume: %v", t.ID, err)
+		}
+		cancel()
+	}
 	t.Notify()
 }
 
@@ -648,6 +672,14 @@ func (h steerHooks) Stop(ctx context.Context, messages []llm.Message) (bool, []s
 	if prevent || len(blocking) > 0 || h.nudges == nil || h.limit <= 0 || !isThinkingOnlyTurn(messages) {
 		return prevent, blocking, msg
 	}
+	// A refused turn is empty as well, but there the provider declined the request;
+	// the model did not think and forget to act. A rerun resends the same
+	// conversation and is refused again, so let the run end and be reported as a
+	// refusal (terminalText) instead.
+	if stop := agent.LastStopReason(ctx); agent.IsRefusalStop(stop) {
+		log.Printf("[work %s] provider refused the turn (stop_reason=%s), not injecting an idle-turn rerun", h.label, stop)
+		return prevent, blocking, msg
+	}
 	n := h.nudges.Add(1)
 	if n > int64(h.limit) {
 		log.Printf("[work %s] idle turns (thinking only, no body text, no tools) reached the rerun cap %d, letting it finish", h.label, h.limit)
@@ -809,7 +841,7 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	// worker just started above has claimed it as running first — both count as "work
 	// exists", so skip the first planner round: the worker runs the seed intent directly and NotifyDone/heartbeat wakes the planner when done.
 	// ⚠️ Do not use Frontier (counts only open): a worker claiming (open→running) races with this check and would kick spuriously. After a restart-driven auto-recovery only running intents may remain — skip then too.
-	if has, _ := t.Store.HasActiveIntent(); !has {
+	if has, _ := t.Store.HasRunnableOrRunningIntent(); !has {
 		t.Notify() // kick the first planning round (acted on once LLM is ready)
 	}
 }
@@ -847,7 +879,7 @@ func (e *Engine) quietSkipEdge(t *Task) bool {
 	if last, ok := e.goalFP.Load(t.ID); !ok || last != fp {
 		return false
 	}
-	active, err := t.Store.HasActiveIntent()
+	active, err := t.Store.HasRunnableOrRunningIntent()
 	return err == nil && active
 }
 
@@ -871,6 +903,31 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 	// when the frontier is non-empty) and blocks here gets its first planning round at "task start + interval". Every later wake-up (edge/heartbeat) re-arms it = time since the last planning trigger of any kind.
 	heartbeat := time.NewTimer(interval)
 	defer heartbeat.Stop()
+	// Recovery follows a persisted planner deadline (planner_progress.
+	// next_check_at): a stalled empty round re-checks after 30 s, a provider
+	// failure backs off 30 s / 5 min / 30 min. Edge traffic cannot postpone it.
+	recovery := time.NewTimer(time.Hour)
+	recovery.Stop()
+	defer recovery.Stop()
+	var recoveryC <-chan time.Time
+	armRecovery := func() {
+		recovery.Stop()
+		recoveryC = nil
+		if t.Store == nil || e.IsPaused(t.ID) || e.IsDeleting(t.ID) || isTerminalStatus(t.lifecycleSnapshot().Status) {
+			return
+		}
+		state, err := t.Store.PlanningProgress(ctx)
+		if err != nil || state.NextCheck == nil {
+			return
+		}
+		delay := time.Until(*state.NextCheck)
+		if delay < time.Second {
+			delay = time.Second
+		}
+		resetPlannerTimer(recovery, delay)
+		recoveryC = recovery.C
+	}
+	armRecovery()
 
 	// runRound runs one planning round (with debounce coalescing + the guards). src is only used to tell the trigger source apart in logs.
 	runRound := func(src string) {
@@ -928,6 +985,14 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		if e.budgetStop(ctx, t) {
 			return
 		}
+		allowed, progressErr := t.Store.PlanningAllowed(ctx, time.Now())
+		if progressErr != nil {
+			log.Printf("[planner] task %s cannot validate recovery state: %v", t.ID, progressErr)
+			return
+		}
+		if !allowed {
+			return
+		}
 		// quiet-mode (#79): an edge round is redundant while work is in flight
 		// and the open-goal set is unchanged since the last completed round —
 		// there is no new decision for the plan to make. Drain the triggers so
@@ -958,14 +1023,29 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		// what fired this round (worker done / finding; may be several — debounce
 		// coalesces a burst; empty for time/heartbeat wakes).
 		triggers := t.drainTriggers()
+		if src == "recovery" {
+			if state, err := t.Store.PlanningProgress(ectx); err == nil && state.State == "stalled" {
+				triggers = append(triggers, agent.TriggerEvent{Kind: "planning_recovery", Detail: state.Reason})
+			}
+		}
 		taskIDInt, _ := strconv.ParseInt(t.ID, 10, 64)
 		// Run budget (off by default): meter this round's calls and attach the
 		// remaining-budget line the planner reads.
 		pctx := e.budgetRoundCtx(ectx, t, false)
+		resets := t.planResets.Load()
 		pctx = e.plannerGateContext(pctx, t, intercept.DefaultTargetWaitBound)
 		e.BeginLLMCall(t.ID)
 		met, reason, err := planner.Plan(pctx, taskIDInt, e.m.assets, t.Store, t.Goal, triggers, t.TargetGuard.Hooks(), emit)
 		e.EndLLMCall(t.ID)
+		// A Resume during this round cleared the recovery state, and the
+		// round's failure may have written it back afterwards. The operator's
+		// reset wins: clear it again and plan once more.
+		if t.planResets.Load() != resets {
+			if err := t.Store.ResetPlanningProgress(ctx); err != nil {
+				log.Printf("[planner] task %s could not clear recovery state after a resume: %v", t.ID, err)
+			}
+			t.Notify()
+		}
 		switch {
 		case err != nil && ectx.Err() == nil:
 			log.Printf("[planner] task %s planning error: %v", t.ID, err)
@@ -1003,9 +1083,13 @@ func (e *Engine) plannerLoop(ctx context.Context, t *Task) {
 		case <-heartbeat.C:
 			// Periodic safety net: deadlock fallback + wake up to supervise in-flight workers (steer/kill) + periodic recheck.
 			runRound("heartbeat")
+		case <-recoveryC:
+			runRound("recovery")
 		}
 		// Re-arm the heartbeat after every wake-up (edge or heartbeat): any planning trigger restarts this idle timer.
 		resetPlannerTimer(heartbeat, interval)
+		// Recovery follows the persisted deadline, not edge traffic.
+		armRecovery()
 	}
 }
 
@@ -1353,7 +1437,7 @@ func sleepCtx(ctx context.Context, d time.Duration) (done bool) {
 }
 
 func (e *Engine) claimNext(t *Task, name string) *db.Node {
-	fr, _ := t.Store.Frontier(20)
+	fr, _ := t.Store.ReadyFrontier(20)
 	for _, in := range fr {
 		if ok, _ := t.Store.ClaimIntent(in.ID, name); ok {
 			return in
