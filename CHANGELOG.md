@@ -6,6 +6,7 @@ All notable changes to this project are documented in this file. The format is b
 
 ### Added
 
+- **Pentest knowledge pack**: the planner and the workers can call a read-only `knowledge_lookup` tool to resolve a MITRE ATT&CK technique, an OWASP WSTG test or a CWE weakness by id or keyword, and cite the id in findings and facts. The pack (`knowledge/`) is generated from the official sources by `scripts/knowledge/build.py`, records the source URL, license, retrieval date and source SHA-256, keeps its own licenses in `knowledge/NOTICE` and `knowledge/licenses/`, and is embedded in the binary, so no network is needed at runtime. Descriptions are capped and each entry carries the canonical URL.
 - **Optional custom User-Agent for LLM requests**: an LLM profile can set a `User-Agent` value that overrides the header on every outbound LLM request; left empty, the default User-Agent is unchanged. The value is trimmed and rejected if it contains control characters or exceeds 256 bytes. Part of #154 (the fixed-full-URL mode is not included).
 
 ### Fixed
