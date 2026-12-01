@@ -4,7 +4,19 @@ import "os"
 
 // secretEnv lists the credentials read from the environment only at startup:
 // ARTEX_PG_DSN by NewManager, the API keys by agent.FromEnv inside New.
-var secretEnv = []string{"ARTEX_PG_DSN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"}
+//
+// Ambient AWS credentials are scrubbed too: agent shells, custom tools and MCP
+// stdio servers copy os.Environ() when they are spawned, and an operator can
+// start the server with AWS_* set for unrelated reasons. Our build has no
+// archive store or AWS SDK to capture them first, so dropping them costs
+// nothing. Credentials that come from a shared credentials file or the instance
+// metadata service are not in the environment and are not covered.
+var secretEnv = []string{
+	"ARTEX_PG_DSN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY",
+	"AWS_ACCESS_KEY_ID", "AWS_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY", "AWS_SECRET_KEY", "AWS_SESSION_TOKEN",
+	"AWS_CONTAINER_CREDENTIALS_FULL_URI", "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_AUTHORIZATION_TOKEN", "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE",
+	"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN",
+}
 
 // ScrubSecretEnv removes secretEnv from the process environment once startup has
 // read it. Child processes (agent shells, custom tools, MCP stdio servers) copy
