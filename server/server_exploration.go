@@ -524,6 +524,8 @@ func (s *Server) registerExplorationRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/exploration/findings/asset-tree", s.findingAssetTree)
 	mux.HandleFunc("GET /api/exploration/findings/stats", s.findingStats)
 	mux.HandleFunc("GET /api/exploration/findings/export", s.findingsExport)
+	mux.HandleFunc("GET /api/exploration/findings/duplicates", s.findingDuplicates)
+	mux.HandleFunc("POST /api/exploration/findings/duplicates/{id}/resolve", s.resolveFindingDuplicate)
 	s.registerFindingTraffic(mux)
 	mux.HandleFunc("GET /api/exploration/findings/{id}", s.getFinding)
 	mux.HandleFunc("GET /api/exploration/findings/{id}/lineage", s.findingLineage)

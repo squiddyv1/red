@@ -329,6 +329,7 @@ type FindingDTO struct {
 	TaskDescription string            `json:"task_description,omitempty"`
 	SourceTaskID    string            `json:"source_task_id,omitempty"`
 	Inherited       bool              `json:"inherited,omitempty"`
+	DuplicateOf     string            `json:"duplicate_of,omitempty"` // primary finding id for a consolidated duplicate
 	Assets          []FindingAssetDTO `json:"assets,omitempty"`
 	TS              string            `json:"ts"`
 }
@@ -422,6 +423,9 @@ func findingDTOsForOwner(taskID, description string, in []*db.Node, meta map[int
 			d.Status = m.Status
 			d.TrafficCount = m.TrafficCount
 			d.Assets = findingAssetDTOs(m.AssetIDs, assets)
+			if m.DuplicateOf != nil {
+				d.DuplicateOf = i64s(*m.DuplicateOf)
+			}
 		}
 		out = append(out, d)
 	}
@@ -465,6 +469,9 @@ func findingFromDB(f *db.DBFinding, assets map[int64]*db.Asset) FindingDTO {
 	if f.TaskID != nil {
 		d.TaskID = i64s(*f.TaskID)
 		d.TaskDescription = f.TaskDescription
+	}
+	if f.DuplicateOf != nil {
+		d.DuplicateOf = i64s(*f.DuplicateOf)
 	}
 	if f.NodeID != nil {
 		d.IntentID = "" // node_id is the finding node, not the intent; keep IntentID empty
