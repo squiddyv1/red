@@ -20,6 +20,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Autumn-27/artex/traffic/rewrite"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 	_ "modernc.org/sqlite"
 )
@@ -178,6 +179,9 @@ type Traffic struct {
 	// transparent-passthrough paths honor it (go-mitmproxy's getUpstreamConn),
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[url.URL]
+	// rewriteRules is the compiled snapshot of the rewrite rules, replaced as a
+	// whole by SetRewriteRules. The proxy stores it; applying it is ticket 24b.
+	rewriteRules atomic.Pointer[rewrite.Set]
 }
 
 // tightenBlobPerms restricts existing spilled blob directories to 0700 and
@@ -374,6 +378,15 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 	t.upstream.Store(u)
 	return nil
 }
+
+// SetRewriteRules publishes a compiled snapshot of the rewrite rules. The swap
+// is atomic; nil clears the rules. The snapshot is stored only: the proxy does
+// not apply rewrite rules yet (ticket 24b), so capture is unchanged whatever it
+// holds.
+func (t *Traffic) SetRewriteRules(s *rewrite.Set) { t.rewriteRules.Store(s) }
+
+// RewriteRules returns the snapshot last published, nil when there is none.
+func (t *Traffic) RewriteRules() *rewrite.Set { return t.rewriteRules.Load() }
 
 // ValidateProxyURL parses and checks a proxy URL (http/https/socks5, optional
 // user:pass), returning the parsed URL. Exposed so callers can validate a global
