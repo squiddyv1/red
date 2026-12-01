@@ -669,24 +669,6 @@ func (s *Server) wsUpload(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"uploaded": saved})
 }
 
-// saveUpload writes one multipart part to dest. Used by the chat upload handler;
-// the workspace file manager writes through saveRootUpload so it stays anchored
-// to os.OpenRoot.
-func saveUpload(hdr *multipart.FileHeader, dest string) error {
-	src, err := hdr.Open()
-	if err != nil {
-		return err
-	}
-	defer src.Close()
-	out, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	_, err = io.Copy(out, src)
-	return err
-}
-
 // sanitizeFilename strips characters unsafe for a Content-Disposition filename token.
 func sanitizeFilename(name string) string {
 	name = strings.ReplaceAll(name, "\"", "")
