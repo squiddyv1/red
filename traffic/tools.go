@@ -17,6 +17,10 @@ import (
 // and the catalog migration cannot drift apart.
 const TrafficSearchDescription = "Query the target traffic the recording proxy has captured (host is required; accepts a bare host, host:port, or full URL, optionally filtered further by URL substring or body keyword). When a port is specified, only that service's traffic is returned, avoiding cross-talk between different ports on the same IP. body_contains runs a full-text search over the captured request/response headers and bodies, supporting any substring including Chinese (at least 3 characters). Returns only an ultra-light index (id/method/url/status/resp_len) with no response content; once results are non-empty, use traffic_get to verify the request/response of each one, then hand the IDs that actually support the current vulnerability to bind_finding_traffic. Returns 3 by default, at most 10 per page; use page to paginate when there are more results."
 
+// TrafficGetDescription is persisted into the tool catalog for new and upgraded
+// installations, like TrafficSearchDescription.
+const TrafficGetDescription = "Fetch the raw request/response of one captured traffic record by id (truncated when too large). Use together with traffic_search to avoid re-curling. A WebSocket (status 101) or SSE (text/event-stream) record shows only its handshake here; read its messages with traffic_messages."
+
 // Tools exposes traffic lookup to work agents so they query already-captured
 // traffic instead of re-curling the same resource (token + dedup win).
 func (t *Traffic) Tools() []actool.CoreTool {
@@ -78,7 +82,7 @@ func (t *Traffic) Tools() []actool.CoreTool {
 
 	get := actool.Build(actool.Spec{
 		Name:        "traffic_get",
-		Description: "Fetch the raw request/response of one captured traffic record by id (truncated when too large). Use together with traffic_search to avoid re-curling.",
+		Description: TrafficGetDescription,
 		Schema: map[string]any{
 			"type":       "object",
 			"properties": map[string]any{"id": map[string]any{"type": "string", "description": "the id returned by traffic_search"}},
@@ -136,7 +140,76 @@ func (t *Traffic) Tools() []actool.CoreTool {
 		},
 	})
 
-	return []actool.CoreTool{search, get, blob}
+	messages := actool.Build(actool.Spec{
+		Name:        "traffic_messages",
+		Description: "List the messages of one captured WebSocket or SSE (Server-Sent Events) record in order: direction (c2s client→server, s2c server→client), type (text/binary/event, or meta when the recorder dropped messages past its limits), size and a preview of at most 1KB (binary as hex). A payload stored as a blob carries its hash; read the rest with traffic_blob. Set direction to c2s or s2c to list only one side of the conversation (the meta row is kept). Returns 20 messages by default, at most 50; use offset to page.",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"id":        map[string]any{"type": "string", "description": "the record id from traffic_search (a WebSocket status-101 or SSE record)"},
+				"direction": map[string]any{"type": "string", "enum": []any{"c2s", "s2c"}, "description": "only messages in this direction: c2s (client→server) or s2c (server→client); omit for both"},
+				"offset":    map[string]any{"type": "integer", "description": "number of messages to skip within the (filtered) list, default 0"},
+				"limit":     map[string]any{"type": "integer", "description": "messages to return, default 20, max 50"},
+			},
+			"required": []any{"id"},
+		},
+		ReadOnly:    ro,
+		Permissions: allow,
+		Run: func(_ context.Context, in json.RawMessage, _ *actool.ToolContext) (actool.Result, error) {
+			var a struct {
+				ID        string
+				Direction string
+				Offset    int
+				Limit     int
+			}
+			_ = json.Unmarshal(in, &a)
+			if strings.TrimSpace(a.ID) == "" {
+				return actool.Errorf("id is a required parameter"), nil
+			}
+			if a.Limit <= 0 {
+				a.Limit = 20
+			}
+			if a.Limit > 50 {
+				a.Limit = 50
+			}
+			if a.Offset < 0 {
+				a.Offset = 0
+			}
+			a.Direction = strings.ToLower(strings.TrimSpace(a.Direction))
+			msgs, total, err := t.StreamMessagesByDirection(a.ID, a.Direction, a.Offset, a.Limit)
+			if err != nil {
+				return actool.Errorf(err.Error()), nil
+			}
+			if total == 0 {
+				if a.Direction != "" {
+					return actool.Text(fmt.Sprintf("No %s stream messages recorded for this id (not a WebSocket/SSE record, or no message was sent in that direction).", a.Direction)), nil
+				}
+				return actool.Text("No stream messages recorded for this id (not a WebSocket/SSE record, or no message was exchanged)."), nil
+			}
+			type liteMsg struct {
+				Seq       int64  `json:"seq"`
+				Direction string `json:"direction"`
+				Type      string `json:"type"`
+				Event     string `json:"event,omitempty"`
+				Size      int    `json:"size"`
+				Preview   string `json:"preview"`
+				Blob      string `json:"blob,omitempty"`
+				Truncated bool   `json:"truncated,omitempty"`
+			}
+			lite := make([]liteMsg, 0, len(msgs))
+			for _, m := range msgs {
+				l := liteMsg{Seq: m.Seq, Direction: m.Direction, Type: m.Type, Event: m.Event, Size: m.Size, Preview: streamToolPreview(m), Truncated: m.Truncated}
+				if m.Blob != "" {
+					l.Blob = "@blob sha256:" + m.Blob
+				}
+				lite = append(lite, l)
+			}
+			b, _ := json.Marshal(lite)
+			return actool.Text(fmt.Sprintf("[messages %d-%d of %d]\n", a.Offset+1, a.Offset+len(msgs), total) + string(b)), nil
+		},
+	})
+
+	return []actool.CoreTool{search, get, blob, messages}
 }
 
 // SeedToolMetas returns the traffic tools built on a ZERO receiver, for seeding the

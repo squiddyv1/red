@@ -41,6 +41,18 @@ func (t *Traffic) RecordExternal(e ExternalExchange) error {
 	if method == "" {
 		return fmt.Errorf("empty method for %q", e.URL)
 	}
+	// The heads are rebuilt from these maps as raw HTTP text, so a CR/LF (or
+	// NUL) inside a name or value would inject extra evidence lines into the
+	// stored request. Reject the same values replay does.
+	if !validHeaderName(method) {
+		return fmt.Errorf("invalid method %q", e.Method)
+	}
+	if err := validateExternalHeaders(e.RequestHeaders); err != nil {
+		return err
+	}
+	if err := validateExternalHeaders(e.ResponseHeaders); err != nil {
+		return err
+	}
 	status := e.Status
 	if status == 0 {
 		status = 200
@@ -175,6 +187,36 @@ VALUES(?,?,?,?,?,?,?)`,
 
 	if err := tx.Commit(); err != nil {
 		return exchangeWriteErr("committing", err)
+	}
+	return nil
+}
+
+// validHeaderName reports whether s is an RFC 7230 token, the only shape legal
+// for a method or a header name.
+func validHeaderName(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("!#$%&'*+-.^_`|~", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+func validateExternalHeaders(h map[string]string) error {
+	for k, v := range h {
+		if !validHeaderName(k) {
+			return fmt.Errorf("invalid header name %q", k)
+		}
+		if strings.ContainsAny(v, "\r\n\x00") {
+			return fmt.Errorf("header %s contains a line break", k)
+		}
 	}
 	return nil
 }
