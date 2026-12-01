@@ -309,8 +309,12 @@ export default function MCPPage() {
               value={form.url}
               onChange={(e) => setF({ url: e.target.value })}
             />
-            <label className="flex items-center gap-2 text-sm">
-              <Checkbox checked={form.insecure} onCheckedChange={(v) => setF({ insecure: v === true })} />
+            <label htmlFor="mcp-skip-tls" className="flex items-center gap-2 text-sm">
+              <Checkbox
+                id="mcp-skip-tls"
+                checked={form.insecure}
+                onCheckedChange={(v) => setF({ insecure: v === true })}
+              />
               Skip TLS certificate verification (self-signed certs)
             </label>
             <Label htmlFor="m-timeout">Request timeout (seconds, default 120)</Label>
@@ -418,7 +422,13 @@ export default function MCPPage() {
                     not connected yet
                   </Badge>
                 )}
-                <div className="ml-auto flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                {/* biome-ignore lint/a11y/noStaticElementInteractions: this wrapper only stops click/key propagation from the switch and delete controls; it has no interactive role of its own */}
+                <div
+                  role="presentation"
+                  className="ml-auto flex items-center gap-2"
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                >
                   <Switch checked={s.enabled} onCheckedChange={() => toggleEnabled(s)} aria-label="Enable" />
                   <Button size="icon" variant="outline" aria-label="Delete" onClick={() => removeServer(s)}>
                     <Trash2Icon className="text-destructive" />
@@ -430,12 +440,19 @@ export default function MCPPage() {
               <p className="text-muted-foreground text-sm">
                 {s.tools && s.tools.length > 0 ? `${s.tools.length} tools` : "No tools discovered yet"}
               </p>
-              <div className="grid gap-2" onClick={(e) => e.stopPropagation()}>
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: this wrapper only stops click/key propagation from the visibility checkboxes; it has no interactive role of its own */}
+              <div
+                role="presentation"
+                className="grid gap-2"
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
+              >
                 <span className="text-muted-foreground text-xs">Visibility (granted per agent)</span>
                 <div className="flex flex-wrap gap-x-4 gap-y-2">
                   {agents.map((a) => (
-                    <label key={a.key} className="flex items-center gap-2 text-sm">
+                    <label key={a.key} htmlFor={`mcp-vis-${s.id}-${a.key}`} className="flex items-center gap-2 text-sm">
                       <Checkbox
+                        id={`mcp-vis-${s.id}-${a.key}`}
                         checked={(visibility[s.id] ?? []).includes(a.id)}
                         onCheckedChange={() => toggleVisibility(s.id, a.id, a.name)}
                       />

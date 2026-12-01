@@ -914,10 +914,20 @@ export default function SkillsPage() {
         const open = expanded.has(key);
         return (
           <div key={node.path}>
+            {/* biome-ignore lint/a11y/useSemanticElements: the row holds nested action buttons, so a <button> would nest interactive controls; the div keeps the existing layout */}
             <div
+              role="button"
+              tabIndex={0}
               className="group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg pr-1 text-sm transition-colors hover:bg-muted/50"
               style={{ paddingLeft: baseIndent }}
               onClick={() => toggleExpanded(key)}
+              onKeyDown={(e) => {
+                if (e.target !== e.currentTarget) return;
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  toggleExpanded(key);
+                }
+              }}
             >
               <ChevronRightIcon className={cn("size-3.5 shrink-0 transition-transform", open && "rotate-90")} />
               {open ? (
@@ -981,14 +991,24 @@ export default function SkillsPage() {
       // file node
       const isSelected = selected?.skill === skill && selected.path === node.path;
       return (
+        // biome-ignore lint/a11y/useSemanticElements: the row holds a nested delete button, so a <button> would nest interactive controls; the div keeps the existing layout
         <div
           key={node.path}
+          role="button"
+          tabIndex={0}
           className={cn(
             "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg pr-1 text-sm transition-colors",
             isSelected ? "bg-primary/8 text-primary" : "hover:bg-muted/50",
           )}
           style={{ paddingLeft: baseIndent + 16 }}
           onClick={() => setSelected({ skill, path: node.path })}
+          onKeyDown={(e) => {
+            if (e.target !== e.currentTarget) return;
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setSelected({ skill, path: node.path });
+            }
+          }}
         >
           <FileTextIcon className={cn("size-3.5 shrink-0", isSelected ? "text-primary/70" : "text-muted-foreground")} />
           <span className="min-w-0 flex-1 truncate font-mono text-xs" title={node.path}>
@@ -1101,7 +1121,10 @@ export default function SkillsPage() {
                 return (
                   <div key={s.name}>
                     {/* skill root node */}
+                    {/* biome-ignore lint/a11y/useSemanticElements: the row holds nested action buttons, so a <button> would nest interactive controls; the div keeps the existing layout */}
                     <div
+                      role="button"
+                      tabIndex={0}
                       className={cn(
                         "group relative flex h-8 cursor-pointer select-none items-center gap-1.5 rounded-lg px-2 text-sm transition-colors",
                         isSkillSelected ? "bg-primary/8 text-primary" : "hover:bg-muted/50",
@@ -1109,6 +1132,14 @@ export default function SkillsPage() {
                       onClick={() => {
                         toggleExpanded(s.name);
                         setSelected({ skill: s.name, path: null });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          toggleExpanded(s.name);
+                          setSelected({ skill: s.name, path: null });
+                        }
                       }}
                     >
                       {isSkillSelected && (
@@ -1317,8 +1348,13 @@ export default function SkillsPage() {
                     ) : (
                       <div className="flex flex-wrap gap-x-4 gap-y-2">
                         {mcpOptions.map((m) => (
-                          <label key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                          <label
+                            key={m.id}
+                            htmlFor={`skill-detail-mcp-${m.id}`}
+                            className="flex cursor-pointer items-center gap-2 text-sm"
+                          >
                             <Checkbox
+                              id={`skill-detail-mcp-${m.id}`}
                               checked={detailMcps.includes(m.name)}
                               onCheckedChange={(on) => toggleSkillMcp(selectedSkill.name, m.name, !!on)}
                             />
@@ -1333,8 +1369,13 @@ export default function SkillsPage() {
                     <p className="label-caps">Visibility (granted per agent)</p>
                     <div className="space-y-2">
                       {agents.map((a) => (
-                        <label key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                        <label
+                          key={a.key}
+                          htmlFor={`skill-detail-vis-${a.key}`}
+                          className="flex cursor-pointer items-center gap-2 text-sm"
+                        >
                           <Checkbox
+                            id={`skill-detail-vis-${a.key}`}
                             checked={(visibility[selectedSkill.name] ?? []).includes(a.id)}
                             onCheckedChange={() => toggleVisibility(selectedSkill.name, a.id, a.name)}
                           />
@@ -1688,8 +1729,13 @@ export default function SkillsPage() {
               ) : (
                 <div className="flex flex-col gap-2">
                   {mcpOptions.map((m) => (
-                    <label key={m.id} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <label
+                      key={m.id}
+                      htmlFor={`skill-new-mcp-${m.id}`}
+                      className="flex cursor-pointer items-center gap-2 text-sm"
+                    >
                       <Checkbox
+                        id={`skill-new-mcp-${m.id}`}
                         checked={newMcps.includes(m.name)}
                         onCheckedChange={(on) =>
                           setNewMcps((cur) => (on ? [...cur, m.name] : cur.filter((n) => n !== m.name)))
@@ -1712,8 +1758,13 @@ export default function SkillsPage() {
               ) : (
                 <div className="flex flex-col gap-2">
                   {agents.map((a) => (
-                    <label key={a.key} className="flex cursor-pointer items-center gap-2 text-sm">
+                    <label
+                      key={a.key}
+                      htmlFor={`skill-new-vis-${a.key}`}
+                      className="flex cursor-pointer items-center gap-2 text-sm"
+                    >
                       <Checkbox
+                        id={`skill-new-vis-${a.key}`}
                         checked={newVisibility.includes(a.id)}
                         onCheckedChange={(on) =>
                           setNewVisibility((cur) => (on ? [...cur, a.id] : cur.filter((id) => id !== a.id)))

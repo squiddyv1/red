@@ -56,6 +56,7 @@ const TRAFFIC_TOOL_KEYS = new Set(["traffic_search", "traffic_get"]);
 // drawer (and reused full-page for deep links). Tabs: Config & Prompt / MCP / Skill /
 // Tools. Config + prompt save as before; visibility + tool bindings toggle live.
 export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?: () => void }) {
+  const uid = React.useId();
   const [detail, setDetail] = React.useState<AgentDetail | null>(null);
   const [versions, setVersions] = React.useState<PromptVersion[]>([]);
   const [variables, setVariables] = React.useState<PromptVar[]>([]);
@@ -757,8 +758,16 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
         <p className="text-muted-foreground mb-3 text-xs">Check the MCP servers visible to this Agent.</p>
         <div className="grid gap-2">
           {mcp.map((m) => (
-            <label key={m.id} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-              <Checkbox checked={mcpVisible.includes(m.id)} onCheckedChange={() => toggleMcp(m.id)} />
+            <label
+              key={m.id}
+              htmlFor={`${uid}-mcp-${m.id}`}
+              className="flex items-center gap-2 rounded-md border p-2 text-sm"
+            >
+              <Checkbox
+                id={`${uid}-mcp-${m.id}`}
+                checked={mcpVisible.includes(m.id)}
+                onCheckedChange={() => toggleMcp(m.id)}
+              />
               {m.name}
               <span className="text-muted-foreground ml-auto text-xs">{m.transport}</span>
             </label>
@@ -771,9 +780,17 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       <TabsContent value="skill" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <p className="text-muted-foreground mb-3 text-xs">Check the Skills visible to this Agent.</p>
         <div className="grid gap-2">
-          {skills.map((s) => (
-            <label key={s.name} className="flex items-center gap-2 rounded-md border p-2 text-sm">
-              <Checkbox checked={skillVisible.includes(s.name)} onCheckedChange={() => toggleSkill(s.name)} />
+          {skills.map((s, i) => (
+            <label
+              key={s.name}
+              htmlFor={`${uid}-skill-${i}`}
+              className="flex items-center gap-2 rounded-md border p-2 text-sm"
+            >
+              <Checkbox
+                id={`${uid}-skill-${i}`}
+                checked={skillVisible.includes(s.name)}
+                onCheckedChange={() => toggleSkill(s.name)}
+              />
               <span className="font-mono text-xs">{s.name}</span>
               {s.description && <span className="text-muted-foreground ml-auto truncate text-xs">{s.description}</span>}
             </label>
@@ -786,15 +803,17 @@ export function AgentEditor({ agentKey, onSaved }: { agentKey: string; onSaved?:
       <TabsContent value="tools" className="min-h-0 flex-1 overflow-y-auto px-4 pb-4">
         <p className="text-muted-foreground mb-3 text-xs">Check the built-in tools bound to this Agent.</p>
         <div className="grid gap-2">
-          {tools.map((t) => {
+          {tools.map((t, i) => {
             const isTraffic = TRAFFIC_TOOL_KEYS.has(t.key);
             const gated = isTraffic && !captureOn; // traffic tools need traffic capture on
             return (
               <label
                 key={t.key}
+                htmlFor={`${uid}-tool-${i}`}
                 className={cn("flex items-center gap-2 rounded-md border p-2 text-sm", gated && "opacity-60")}
               >
                 <Checkbox
+                  id={`${uid}-tool-${i}`}
                   checked={t.agents.includes(agentKey)}
                   disabled={gated}
                   onCheckedChange={() => toggleTool(t)}
@@ -894,6 +913,7 @@ function DiffView({ oldText, newText }: { oldText: string; newText: string }) {
 // Each trigger fires (schedule/finding found/goal met/task timeout/tool call, multi-select) → a new conversation runs
 // in parallel with the base user message + auto context appended by the backend.
 function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent }) {
+  const uid = React.useId();
   const [triggers, setTriggers] = React.useState<AgentTrigger[]>([]);
   const [tools, setTools] = React.useState<Tool[]>([]);
   // post-trigger handling policy (per agent); initial value comes from agent detail, saved on change.
@@ -1179,8 +1199,9 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* schedule */}
         <div className="grid gap-1.5">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={onInterval} onCheckedChange={(v) => setOnInterval(!!v)} /> Scheduled trigger
+          <label htmlFor={`${uid}-tr-interval-on`} className="flex items-center gap-2 text-sm">
+            <Checkbox id={`${uid}-tr-interval-on`} checked={onInterval} onCheckedChange={(v) => setOnInterval(!!v)} />{" "}
+            Scheduled trigger
           </label>
           {onInterval && (
             <div className="grid gap-1.5">
@@ -1211,8 +1232,9 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* finding */}
         <div className="grid gap-1.5">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={onFinding} onCheckedChange={(v) => setOnFinding(!!v)} /> Trigger on finding
+          <label htmlFor={`${uid}-tr-finding-on`} className="flex items-center gap-2 text-sm">
+            <Checkbox id={`${uid}-tr-finding-on`} checked={onFinding} onCheckedChange={(v) => setOnFinding(!!v)} />{" "}
+            Trigger on finding
           </label>
           {onFinding && (
             <Textarea
@@ -1227,8 +1249,9 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* goal met */}
         <div className="grid gap-1.5">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={onGoalMet} onCheckedChange={(v) => setOnGoalMet(!!v)} /> Trigger on goal met
+          <label htmlFor={`${uid}-tr-goal-on`} className="flex items-center gap-2 text-sm">
+            <Checkbox id={`${uid}-tr-goal-on`} checked={onGoalMet} onCheckedChange={(v) => setOnGoalMet(!!v)} /> Trigger
+            on goal met
           </label>
           {onGoalMet && (
             <Textarea
@@ -1243,8 +1266,13 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* task timeout */}
         <div className="grid gap-1.5">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={onTaskTimeout} onCheckedChange={(v) => setOnTaskTimeout(!!v)} /> Trigger on task timeout
+          <label htmlFor={`${uid}-tr-timeout-on`} className="flex items-center gap-2 text-sm">
+            <Checkbox
+              id={`${uid}-tr-timeout-on`}
+              checked={onTaskTimeout}
+              onCheckedChange={(v) => setOnTaskTimeout(!!v)}
+            />{" "}
+            Trigger on task timeout
           </label>
           {onTaskTimeout && (
             <Textarea
@@ -1259,8 +1287,9 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* tool call */}
         <div className="grid gap-1.5">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={onToolCall} onCheckedChange={(v) => setOnToolCall(!!v)} /> Trigger on tool call
+          <label htmlFor={`${uid}-tr-tool-on`} className="flex items-center gap-2 text-sm">
+            <Checkbox id={`${uid}-tr-tool-on`} checked={onToolCall} onCheckedChange={(v) => setOnToolCall(!!v)} />{" "}
+            Trigger on tool call
           </label>
           {onToolCall && (
             <div className="grid gap-1.5">
@@ -1271,9 +1300,10 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
               <div className="max-h-40 overflow-y-auto rounded-md border p-2">
                 {tools.length === 0 && <span className="text-muted-foreground text-xs">(tool list is empty)</span>}
                 <div className="grid gap-1">
-                  {tools.map((tool) => (
-                    <label key={tool.key} className="flex items-start gap-2 text-xs">
+                  {tools.map((tool, i) => (
+                    <label key={tool.key} htmlFor={`${uid}-tr-tool-${i}`} className="flex items-start gap-2 text-xs">
                       <Checkbox
+                        id={`${uid}-tr-tool-${i}`}
                         className="mt-0.5"
                         checked={toolNames.includes(tool.key)}
                         onCheckedChange={() => toggleTool(tool.key)}
@@ -1301,8 +1331,9 @@ function AgentTriggersTab({ agentKey, agent }: { agentKey: string; agent?: Agent
 
         {/* task created */}
         <div className="grid gap-1.5">
-          <label className="flex items-center gap-2 text-sm">
-            <Checkbox checked={onTaskCreate} onCheckedChange={(v) => setOnTaskCreate(!!v)} /> Trigger on task created
+          <label htmlFor={`${uid}-tr-create-on`} className="flex items-center gap-2 text-sm">
+            <Checkbox id={`${uid}-tr-create-on`} checked={onTaskCreate} onCheckedChange={(v) => setOnTaskCreate(!!v)} />{" "}
+            Trigger on task created
           </label>
           {onTaskCreate && (
             <Textarea
