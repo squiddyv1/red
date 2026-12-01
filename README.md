@@ -337,6 +337,15 @@ go test ./...
 cd web && npm run check && npm run build
 ```
 
+Scan the Go module for known vulnerabilities (the same check CI runs with
+[govulncheck](https://go.dev/blog/govulncheck); it uses the Go version in `go.mod`
+and reports only vulnerabilities reachable from this module):
+
+```bash
+go install golang.org/x/vuln/cmd/govulncheck@latest
+govulncheck ./...
+```
+
 The full Go test suite needs a PostgreSQL test database. For a backend-free console preview:
 
 ```bash
