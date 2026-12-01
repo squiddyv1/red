@@ -16,6 +16,7 @@ import (
 	"unsafe"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/traffic/rewrite"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
 
@@ -144,14 +145,26 @@ func (s *sink) startStream(f *mproxy.Flow, kind string) {
 	if f.Request == nil || f.Request.URL == nil || (kind == "sse" && f.Response == nil) {
 		return
 	}
-	id, err := s.t.recordStreamStart(f, kind)
+	rq, rs, lines, res := s.rewriteStream(f, kind)
+	id, err := s.t.recordStreamStart(rq, rs, kind, lines)
+	s.applyStreamResponse(f, res)
 	if err != nil {
+		if rewritten, ruleIDs := appliedRules(lines); rewritten {
+			var stageErr *exchangeWriteError
+			errors.As(err, &stageErr)
+			step := ""
+			if stageErr != nil {
+				step = stageErr.stage
+			}
+			log.Printf("[traffic] failed to record a rewritten %s stream of %s (%s; rules %v)", kind, f.Request.URL.Hostname(), step, ruleIDs)
+			return
+		}
 		log.Printf("[traffic] failed to record %s stream %s: %v", kind, f.Request.URL, err)
 		return
 	}
 	st.id = id
 	if kind == "sse" {
-		st.reqBytes = int64(len(f.Request.Body))
+		st.reqBytes = int64(len(rq.body))
 	}
 }
 
@@ -252,9 +265,9 @@ func sseEventsSince(sse *mproxy.SSEData, st *streamState) []streamRow {
 // streamDisplayURL is the URL shown for a WebSocket exchange: http→ws and
 // https→wss. A plain ws:// connection reaches the WebSocket hooks through its
 // CONNECT tunnel, where only the target authority is known, not the path.
-func streamDisplayURL(f *mproxy.Flow, kind string) (method, display, tmpl string) {
-	u := *f.Request.URL
-	method = f.Request.Method
+func streamDisplayURL(reqMethod string, reqURL *url.URL, kind string) (method, display, tmpl string) {
+	u := *reqURL
+	method = reqMethod
 	if kind == "websocket" && strings.EqualFold(method, "CONNECT") {
 		host := u.Host
 		if host == "" {
@@ -270,35 +283,39 @@ func streamDisplayURL(f *mproxy.Flow, kind string) (method, display, tmpl string
 			u.Scheme = "wss"
 		}
 	}
-	return method, u.String(), db.TemplatePath(f.Request.URL.EscapedPath())
+	return method, u.String(), db.TemplatePath(reqURL.EscapedPath())
 }
 
 // recordStreamStart writes the stream's exchange: metadata, request head and
-// body, the response head (synthetic 101 for WebSocket), and the header text in
-// the full-text index. Messages are never indexed. It goes through the same
-// insertExchange path as record()/RecordExternal, so id retry and blob
-// references behave identically.
-func (t *Traffic) recordStreamStart(f *mproxy.Flow, kind string) (string, error) {
-	method, display, tmpl := streamDisplayURL(f, kind)
-	host := f.Request.URL.Hostname()
-	target := f.Request.URL.RequestURI()
-	if strings.EqualFold(f.Request.Method, "CONNECT") {
-		target = f.Request.URL.Host // authority-form, as on the wire
+// body, the response head (synthetic 101 for WebSocket), the rewrite trace,
+// and the header text in the full-text index. Messages are never indexed. rq
+// is the request the client sent and rs (SSE only) the status and headers the
+// target sent, whatever the rules changed.
+func (t *Traffic) recordStreamStart(rq requestView, rs responseView, kind string, lines []rewrite.TraceLine) (string, error) {
+	method, display, tmpl, host, target := rq.method, "", "", "", ""
+	if rq.url != nil {
+		method, display, tmpl = streamDisplayURL(rq.method, rq.url, kind)
+		host = rq.url.Hostname()
+		target = rq.url.RequestURI()
+		if strings.EqualFold(rq.method, "CONNECT") {
+			target = rq.url.Host // authority-form, as on the wire
+		}
 	}
-	reqHead := fmt.Sprintf("%s %s %s\n%s", f.Request.Method, target, f.Request.Proto, requestHeaderLines(f.Request))
+	reqHead := requestHead(rq, target)
 	status, ct, respHead := 101, "websocket", "HTTP/1.1 101 Switching Protocols\n"
 	if kind == "sse" {
-		status = f.Response.StatusCode
-		ct = f.Response.Header.Get("Content-Type")
-		respHead = fmt.Sprintf("HTTP %d\n%s", status, headerLines(f.Response.Header))
+		status = rs.status
+		ct = rs.header.Get("Content-Type")
+		respHead = fmt.Sprintf("HTTP %d\n%s", status, headerLines(rs.header))
 	}
 
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
-	reqB := t.spill(f.Request.Body, f.Request.Header.Get("Content-Type"))
+	reqB := t.spill(rq.body, rq.header.Get("Content-Type"))
+	trace := t.spillTrace(lines)
 	id, ts := t.nextExchangeID()
 	if err := t.insertExchange(id, ts, host, method, tmpl, display, status, ct,
-		len(f.Request.Body), 0, reqHead, reqB, respHead, storedBody{}); err != nil {
+		len(rq.body), 0, reqHead, reqB, respHead, storedBody{}, exchangeTrace{lines: lines, spill: trace}); err != nil {
 		return "", err
 	}
 	return id, nil

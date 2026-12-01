@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/traffic/rewrite"
 	sqlite "modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
 )
@@ -127,9 +128,9 @@ func isConstraintViolation(err error) bool {
 // already taken (more than 10,000 captures in one second, or a sequence reused
 // after a restart) the write is retried under the next sequence number instead
 // of replacing the earlier capture.
-func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody) error {
+func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	for attempt := 0; attempt < maxExchangeIDAttempts; attempt++ {
-		err := t.insertExchangeOnce(id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB)
+		err := t.insertExchangeOnce(id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB, extras...)
 		if err == nil {
 			return nil
 		}
@@ -142,13 +143,25 @@ func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate,
 		fmt.Errorf("no free exchange id after %d attempts", maxExchangeIDAttempts))
 }
 
-func (t *Traffic) insertExchangeOnce(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody) error {
+// exchangeTrace is one exchange's rewrite trace and its spilled values. It is
+// optional: no extra means "not rewritten".
+type exchangeTrace struct {
+	lines []rewrite.TraceLine
+	spill []storedBody
+}
+
+func (t *Traffic) insertExchangeOnce(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	tx, err := t.db.Begin()
 	if err != nil {
 		return exchangeWriteErr("beginning transaction", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op once committed
 
+	// An id can repeat (seconds plus a rolling counter); the trace of the
+	// exchange it replaces must not stay attached to this one.
+	if _, err := tx.Exec(`DELETE FROM exchange_rewrites WHERE exchange_id=?`, id); err != nil {
+		return exchangeWriteErr("clearing rewrite trace", err)
+	}
 	res, err := tx.Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
 VALUES(?,?,?,?,?,?,?,?,?,?,'')`,
 		id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen)
@@ -175,6 +188,12 @@ VALUES(?,?,?,?,?,?,?)`,
 		}
 		if _, err := tx.Exec(`INSERT OR IGNORE INTO blob_refs(hash,exchange_id) VALUES(?,?)`, h, id); err != nil {
 			return exchangeWriteErr("registering blob reference", err)
+		}
+	}
+
+	if len(extras) > 0 {
+		if err := writeTrace(tx, id, extras[0].lines, extras[0].spill); err != nil {
+			return err
 		}
 	}
 

@@ -7,13 +7,17 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/traffic/rewrite"
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
 )
 
@@ -23,20 +27,8 @@ type sink struct {
 	mproxy.BaseAddon
 	t       *Traffic
 	streams sync.Map // *mproxy.Flow of a live stream -> *streamState (stream.go)
+	bypass  sync.Map // flowKey of a replay flow bypassing rewrite rules -> struct{}
 }
-
-func (s *sink) Response(f *mproxy.Flow) {
-	if f.Request == nil || f.Response == nil {
-		return
-	}
-	s.t.record(f)
-}
-
-// RequestError fires when a request through an established MITM tunnel fails. If
-// the failure looks proxy/protocol-caused (h2 quirks, HEAD-with-body, protocol
-// errors) — not a plain target-unreachable error — we flag the host for
-// transparent passthrough so future requests to it succeed instead of dying.
-func (s *sink) RequestError(f *mproxy.Flow, err error) { s.t.maybePassthrough(f, err) }
 
 // maybePassthrough marks a host to be tunneled transparently on the next
 // connection, but only for errors the proxy itself caused — a target that is
@@ -66,39 +58,115 @@ func proxyCausedErr(err error) bool {
 	return false
 }
 
+// requestView is the request an exchange records: what the client sent, which
+// is not the flow's request once a rule rewrote it.
+type requestView struct {
+	method string
+	url    *url.URL // nil when the original request is unavailable and Raw() is nil
+	proto  string
+	header http.Header
+	// rawHost is the client's Host header (Raw().Host), "" when unknown.
+	rawHost string
+	body    []byte
+	// unavailable marks a request rewritten by a rule whose original was not
+	// kept: only its method, URL and Host are known.
+	unavailable bool
+}
+
+// responseView is the response an exchange records: what the target answered.
+type responseView struct {
+	status int
+	header http.Header
+	body   []byte
+}
+
+func flowRequestView(r *mproxy.Request) requestView {
+	v := requestView{method: r.Method, url: r.URL, proto: r.Proto, header: r.Header, body: r.Body}
+	if raw := r.Raw(); raw != nil {
+		v.rawHost = raw.Host
+	}
+	return v
+}
+
+func flowResponseView(r *mproxy.Response) responseView {
+	return responseView{status: r.StatusCode, header: r.Header, body: r.Body}
+}
+
+// unavailableMarker stands for the headers and body of a request whose
+// original was not kept (see rewrite_flow.go).
+const unavailableMarker = "[original request unavailable]\n"
+
 // record persists one exchange captured by the MITM proxy. Body placement,
 // index/FTS/commit ordering and the id/ts scheme all come from insertExchange
 // and nextExchangeID, the shared storage path RecordExternal uses too.
 func (t *Traffic) record(f *mproxy.Flow) {
+	t.recordViews(flowRequestView(f.Request), flowResponseView(f.Response), nil)
+}
+
+// recordViews writes one exchange from explicit views, with its rewrite trace,
+// in one transaction: the exchange row, its bodies, blob references, the trace
+// and the full-text index of the views only. A failure rolls everything back,
+// so there is never a rewritten exchange without its trace. Without trace
+// lines this is exactly what record always wrote.
+func (t *Traffic) recordViews(rq requestView, rs responseView, lines []rewrite.TraceLine) {
 	// The write lock covers blob + index writes, so DeleteHost (and its blob GC)
 	// can run under the same lock without racing a concurrent record.
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
-	host := f.Request.URL.Hostname()
-	method := f.Request.Method
-	tmpl := db.TemplatePath(f.Request.URL.EscapedPath())
+	var host, tmpl, urlString, uri string
+	if rq.url != nil {
+		host = rq.url.Hostname()
+		tmpl = db.TemplatePath(rq.url.EscapedPath())
+		urlString = rq.url.String()
+		uri = rq.url.RequestURI()
+	}
+	method := rq.method
 	id, ts := t.nextExchangeID()
 
-	ct := f.Response.Header.Get("Content-Type")
-	url := f.Request.URL.String()
-	reqHead := fmt.Sprintf("%s %s %s\n%s", method, f.Request.URL.RequestURI(), f.Request.Proto, requestHeaderLines(f.Request))
-	respHead := fmt.Sprintf("HTTP %d\n%s", f.Response.StatusCode, headerLines(f.Response.Header))
+	ct := rs.header.Get("Content-Type")
+	reqHead := requestHead(rq, uri)
+	respHead := fmt.Sprintf("HTTP %d\n%s", rs.status, headerLines(rs.header))
 	// Bodies are spilled before the transaction opens: blob writes are filesystem
 	// work and must not sit inside the SQLite write lock.
-	reqB := t.spill(f.Request.Body, f.Request.Header.Get("Content-Type"))
-	respB := t.spill(f.Response.Body, ct)
+	reqB := t.spill(rq.body, rq.header.Get("Content-Type"))
+	respB := t.spill(rs.body, ct)
+	trace := t.spillTrace(lines)
 
-	if err := t.insertExchange(id, ts, host, method, tmpl, url, f.Response.StatusCode, ct,
-		len(f.Request.Body), len(f.Response.Body), reqHead, reqB, respHead, respB); err != nil {
-		// Keep record()'s historical per-stage log wording; RecordExternal keeps
-		// the wrapped "stage: error" form insertExchange returns.
+	if err := t.insertExchange(id, ts, host, method, tmpl, urlString, rs.status, ct,
+		len(rq.body), len(rs.body), reqHead, reqB, respHead, respB, exchangeTrace{lines: lines, spill: trace}); err != nil {
+		// A rewritten exchange is logged by host, step and rule ids only: its URL
+		// and the error text may carry a value a rule wrote.
+		rewritten, ruleIDs := appliedRules(lines)
 		var stageErr *exchangeWriteError
-		if errors.As(err, &stageErr) {
-			log.Printf("[traffic] failed to record %s (%s): %v", url, stageErr.stage, stageErr.err)
-			return
+		errors.As(err, &stageErr)
+		switch {
+		case rewritten && stageErr != nil:
+			log.Printf("[traffic] failed to record a rewritten exchange of %s (%s; rules %v)", host, stageErr.stage, ruleIDs)
+		case rewritten:
+			log.Printf("[traffic] failed to record a rewritten exchange of %s (rules %v)", host, ruleIDs)
+		case stageErr != nil:
+			log.Printf("[traffic] failed to record %s (%s): %v", urlString, stageErr.stage, stageErr.err)
+		default:
+			log.Printf("[traffic] failed to record %s: %v", urlString, err)
 		}
-		log.Printf("[traffic] failed to record %s: %v", url, err)
 	}
+}
+
+// appliedRules reports whether a trace rewrote its exchange, with the ids of
+// the rules that did, in order of first appearance.
+func appliedRules(lines []rewrite.TraceLine) (bool, []int64) {
+	rewritten := false
+	var ids []int64
+	for _, l := range lines {
+		if l.Outcome != rewrite.OutcomeApplied {
+			continue
+		}
+		rewritten = true
+		if l.RuleID != 0 && !slices.Contains(ids, l.RuleID) {
+			ids = append(ids, l.RuleID)
+		}
+	}
+	return rewritten, ids
 }
 
 // storedBody is one body after the inline/spill decision: inline is what goes in
@@ -250,15 +318,35 @@ func headerLines(h map[string][]string) string {
 	return b.String()
 }
 
-// requestHeaderLines restores the HTTP Host header, which net/http stores on
-// Request.Host rather than in Header. Keeping it in request.http makes the raw
-// capture complete and directly replayable.
+// requestHeaderLines is requestHeaderLinesOf for a flow's request.
 func requestHeaderLines(req *mproxy.Request) string {
-	headers := req.Header.Clone()
+	v := flowRequestView(req)
+	return requestHeaderLinesOf(v.header, req.URL.Host, v.rawHost)
+}
+
+// requestHead is the head an exchange records for a request view: request
+// line and headers, or only the Host when the original request is unavailable.
+func requestHead(rq requestView, target string) string {
+	urlHost := ""
+	if rq.url != nil {
+		urlHost = rq.url.Host
+	}
+	if rq.unavailable {
+		return fmt.Sprintf("%s %s %s\n%s%s", rq.method, target, rq.proto, requestHeaderLinesOf(nil, urlHost, rq.rawHost), unavailableMarker)
+	}
+	return fmt.Sprintf("%s %s %s\n%s", rq.method, target, rq.proto, requestHeaderLinesOf(rq.header, urlHost, rq.rawHost))
+}
+
+// requestHeaderLinesOf restores the HTTP Host header, which net/http stores on
+// Request.Host rather than in Header. Keeping it in request.http makes the raw
+// capture complete and directly replayable. rawHost is the client's Host
+// header (Raw().Host); urlHost stands in when it is empty.
+func requestHeaderLinesOf(header http.Header, urlHost, rawHost string) string {
+	headers := header.Clone()
 	headers.Del("Host")
-	host := req.URL.Host
-	if raw := req.Raw(); raw != nil && strings.TrimSpace(raw.Host) != "" {
-		host = raw.Host
+	host := urlHost
+	if strings.TrimSpace(rawHost) != "" {
+		host = rawHost
 	}
 	var b strings.Builder
 	if host = strings.TrimSpace(host); host != "" {

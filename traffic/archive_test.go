@@ -1,8 +1,12 @@
 package traffic
 
 import (
+	"bytes"
+	"database/sql"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -155,4 +159,217 @@ func simulateTrafficStageProcessExit(t *testing.T, stage *HostDeleteStage) {
 	}
 	stage.done = true
 	stage.traffic.wmu.Unlock()
+}
+
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// Archive v2 carries per-exchange rewrite provenance; v1 restores without it.
+func TestTrafficArchiveV2RewriteProvenanceRoundTrip(t *testing.T) {
+	src, err := Open(t.TempDir(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+
+	const host = "v2-provenance.example"
+	insertEx := func(id string, ts int64, urlPath string) {
+		t.Helper()
+		if _, err := src.DB().Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
+VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, ts, host, "GET", urlPath, "https://"+host+urlPath, 200, "text/plain", 0, 2, ""); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := src.DB().Exec(`INSERT INTO exchange_bodies(id,req_head,req_body,resp_head,resp_body)
+VALUES(?,?,?,?,?)`, id, "GET "+urlPath+" HTTP/1.1\nHost: "+host, []byte{}, "HTTP/1.1 200 OK", []byte("ok")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	insertEx("ex-rewritten", 10, "/rewritten")
+	for seq, row := range []struct {
+		phase   string
+		ruleID  any
+		outcome string
+	}{
+		{"request", 7, "applied"},
+		{"request", 99, "skipped"},
+		{"response", 2, "applied"},
+		{"response", 7, "applied"},
+		{"response", 88, "error"},
+	} {
+		if _, err := src.DB().Exec(`INSERT INTO exchange_rewrites(exchange_id,seq,phase,rule_id,rule_snapshot,outcome,reason)
+VALUES(?,?,?,?,?,?,?)`, "ex-rewritten", seq, row.phase, row.ruleID, `{"id":1}`, row.outcome, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertEx("ex-rewritten-null-rule", 20, "/rewritten-null")
+	if _, err := src.DB().Exec(`INSERT INTO exchange_rewrites(exchange_id,seq,phase,rule_id,outcome,reason)
+VALUES('ex-rewritten-null-rule',0,'request',NULL,'applied','')`); err != nil {
+		t.Fatal(err)
+	}
+	insertEx("ex-skipped-only", 30, "/skipped")
+	if _, err := src.DB().Exec(`INSERT INTO exchange_rewrites(exchange_id,seq,phase,rule_id,outcome,reason)
+VALUES('ex-skipped-only',0,'request',5,'skipped','not rewritten: binary'),('ex-skipped-only',1,'response',6,'error','boom')`); err != nil {
+		t.Fatal(err)
+	}
+	insertEx("ex-plain", 40, "/plain")
+
+	export1Dir := filepath.Join(t.TempDir(), "export1")
+	count, err := src.ExportHosts([]string{host}, export1Dir)
+	if err != nil || count != 4 {
+		t.Fatalf("ExportHosts = (%d, %v), want (4, nil)", count, err)
+	}
+	raw1, err := os.ReadFile(filepath.Join(export1Dir, "traffic.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap ArchiveSnapshot
+	if err := json.Unmarshal(raw1, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Version != 2 || len(snap.Exchanges) != 4 {
+		t.Fatalf("archive version %d with %d exchanges", snap.Version, len(snap.Exchanges))
+	}
+	if !snap.Exchanges[0].Rewritten || !slices.Equal(snap.Exchanges[0].RewriteRuleIDs, []int64{2, 7}) {
+		t.Fatalf("ex-rewritten exported = (%v, %v), want (true, [2 7])", snap.Exchanges[0].Rewritten, snap.Exchanges[0].RewriteRuleIDs)
+	}
+	if !snap.Exchanges[1].Rewritten || len(snap.Exchanges[1].RewriteRuleIDs) != 0 {
+		t.Fatalf("ex-rewritten-null-rule exported = (%v, %v)", snap.Exchanges[1].Rewritten, snap.Exchanges[1].RewriteRuleIDs)
+	}
+	for _, i := range []int{2, 3} {
+		if snap.Exchanges[i].Rewritten || len(snap.Exchanges[i].RewriteRuleIDs) != 0 {
+			t.Fatalf("exchange %d exported as rewritten", i)
+		}
+	}
+
+	dst, err := Open(t.TempDir(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	imported, err := dst.ImportArchive(export1Dir)
+	if err != nil || imported != 4 {
+		t.Fatalf("ImportArchive = (%d, %v), want (4, nil)", imported, err)
+	}
+	if rw, ids, err := dst.RewriteInfo("ex-rewritten"); err != nil || !rw || !slices.Equal(ids, []int64{2, 7}) {
+		t.Fatalf("dst RewriteInfo(ex-rewritten) = (%v, %v, %v)", rw, ids, err)
+	}
+	if rw, ids, err := dst.RewriteInfo("ex-rewritten-null-rule"); err != nil || !rw || len(ids) != 0 {
+		t.Fatalf("dst RewriteInfo(ex-rewritten-null-rule) = (%v, %v, %v)", rw, ids, err)
+	}
+	for _, id := range []string{"ex-skipped-only", "ex-plain"} {
+		if rw, ids, err := dst.RewriteInfo(id); err != nil || rw || len(ids) != 0 {
+			t.Fatalf("dst RewriteInfo(%s) = (%v, %v, %v)", id, rw, ids, err)
+		}
+	}
+	var snapCount int
+	if err := dst.DB().QueryRow(`SELECT COUNT(*) FROM exchange_rewrites WHERE exchange_id='ex-rewritten' AND rule_snapshot IS NOT NULL`).Scan(&snapCount); err != nil || snapCount != 0 {
+		t.Fatalf("reconstructed rows fabricate a snapshot: count=%d err=%v", snapCount, err)
+	}
+	var phase, outcome string
+	var rid sql.NullInt64
+	if err := dst.DB().QueryRow(`SELECT phase, outcome, rule_id FROM exchange_rewrites WHERE exchange_id='ex-rewritten' AND seq=0`).Scan(&phase, &outcome, &rid); err != nil {
+		t.Fatal(err)
+	}
+	if phase != "archived" || outcome != "applied" || !rid.Valid || rid.Int64 != 2 {
+		t.Fatalf("reconstructed row 0 = (%q, %q, %+v)", phase, outcome, rid)
+	}
+	if out := toolText(t, dst, "traffic_get", `{"id":"ex-rewritten"}`); !strings.HasPrefix(out, "=== REWRITTEN === rewrite rules [2 7] ") {
+		t.Fatalf("traffic_get(ex-rewritten) = %q", out)
+	}
+	for _, id := range []string{"ex-plain", "ex-skipped-only"} {
+		if out := toolText(t, dst, "traffic_get", `{"id":"`+id+`"}`); strings.Contains(out, "REWRITTEN") {
+			t.Fatalf("traffic_get(%s) unexpectedly has REWRITTEN", id)
+		}
+	}
+
+	export2Dir := filepath.Join(t.TempDir(), "export2")
+	if count2, err := dst.ExportHosts([]string{host}, export2Dir); err != nil || count2 != 4 {
+		t.Fatalf("re-export ExportHosts = (%d, %v), want (4, nil)", count2, err)
+	}
+	raw2, err := os.ReadFile(filepath.Join(export2Dir, "traffic.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(raw1, raw2) {
+		t.Fatalf("re-exported traffic.json differs:\nfirst:  %s\nsecond: %s", raw1, raw2)
+	}
+	if importedAgain, err := src.ImportArchive(export1Dir); err != nil || importedAgain != 0 {
+		t.Fatalf("ImportArchive over hot store = (%d, %v), want (0, nil)", importedAgain, err)
+	}
+	var liveTraceRows int
+	if err := src.DB().QueryRow(`SELECT COUNT(*) FROM exchange_rewrites WHERE exchange_id='ex-rewritten'`).Scan(&liveTraceRows); err != nil || liveTraceRows != 5 {
+		t.Fatalf("hot store live trace rows = %d err=%v, want 5", liveTraceRows, err)
+	}
+}
+
+func TestTrafficArchiveV1FixtureImportsWithoutRewritten(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "traffic")
+	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	v1JSON := `{
+		"version": 1,
+		"exchanges": [
+			{"id":"v1-plain","ts":100,"host":"legacy.example","method":"GET","url_template":"/legacy","url":"https://legacy.example/legacy","status":200,"content_type":"text/plain","req_len":0,"resp_len":2,"req_head":"GET /legacy HTTP/1.1\nHost: legacy.example","resp_head":"HTTP/1.1 200 OK","resp_body":"b2s="},
+			{"id":"v1-ignored-fields","ts":101,"host":"legacy.example","method":"GET","url_template":"/legacy2","url":"https://legacy.example/legacy2","status":200,"content_type":"text/plain","req_len":0,"resp_len":2,"req_head":"GET /legacy2 HTTP/1.1\nHost: legacy.example","resp_head":"HTTP/1.1 200 OK","resp_body":"b2s=","rewritten":true,"rewrite_rule_ids":[3,9]}
+		],
+		"blobs": []
+	}`
+	if err := os.WriteFile(filepath.Join(dir, "traffic.json"), []byte(v1JSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tr, err := Open(t.TempDir(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	imported, err := tr.ImportArchive(dir)
+	if err != nil || imported != 2 {
+		t.Fatalf("ImportArchive(v1) = (%d, %v), want (2, nil)", imported, err)
+	}
+	for _, id := range []string{"v1-plain", "v1-ignored-fields"} {
+		if rw, ids, err := tr.RewriteInfo(id); err != nil || rw || len(ids) != 0 {
+			t.Fatalf("v1 RewriteInfo(%s) = (%v, %v, %v)", id, rw, ids, err)
+		}
+		if out := toolText(t, tr, "traffic_get", `{"id":"`+id+`"}`); strings.Contains(out, "REWRITTEN") {
+			t.Fatalf("v1 traffic_get(%s) unexpectedly has REWRITTEN", id)
+		}
+	}
+	rows, total, err := tr.Page(PageQuery{RespMin: -1, RespMax: -1}, 0, 10)
+	if err != nil || total != 2 || len(rows) != 2 {
+		t.Fatalf("Page after v1 import = (%d, %d, %v)", len(rows), total, err)
+	}
+	for _, r := range rows {
+		if r.Rewritten {
+			t.Fatalf("v1 row %s marked rewritten", r.ID)
+		}
+	}
+}
+
+func TestTrafficArchiveUnknownVersionRefused(t *testing.T) {
+	tr, err := Open(t.TempDir(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	for _, ver := range []int{-1, 0, 3, 99} {
+		dir := filepath.Join(t.TempDir(), "traffic")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		payload := mustJSON(t, ArchiveSnapshot{Version: ver})
+		if err := os.WriteFile(filepath.Join(dir, "traffic.json"), []byte(payload), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tr.ImportArchive(dir); err == nil || !strings.Contains(err.Error(), "unsupported traffic archive version") {
+			t.Fatalf("ImportArchive(version=%d) err = %v", ver, err)
+		}
+	}
 }

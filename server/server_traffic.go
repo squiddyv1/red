@@ -16,7 +16,7 @@ import (
 func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 	tr := s.m.Traffic()
 	if tr == nil {
-		writeJSON(w, 200, map[string]any{"enabled": false, "exchanges": []any{}})
+		writeJSON(w, 200, map[string]any{"enabled": false, "exchanges": []any{}, "rewrite": traffic.RewriteStats{}})
 		return
 	}
 	q := r.URL.Query()
@@ -42,6 +42,7 @@ func (s *Server) getTraffic(w http.ResponseWriter, r *http.Request) {
 		"page":      page,
 		"size":      size,
 		"exchanges": trafficDTOs(ex),
+		"rewrite":   tr.RewriteStats(),
 	})
 }
 
@@ -241,7 +242,7 @@ func (s *Server) registerTrafficRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/traffic/import/har", s.importTrafficHAR)
 	mux.HandleFunc("GET /api/traffic/export/har", s.exportTrafficHAR)
 
-	// capture-proxy rewrite rules (stored and compiled; the proxy applies them in 24b)
+	// capture-proxy rewrite rules (stored, compiled and applied by the proxy)
 	mux.HandleFunc("GET /api/traffic/rewrite-rules", s.rewriteListRules)
 	mux.HandleFunc("POST /api/traffic/rewrite-rules", s.rewriteCreateRule)
 	mux.HandleFunc("PUT /api/traffic/rewrite-rules/{id}", s.rewriteUpdateRule)

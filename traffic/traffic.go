@@ -79,6 +79,26 @@ CREATE TABLE IF NOT EXISTS stream_messages (
   PRIMARY KEY (exchange_id, seq)
 );
 CREATE INDEX IF NOT EXISTS idx_stream_messages_ex ON stream_messages(exchange_id, seq);
+
+-- Rewrite-rule trace of an exchange, in order. The exchange row keeps what the
+-- client sent and what the target answered; these rows say what the rules
+-- changed on the way. An exchange is rewritten when it has an 'applied' row.
+CREATE TABLE IF NOT EXISTS exchange_rewrites (
+  exchange_id   TEXT NOT NULL,
+  seq           INTEGER NOT NULL,
+  phase         TEXT NOT NULL,              -- 'request' | 'response' | 'archived'
+  rule_id       INTEGER,                    -- NULL on a global line
+  rule_snapshot TEXT,                       -- JSON, no sensitive action value
+  action        TEXT,
+  field         TEXT,                       -- 'method' | 'url' | 'header:<Name>' | 'body' | 'status'
+  outcome       TEXT NOT NULL,              -- 'applied' | 'skipped' | 'error'
+  reason        TEXT NOT NULL DEFAULT '',
+  before_hash   TEXT,
+  after_hash    TEXT,
+  after_inline  BLOB,
+  after_blob    TEXT,
+  PRIMARY KEY (exchange_id, seq)
+);
 `
 
 // ftsSchema is applied separately from indexSchema: a driver build without FTS5
@@ -180,8 +200,14 @@ type Traffic struct {
 	// so no host escapes it. Hot-swappable at runtime via SetUpstreamProxy.
 	upstream atomic.Pointer[url.URL]
 	// rewriteRules is the compiled snapshot of the rewrite rules, replaced as a
-	// whole by SetRewriteRules. The proxy stores it; applying it is ticket 24b.
+	// whole by SetRewriteRules and applied by the sink (rewrite_flow.go).
 	rewriteRules atomic.Pointer[rewrite.Set]
+	// snaps keeps the original of each request a rule rewrote until its
+	// exchange is recorded (rewrite_flow.go). Nil on the zero value.
+	snaps *snapTable
+	// sweeping tracks the snapshot sweeper, which runs until Close. It is kept
+	// apart from reaping, which only ever holds work that finishes on its own.
+	sweeping sync.WaitGroup
 }
 
 // tightenBlobPerms restricts existing spilled blob directories to 0700 and
@@ -247,7 +273,7 @@ func Open(dir, addr string) (*Traffic, error) {
 	if err != nil {
 		return nil, err
 	}
-	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{})}
+	t := &Traffic{dir: dir, addr: addr, db: db, closed: make(chan struct{}), snaps: newSnapTable()}
 	if err := t.initIndex(); err != nil {
 		db.Close()
 		return nil, err
@@ -280,6 +306,7 @@ func Open(dir, addr string) (*Traffic, error) {
 	})
 	p.AddAddon(&sink{t: t})
 	t.proxy = p
+	t.sweeping.Go(t.sweepSnapshots) // stops on t.closed; Close waits for it
 	return t, nil
 }
 
@@ -380,9 +407,8 @@ func (t *Traffic) SetUpstreamProxy(raw string) error {
 }
 
 // SetRewriteRules publishes a compiled snapshot of the rewrite rules. The swap
-// is atomic; nil clears the rules. The snapshot is stored only: the proxy does
-// not apply rewrite rules yet (ticket 24b), so capture is unchanged whatever it
-// holds.
+// is atomic; nil clears the rules. A flow already rewritten keeps the snapshot
+// its request saw for its response as well.
 func (t *Traffic) SetRewriteRules(s *rewrite.Set) { t.rewriteRules.Store(s) }
 
 // RewriteRules returns the snapshot last published, nil when there is none.
@@ -429,6 +455,7 @@ func (t *Traffic) Close() error {
 		t.closeOnce.Do(func() { close(t.closed) })
 	}
 	t.reaping.Wait()
+	t.sweeping.Wait()
 	return t.db.Close()
 }
 

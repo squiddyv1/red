@@ -13,10 +13,10 @@ import (
 	"github.com/Autumn-27/artex/traffic/rewrite"
 )
 
-// The proxy stores the compiled rewrite rules and does not apply them. With a
-// snapshot whose rules match every exchange, what the target receives, what the
-// client receives and what is recorded are the same as with no rule at all.
-func TestRewriteRulesStoredNotApplied(t *testing.T) {
+// The proxy applies the compiled snapshot to each exchange: the target receives
+// the rewritten request and the client the rewritten response, while the
+// recorded exchange keeps the client's request and the target's response.
+func TestRewriteRulesAppliedThroughProxy(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -86,17 +86,20 @@ func TestRewriteRulesStoredNotApplied(t *testing.T) {
 
 	baseClient, baseRecorded := exchange(nil)
 	client, recorded := exchange(set)
-	if want := "418 I'm a teapot X-Target=t X-Rewritten= target body"; baseClient != want || client != want {
-		t.Fatalf("client received %q without rules and %q with rules, want %q", baseClient, client, want)
+	if want := "418 I'm a teapot X-Target=t X-Rewritten= target body"; baseClient != want {
+		t.Fatalf("client without rules received %q, want %q", baseClient, want)
+	}
+	if want := "200 OK X-Target=t X-Rewritten=1 rewritten"; client != want {
+		t.Fatalf("client with rules received %q, want %q", client, want)
 	}
 	if recorded != baseRecorded {
-		t.Fatalf("the recorded exchange differs with rules stored:\n without: %s\n with:    %s", baseRecorded, recorded)
+		t.Fatalf("the recorded exchange must keep the client's request and the target's response:\n without: %s\n with:    %s", baseRecorded, recorded)
 	}
 	if !strings.Contains(recorded, "client body") || !strings.Contains(recorded, "target body") || strings.Contains(recorded, "rewritten") {
 		t.Fatalf("recorded exchange: %s", recorded)
 	}
 	want := "POST /path?q=1 X-Client=c client body"
-	if len(seen) != 2 || seen[0] != want || seen[1] != want {
-		t.Fatalf("the target received %q, want %q twice", seen, want)
+	if len(seen) != 2 || seen[0] != want || seen[1] != "PUT /rewritten X-Client=rewritten rewritten" {
+		t.Fatalf("the target received %q", seen)
 	}
 }

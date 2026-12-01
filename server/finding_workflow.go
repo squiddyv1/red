@@ -40,6 +40,17 @@ func (s *Server) seedFindingWorkflowTools() {
 			_ = s.m.pg.SetSetting(getDescriptionFlag, "true")
 		}
 	}
+	const rewriteDescriptionFlag = "traffic_get_rewrite_description_v1"
+	if value, _, _ := s.m.pg.GetSetting(rewriteDescriptionFlag); value != "true" {
+		// Same rule as above: only the original built-in text is replaced, so a
+		// user-edited description survives the upgrade.
+		legacy := "Fetch the raw request/response of one captured traffic record by id (truncated when too large). Use together with traffic_search to avoid re-curling. A WebSocket (status 101) or SSE (text/event-stream) record shows only its handshake here; read its messages with traffic_messages."
+		if _, err := s.m.pg.Exec(`UPDATE tools SET description=$1,updated_at=now() WHERE key='traffic_get' AND system AND description=$2`, traffic.TrafficGetDescription, legacy); err != nil {
+			log.Printf("[evidence] upgrade traffic_get rewrite description: %v", err)
+		} else {
+			_ = s.m.pg.SetSetting(rewriteDescriptionFlag, "true")
+		}
+	}
 	const flag = "finding_workflow_tools_v2_reporter"
 	if value, _, _ := s.m.pg.GetSetting(flag); value == "true" {
 		return

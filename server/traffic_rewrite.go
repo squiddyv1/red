@@ -17,8 +17,8 @@ import (
 // --- capture-proxy rewrite rules ---
 //
 // Global rules, admin only, never an agent tool. This layer stores, validates
-// and compiles them and hands the compiled snapshot to the proxy; the proxy
-// does not apply rewrite rules yet.
+// and compiles them and hands the compiled snapshot to the proxy, which applies
+// it from the next exchange.
 
 // rewriteActionDTO is an action on the wire. The value of a sensitive action is
 // never returned: a read leaves Value out and sets ValueSet. On update, a
