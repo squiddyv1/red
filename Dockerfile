@@ -89,18 +89,25 @@ RUN set -eux; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
     ffuf -V >/dev/null; dalfox --version >/dev/null 2>&1 || true; sqlmap --version >/dev/null
 
-# Preinstall Playwright MCP and CLI (globally) so no npx network download is needed at runtime.
-# @playwright/mcp: browser MCP runs directly via `npx @playwright/mcp` (installed globally, no -y/@latest needed).
+# Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
+# @playwright/mcp: the seeded browser MCP runs the playwright-mcp binary directly.
+# `npx @playwright/mcp` is not used: it queries the npm registry on every start even
+# with the package installed globally, which failed offline and ignored the pin.
 # @playwright/cli: provides playwright-cli, verified with --help right after install.
 # Then install playwright (browser management) and preinstall chromium plus its system
 # dependencies via --with-deps, so MCP/CLI work on first start inside the container
 # without downloading browsers over the network.
+# @playwright/mcp and @playwright/cli bundle their own playwright-core, which expects a
+# different Chromium build than playwright itself installs, so run the playwright-core
+# binary npm links for @playwright/mcp to install that build too; without it neither can
+# launch a browser. (playwright-core's exports map hides cli.js from require.resolve.)
 # This must run BEFORE bbot: bbot's gowitness setup downloads an x86_64 Chrome that cannot
 # run in this arm64 image, then falls back to `which chromium`; the symlink below gives it
 # the bundled arm64 Chromium so its dry-run passes.
 RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
     && playwright-cli --help \
     && playwright install --with-deps chromium \
+    && "$(npm root -g)/@playwright/mcp/node_modules/.bin/playwright-core" install chromium \
     && ln -sf /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome /usr/local/bin/chromium \
     && rm -rf /var/lib/apt/lists/*
 

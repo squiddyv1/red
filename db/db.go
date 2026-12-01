@@ -323,16 +323,23 @@ ON CONFLICT (agent_id, var_name) DO UPDATE
 	}
 	// Seed the built-in browser (Playwright) MCP once — DISABLED by default (the
 	// user enables it when needed), no proxy by default. The traffic-capture
-	// toggle injects/strips
-	// the recording proxy + CA at runtime (server.Manager.syncBrowserMCPProxy).
-	// Insert only if absent so we never clobber user edits (args/env/enabled/
-	// visibility) on restart.
+	// toggle injects/strips the recording proxy + CA at runtime
+	// (server.Manager.syncBrowserMCPProxy). Insert only if absent so we never
+	// clobber user edits (args/env/enabled/visibility) on restart.
+	//
+	// Launched through the image's playwright-mcp binary, not
+	// `npx @playwright/mcp` (npx contacts the npm registry on every start).
+	// --browser chromium: the default is the "chrome" channel, which the image
+	// does not ship.
 	if _, err := d.Exec(`
 INSERT INTO mcp_servers(name, transport, command, args, env, enabled)
-VALUES ('browser', 'stdio', 'npx', $1, '{}', false)
+VALUES ('browser', 'stdio', $1, $2, '{}', false)
 ON CONFLICT (name) DO NOTHING`,
-		`["@playwright/mcp","--headless"]`); err != nil {
+		browserMCPCommand, browserMCPSeedArgs); err != nil {
 		return fmt.Errorf("seed browser mcp: %w", err)
+	}
+	if err := d.migrateStockBrowserMCP(); err != nil {
+		return fmt.Errorf("migrate browser mcp: %w", err)
 	}
 	// NOTE: the placeholder ScopeSentry data-source MCP (empty URL + empty X-API-Key,
 	// disabled) is seeded directly in schema.sql §F so a raw `psql < schema.sql` init
