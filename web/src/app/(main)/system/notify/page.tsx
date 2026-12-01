@@ -269,7 +269,8 @@ export default function NotifyPage() {
         <div>
           <h1 className="text-xl font-semibold tracking-tight">Notifications</h1>
           <p className="text-muted-foreground text-sm">
-            Push findings to DingTalk / Feishu / WeCom and other channels · each channel has its own delivery timing and filter rules
+            Push findings to DingTalk / Feishu / WeCom and other channels · each channel has its own delivery timing and
+            filter rules
           </p>
         </div>
         {meta && (
@@ -316,7 +317,9 @@ export default function NotifyPage() {
               value={baseURL}
               onChange={(e) => setBaseURL(e.target.value)}
             />
-            <p className="text-muted-foreground text-xs">The address the "View details" button in messages points to. Leave empty to omit the button.</p>
+            <p className="text-muted-foreground text-xs">
+              The address the "View details" button in messages points to. Leave empty to omit the button.
+            </p>
           </div>
           <div className="grid gap-2">
             <Label htmlFor="n-digest">Digest interval (minutes)</Label>
@@ -446,7 +449,8 @@ export default function NotifyPage() {
                 </Select>
                 {editing && (
                   <p className="text-muted-foreground text-xs">
-                    The channel type cannot be changed — a different type means a different set of credentials; create a new channel instead.
+                    The channel type cannot be changed — a different type means a different set of credentials; create a
+                    new channel instead.
                   </p>
                 )}
               </div>
@@ -463,7 +467,8 @@ export default function NotifyPage() {
 
               {fields.length === 0 ? (
                 <p className="text-muted-foreground text-sm">
-                  The form for this channel type is not defined yet (the frontend is missing a CHANNEL_FIELDS entry); add it and retry.
+                  The form for this channel type is not defined yet (the frontend is missing a CHANNEL_FIELDS entry);
+                  add it and retry.
                 </p>
               ) : (
                 fields.map((d) => (
@@ -489,7 +494,8 @@ export default function NotifyPage() {
                   </SelectContent>
                 </Select>
                 <p className="text-muted-foreground text-xs">
-                  For "realtime for High, digest for the rest", create two channels: one realtime with a High threshold, one digest with no severity limit.
+                  For "realtime for High, digest for the rest", create two channels: one realtime with a High threshold,
+                  one digest with no severity limit.
                 </p>
               </div>
 
@@ -504,7 +510,8 @@ export default function NotifyPage() {
                   onChange={(e) => setF({ ratePerMin: e.target.value })}
                 />
                 <p className="text-muted-foreground text-xs">
-                  Leave empty to use the channel default; 0 means no limit. Going over the limit never drops messages, only delays them.
+                  Leave empty to use the channel default; 0 means no limit. Going over the limit never drops messages,
+                  only delays them.
                 </p>
               </div>
 
@@ -549,7 +556,9 @@ export default function NotifyPage() {
                       value={form.excludeText}
                       onChange={(e) => setF({ excludeText: e.target.value })}
                     />
-                    <p className="text-muted-foreground text-xs">Exclusion beats inclusion: an item matching both is excluded.</p>
+                    <p className="text-muted-foreground text-xs">
+                      Exclusion beats inclusion: an item matching both is excluded.
+                    </p>
                   </div>
                   <div className="grid gap-2">
                     <Label htmlFor="n-tasks">Restrict to task IDs</Label>
@@ -568,7 +577,9 @@ export default function NotifyPage() {
                       value={form.assetIDsText}
                       onChange={(e) => setF({ assetIDsText: e.target.value })}
                     />
-                    <p className="text-muted-foreground text-xs">Empty task/asset = no restriction; when filled, the finding must intersect them.</p>
+                    <p className="text-muted-foreground text-xs">
+                      Empty task/asset = no restriction; when filled, the finding must intersect them.
+                    </p>
                   </div>
                   <div className="flex items-center gap-2 text-sm">
                     <Switch

@@ -203,7 +203,9 @@ function FindingDetailInner() {
                 <CardContent>
                   {finding.report_stale ? (
                     <Alert>
-                      <AlertDescription>Traffic evidence has changed; the detailed report is pending an update.</AlertDescription>
+                      <AlertDescription>
+                        Traffic evidence has changed; the detailed report is pending an update.
+                      </AlertDescription>
                     </Alert>
                   ) : null}
                   {finding.report ? (

@@ -79,4 +79,8 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci
       - run: npx tsc --noEmit
+      # Biome lint + format. Fails on errors only; warnings/infos are reported but
+      # don't fail the job. Keep at zero errors so the debt cleared in
+      # chore/web-lint can't build up again.
+      - run: npm run check
       - run: npm run build:static
