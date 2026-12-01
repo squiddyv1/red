@@ -3197,6 +3197,11 @@ export const llmProfiles: LLMProfile[] = [
     // anthropic's field names are fixed, so max_tokens_field is always empty.
     max_tokens: 0,
     max_tokens_field: "",
+    // Cost ledger (EUR per 1M tokens); the mock leaves this one unpriced.
+    price_input_per_m: 0,
+    price_output_per_m: 0,
+    price_cache_read_per_m: 0,
+    price_cache_write_per_m: 0,
   },
   {
     id: "2",
@@ -3216,6 +3221,11 @@ export const llmProfiles: LLMProfile[] = [
     // openai format + reasoning models: the limit goes through max_completion_tokens.
     max_tokens: 8192,
     max_tokens_field: "max_completion_tokens",
+    // A priced profile, so the usage report can show its cost.
+    price_input_per_m: 0.28,
+    price_output_per_m: 0.42,
+    price_cache_read_per_m: 0.028,
+    price_cache_write_per_m: 0,
   },
 ];
 
