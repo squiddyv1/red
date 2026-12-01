@@ -39,6 +39,8 @@ func findingFilterFromQuery(q url.Values) db.FindingFilter {
 		Sort:               q.Get("sort"),
 		AssetScope:         strings.TrimSpace(q.Get("asset_scope")),
 		VerificationStatus: normFilter(q.Get("verification_status")),
+		// company is the sidebar switcher; it also narrows the asset tree.
+		Company: strings.TrimSpace(q.Get("company")),
 	}
 }
 
