@@ -140,6 +140,10 @@ func run() int {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	// The health writer flushes on ctx cancellation. Wait for it before the
+	// deferred manager close, so the last cooling-off window is not written at a
+	// closed database.
+	srv.FlushLLMHealth()
 	return 0
 }
 
