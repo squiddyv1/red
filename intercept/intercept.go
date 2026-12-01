@@ -16,6 +16,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"strconv"
 	"strings"
@@ -77,9 +78,12 @@ func taskEmitFromCtx(ctx context.Context) func(db.Activity) {
 }
 
 // compiledRule is an InterceptRule with the regex pre-compiled (nil for string rules).
+// bad marks a deny or ask rule whose pattern does not compile: it matches every
+// call, as a deny.
 type compiledRule struct {
 	db.InterceptRule
-	re *regexp.Regexp
+	re  *regexp.Regexp
+	bad bool
 }
 
 // pendingManager tracks in-flight "ask" requests via per-request channels.
@@ -127,6 +131,7 @@ type Interceptor struct {
 	mu           sync.RWMutex
 	cached       []compiledRule  // sorted by priority DESC; nil means not loaded yet
 	enabledTools map[string]bool // nil means not loaded yet
+	loadFailed   bool            // the last load failed; its error has been logged
 	pending      *pendingManager
 	reviewer     Reviewer // nil = LLM fallback judge not wired
 	// afterPendingRegistered, when set, runs after the pending row and its
@@ -170,11 +175,24 @@ func (i *Interceptor) Invalidate() {
 	i.mu.Unlock()
 }
 
+// loadLocked reads the rules and the enabled-tools setting. It installs both or,
+// when either read fails, neither: the callers then fail closed (IsToolEnabled
+// answers true, the matchers deny). The error is logged once per outage.
 func (i *Interceptor) loadLocked() error {
 	rules, err := i.db.ListInterceptRules()
+	var val string
+	var ok bool
+	if err == nil {
+		val, ok, err = i.db.GetSetting("intercept_enabled_tools")
+	}
 	if err != nil {
+		if !i.loadFailed {
+			i.loadFailed = true
+			log.Printf("[intercept] the rule store cannot be read; every tool call is denied until it can: %v", err)
+		}
 		return err
 	}
+	i.loadFailed = false
 	var out []compiledRule
 	for _, r := range rules {
 		if !r.Enabled {
@@ -184,18 +202,29 @@ func (i *Interceptor) loadLocked() error {
 		if r.MatchType == "regex" {
 			re, err := regexp.Compile(r.Pattern)
 			if err != nil {
-				continue // skip rules with bad regex rather than crashing
+				if r.Action != "deny" && r.Action != "ask" {
+					continue // an allow rule with a bad pattern allows nothing
+				}
+				// A deny or ask rule that cannot be evaluated must not fail open.
+				cr.bad, cr.Action = true, "deny"
+				cr.Message = "intercept rule [" + r.Name + "] has a pattern that does not compile; calls are blocked until the rule is fixed or disabled"
+			} else {
+				cr.re = re
 			}
-			cr.re = re
 		}
 		out = append(out, cr)
 	}
 	i.cached = out
 
-	// Load enabled-tools set from settings, falling back to hard-coded defaults.
-	val, ok, _ := i.db.GetSetting("intercept_enabled_tools")
+	// Enabled-tools set from settings, falling back to hard-coded defaults.
 	i.enabledTools = enabledToolsFromSetting(val, ok)
 	return nil
+}
+
+// storeUnreadableDecision is what the matchers answer when the rules cannot be
+// loaded: a deny, so that a call is never let through unchecked.
+func storeUnreadableDecision() Decision {
+	return Decision{Action: "deny", Message: "the intercept rules could not be loaded, so the call cannot be checked; it is blocked until the rule store is readable again"}
 }
 
 // enabledToolsFromSetting maps the stored intercept_enabled_tools value to the
@@ -242,7 +271,8 @@ func (i *Interceptor) rules() ([]compiledRule, error) {
 
 // IsToolEnabled returns true if the named tool is in the intercept-enabled set
 // (i.e. it should enter the rule-matching path). Uses the same double-check lock
-// pattern as rules().
+// pattern as rules(). When the set cannot be loaded it answers true for every
+// tool, so the call reaches the rule path, where Match denies it.
 func (i *Interceptor) IsToolEnabled(name string) bool {
 	i.mu.RLock()
 	if i.enabledTools != nil {
@@ -255,7 +285,9 @@ func (i *Interceptor) IsToolEnabled(name string) bool {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	if i.enabledTools == nil {
-		_ = i.loadLocked()
+		if err := i.loadLocked(); err != nil {
+			return true
+		}
 	}
 	return i.enabledTools[name]
 }
@@ -517,11 +549,12 @@ func judgeActionLabel(action string) string {
 
 // Match evaluates the rule list (priority DESC) against a tool call.
 // Returns (Decision, true) for the first matching enabled rule, or
-// (Decision{}, false) if no rule matches.
+// (Decision{}, false) if no rule matches. When the rules cannot be loaded it
+// returns a deny.
 func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 	rules, err := i.rules()
-	if err != nil || len(rules) == 0 {
-		return Decision{}, false
+	if err != nil {
+		return storeUnreadableDecision(), true
 	}
 	for _, r := range rules {
 		if ruleMatches(r, toolName, input) {
@@ -545,6 +578,9 @@ func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 }
 
 func ruleMatches(r compiledRule, toolName string, input []byte) bool {
+	if r.bad {
+		return true
+	}
 	var subject string
 	switch r.MatchTarget {
 	case "tool_name":
