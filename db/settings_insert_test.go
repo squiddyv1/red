@@ -45,3 +45,86 @@ func TestInsertSettingIfAbsentDoesNotOverwrite(t *testing.T) {
 		t.Fatalf("value was overwritten to %q, should stay %q", got, "first")
 	}
 }
+
+// A version row that cannot increment must roll the hash write back with it.
+func TestRotatePasswordRollsBackHashWhenVersionCannotIncrement(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v)", err)
+	}
+	defer d.Close()
+
+	stamp := time.Now().UnixNano()
+	hashKey := fmt.Sprintf("test.rotate_hash.%d", stamp)
+	versionKey := fmt.Sprintf("test.rotate_version.%d", stamp)
+	freshKey := fmt.Sprintf("test.rotate_fresh.%d", stamp)
+	defer func() {
+		_, _ = d.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2 OR key=$3`, hashKey, versionKey, freshKey)
+	}()
+	if err := d.SetSetting(hashKey, "old-hash"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.SetSetting(versionKey, "not-a-number"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.RotatePassword(hashKey, "new-hash", versionKey); err == nil {
+		t.Fatal("increment of a non-numeric version should fail")
+	}
+	got, ok, err := d.GetSetting(hashKey)
+	if err != nil || !ok || got != "old-hash" {
+		t.Fatalf("hash=%q ok=%v err=%v, want the previous hash", got, ok, err)
+	}
+	ver, _, err := d.GetSetting(versionKey)
+	if err != nil || ver != "not-a-number" {
+		t.Fatalf("version=%q err=%v, want the previous value", ver, err)
+	}
+
+	n, err := d.RotatePassword(hashKey, "new-hash", freshKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("first version=%d want 1", n)
+	}
+	n, err = d.RotatePassword(hashKey, "newer-hash", freshKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 2 {
+		t.Fatalf("second version=%d want 2", n)
+	}
+}
+
+// InsertPassword writes the hash and version 1 together, and leaves both alone
+// when the hash already exists.
+func TestInsertPasswordSetsVersionOnce(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v)", err)
+	}
+	defer d.Close()
+
+	stamp := time.Now().UnixNano()
+	hashKey := fmt.Sprintf("test.insert_pwd_hash.%d", stamp)
+	versionKey := fmt.Sprintf("test.insert_pwd_version.%d", stamp)
+	defer func() {
+		_, _ = d.Exec(`DELETE FROM settings WHERE key=$1 OR key=$2`, hashKey, versionKey)
+	}()
+
+	version, inserted, err := d.InsertPassword(hashKey, "first-hash", versionKey)
+	if err != nil || !inserted || version != 1 {
+		t.Fatalf("first insert: version=%d inserted=%v err=%v", version, inserted, err)
+	}
+	version, inserted, err = d.InsertPassword(hashKey, "second-hash", versionKey)
+	if err != nil || inserted || version != 0 {
+		t.Fatalf("second insert: version=%d inserted=%v err=%v", version, inserted, err)
+	}
+	got, _, err := d.GetSetting(hashKey)
+	if err != nil || got != "first-hash" {
+		t.Fatalf("hash=%q err=%v, want the first hash", got, err)
+	}
+	ver, _, err := d.GetSetting(versionKey)
+	if err != nil || ver != "1" {
+		t.Fatalf("version=%q err=%v, want 1", ver, err)
+	}
+}
