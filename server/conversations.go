@@ -287,14 +287,14 @@ func (s *Server) pgConversationMessages(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	q := r.URL.Query()
-	limit := atoiDefault(q.Get("limit"), 200)
 	running := s.convRuns.running(s.convBusyKey(c.ID))
 
 	// Incremental tail: ?since=N returns steps after id N (ASC) — used by the live
-	// poll and the post-send fetch. A generous cap so a burst is never dropped.
+	// poll and the post-send fetch. Capped so a huge limit cannot materialise the
+	// whole transcript in one response.
 	if sv := q.Get("since"); sv != "" {
 		since, _ := strconv.ParseInt(sv, 10, 64)
-		items, cursor, err := pg.ConvActivityList(c.ID, since, max(limit, 1000))
+		items, cursor, err := pg.ConvActivityList(c.ID, since, 1000)
 		if err != nil {
 			writeErr(w, 500, err.Error())
 			return
@@ -307,7 +307,7 @@ func (s *Server) pgConversationMessages(w http.ResponseWriter, r *http.Request) 
 	// the page of older steps ending before id N. hasMore lets the client stop
 	// loading earlier history once the top of the thread is reached.
 	before, _ := strconv.ParseInt(q.Get("before"), 10, 64)
-	items, hasMore, err := pg.ConvActivityPage(c.ID, before, limit)
+	items, hasMore, err := pg.ConvActivityPage(c.ID, before, convMessageLimit(q.Get("limit"), 200, 200))
 	if err != nil {
 		writeErr(w, 500, err.Error())
 		return
@@ -317,6 +317,20 @@ func (s *Server) pgConversationMessages(w http.ResponseWriter, r *http.Request) 
 		cursor = items[n-1].ID
 	}
 	writeJSON(w, 200, map[string]any{"items": activityDTOs(items), "cursor": cursor, "running": running, "hasMore": hasMore})
+}
+
+// convMessageLimit clamps a history page size. Missing or invalid values use
+// def; the result is at most maxN so a huge query cannot materialise the whole
+// transcript in one response.
+func convMessageLimit(raw string, maxN, def int) int {
+	n := atoiDefault(raw, def)
+	if n < 1 {
+		n = def
+	}
+	if n > maxN {
+		n = maxN
+	}
+	return n
 }
 
 // pgConversationMsgDetail lazily returns one step's full detail blob.
