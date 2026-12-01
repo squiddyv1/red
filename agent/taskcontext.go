@@ -26,6 +26,7 @@ var taskContextTools = map[string]bool{
 	"expand_digest":            true,
 	"get_worker_output":        true,
 	"get_worker_trace":         true,
+	"goal_met":                 true,
 	"graph_overview":           true,
 	"kill_work":                true,
 	"list_facts":               true,

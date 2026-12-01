@@ -86,9 +86,9 @@ type Worker struct {
 	// maxTokensFn resolves the per-reply output cap in tokens, on the same
 	// per-run basis. nil or 0 = send no cap and let the endpoint decide.
 	maxTokensFn func() int
-	// lessonsBlock is the code-owned RSI evidence block appended verbatim after
-	// the rendered system prompt. Empty = off. It is data, not instructions:
-	// the server renders it from outcome records and sets it before the run.
+	// lessonsBlock is the raw RSI evidence block. Empty = off. Execute() frames
+	// it with a per-run data envelope (field=lessons) and appends it after the
+	// rendered system prompt. The server renders the text from outcome records.
 	lessonsBlock string
 }
 
@@ -143,9 +143,9 @@ func (w *Worker) maxTokens() int {
 // constraints get injected into the worker system prompt. nil = inject (default).
 func (w *Worker) SetConstraintInject(fn func() bool) { w.injectConstraints = fn }
 
-// SetLessonsBlock sets the code-owned RSI evidence block appended after the
-// rendered system prompt. Empty disables it. The block is rendered by the
-// server from outcome records and is never editable through the prompt UI.
+// SetLessonsBlock sets the raw RSI evidence block. Empty disables it. Execute()
+// frames it as data. The server renders it from outcome records; it is never
+// editable through the prompt UI.
 func (w *Worker) SetLessonsBlock(block string) { w.lessonsBlock = block }
 
 // wantConstraints reports whether constraint injection is enabled (default yes).
@@ -303,7 +303,8 @@ func workerSystem(proxyAddr, caCert, dataDir, runDir string) string {
 	// caCert is present only when the recording MITM is on, which is exactly when
 	// the traffic_* tools are registered — so it gates the traffic-tool note.
 	// Optional finding guidance is added for every role after tool resolution.
-	return body + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir)
+	// The untrusted-content block is code-owned (a prompt override cannot drop it).
+	return body + untrustedContentTail(body) + workerTrafficBlock(caCert != "") + workerArtifactSpec(runDir)
 }
 
 // renderIntentTask formats the claimed intent for the worker's launch USER message:
@@ -335,21 +336,23 @@ func renderIntentTask(intent *db.Node) string {
 // must NOT widen the worker's job — it still does only its assigned intent. Its sole
 // purpose is letting the worker read context (existing facts/assets/hints)
 // so it avoids redundant work and doesn't re-derive what others already found.
-func renderWorkerGraphOverview(data map[string]any) string {
+// The derived fields go inside env's frame (#124, F3); env is built once per
+// launch message.
+func renderWorkerGraphOverview(data map[string]any, env dataEnvelope) string {
 	// coverage is a signal for the planner to judge "which class is under-tested /
 	// whether to widen the scope" — it conflicts with the worker's boundary of "do
 	// only the assigned intent, don't chase uncovered points" → drop it from the
 	// worker view. data is a fresh map dedicated to this worker, so deleting the key
 	// doesn't affect the planner.
 	delete(data, "coverage")
-	b, err := json.Marshal(data)
-	if err != nil {
+	sections := renderOverviewSections(data, env)
+	if sections == "" {
 		return "" // fall back silently: the worker just won't have the global context
 	}
-	return "\n\n[Global exploration overview (read-only, helps you place your assigned intent in the bigger picture)]:\n" +
+	return env.intro() + "\n\n[Global exploration overview (read-only, helps you place your assigned intent in the bigger picture)]:\n" +
 		"Below is the task's current exploration overview. Two purposes: first, know what others have already found — don't repeat; second, let you relate this intent to the global picture while exploring it.\n" +
-		"**Digressing is good**: think deep and associate freely while exploring this intent; the only boundary is — don't actually execute other intents (that's other workers' business, scheduled by the planner). A valuable clue you associate (cross-asset linkage, the suspected entry of another exploit chain, a global suspicious point) goes into a fact for the planner, as the system prompt's boundary requires.\n" +
-		string(b)
+		"**Digressing is good**: think deep and associate freely while exploring this intent; the only boundary is — don't actually execute other intents (that's other workers' business, scheduled by the planner). A valuable clue you associate (cross-asset linkage, the suspected entry of another exploit chain, a global suspicious point) goes into a fact for the planner, as the system prompt's boundary requires." +
+		sections
 }
 
 // Execute runs one intent. hooks (the per-task Guard) gates every tool call; may
@@ -416,20 +419,20 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	// The run-wide intent is not the current tool action. Do not forward it or
 	// inherit a parent run's background into the action reviewer.
 	ctx = intercept.WithReviewContext(ctx, runDir, intercept.ReviewBackground{})
-	overview := renderWorkerGraphOverview(tsx.graphOverviewData())
-	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir) + w.lessonsBlock
+	overview := renderWorkerGraphOverview(tsx.graphOverviewData(), newDataEnvelope())
+	sysBody := workerSystem(w.proxyAddr, w.proxyCACert, w.workDir, runDir) + frameLessonsBlock(w.lessonsBlock)
 	if w.wantConstraints() {
 		sysBody += constraintBlock(ts) // inject the operation constraints (if any) into the system prompt; the worker strictly obeys them during execution
 	}
 	// intent block → intent-anchored assets block → launch instruction, appended to
-	// the system tail in that order (same append pattern as constraintBlock).
+	// the system tail in that order (same append pattern as constraintBlock). The
+	// assets carry target-influenced fields (PageTitle, Description, etc.), so they
+	// are framed as data (#124): they are facts about the target, not instructions.
 	sysBody += renderIntentTask(intent)
 	if as != nil {
 		if ids := intentAssetIDs(intent); len(ids) > 0 {
 			if assets, err := as.GetByIDs(ids); err == nil && len(assets) > 0 {
-				if b, err := json.Marshal(assets); err == nil {
-					sysBody += "\n\nThe target assets corresponding to this intent's asset_ids:\n" + string(b)
-				}
+				sysBody += renderWorkerIntentAssets(assets, newDataEnvelope())
 				// The assets this intent explicitly targets → automatically join the task's
 				// test scope (same conservative granularity as insertAssets). upsertTaskScope's
 				// ON CONFLICT DO NOTHING + the uq_task_scope unique index guarantee no

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
@@ -143,6 +144,67 @@ func TestUnreadableRuleStoreBlocksCalls(t *testing.T) {
 	pre(g, context.Background(), "Bash", `{"command":"ls -la"}`)
 	if a := g.Audit(); len(a) != 1 || a[0].Action != "block" {
 		t.Errorf("audit = %+v, want one block entry", a)
+	}
+}
+
+// A built-in-only guard applies the platform's "[built-in]" deny rules but no
+// user rule and no judge, and keeps its passes out of the audit ring (#124, F11).
+func TestBuiltinOnlyGuardAppliesBuiltinDenyRules(t *testing.T) {
+	ic := intercept.New(nil)
+	ic.SetRulesForTest([]db.InterceptRule{
+		{ID: 1, Name: "[built-in] Recursive force delete rm -rf", Enabled: true, Priority: 50,
+			MatchTarget: "tool_input", MatchType: "string", Action: "deny",
+			Pattern: "rm -rf", Message: "recursive force delete is forbidden"},
+		{ID: 2, Name: "user rule on curl", Enabled: true, Priority: 50,
+			MatchTarget: "tool_input", MatchType: "string", Action: "deny",
+			Pattern: "curl", Message: "the user rule forbids curl"},
+	})
+	g := NewBuiltinOnly(ic)
+	if block, msg := pre(g, context.Background(), "Bash", `{"command":"rm -rf /tmp/x"}`); !block || !strings.Contains(msg, "recursive force delete is forbidden") {
+		t.Errorf("built-in deny: block=%v msg=%q", block, msg)
+	}
+	if block, msg := pre(g, context.Background(), "Bash", `{"command":"curl https://acme.com/"}`); block {
+		t.Errorf("user rule must not apply to a built-in-only guard: %q", msg)
+	}
+	if a := g.Audit(); len(a) != 1 || a[0].Action != "block" {
+		t.Errorf("audit = %+v, want only the block entry", a)
+	}
+}
+
+// A deny rule with an oversized message reaches the model capped, with the
+// platform framing and the guidance intact.
+func TestDenyRuleReasonIsCapped(t *testing.T) {
+	ic := intercept.New(nil)
+	ic.SetRulesForTest([]db.InterceptRule{
+		{ID: 1, Name: "Huge message", Enabled: true, Priority: 50,
+			MatchTarget: "tool_input", MatchType: "string", Action: "deny",
+			Pattern: "whoami", Message: strings.Repeat("日", 20000)},
+	})
+	block, msg := pre(NewWithInterceptor(ic), context.Background(), "Bash", `{"command":"whoami"}`)
+	if !block {
+		t.Fatal("the deny rule did not block")
+	}
+	limit := maxBlockReasonRunes + utf8.RuneCountInString(systemBlockMessage("")+" …(truncated)")
+	if n := utf8.RuneCountInString(msg); n > limit {
+		t.Fatalf("message has %d runes, want at most %d", n, limit)
+	}
+	if !utf8.ValidString(msg) ||
+		!strings.HasPrefix(msg, "[Red platform control, not target defense] This call was intercepted by the platform. Reason: ") ||
+		!strings.HasSuffix(msg, strings.Repeat("日", maxBlockReasonRunes)+" …(truncated). This operation is forbidden.") {
+		t.Errorf("capped message lost its framing or guidance: %q...%q", msg[:120], msg[len(msg)-120:])
+	}
+}
+
+// A reason within the cap passes through byte for byte.
+func TestShortBlockReasonUnchanged(t *testing.T) {
+	for _, s := range []string{"", "Destructive command rejected", strings.Repeat("日", maxBlockReasonRunes)} {
+		if got := capBlockReason(s); got != s {
+			t.Errorf("capBlockReason changed a reason of %d runes", utf8.RuneCountInString(s))
+		}
+	}
+	if got, want := systemBlockMessage("Destructive command rejected"),
+		"[Red platform control, not target defense] This call was intercepted by the platform. Reason: Destructive command rejected. This operation is forbidden."; got != want {
+		t.Errorf("systemBlockMessage = %q, want %q", got, want)
 	}
 }
 

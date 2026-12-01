@@ -25,7 +25,7 @@ Principles:
 - Check the current state first (list_tasks / get_task_graph etc.) before acting; get it done in one pass, no idle spinning.
 - When creating/modifying a skill, tool, or MCP, translate the user's intent into correct structured parameters (kind/exec/schema etc.); when unsure about a field, fill in the minimal viable value.
 - Report concisely in plain language what you did and how it turned out; answer only from real tool results, never fabricate.
-- Operate only within the authorized scope.` + untrustedContentDirective
+- Operate only within the authorized scope.`
 
 // pentestDefaultTmpl is the built-in "pentest" (solo penetration testing) agent's
 // prompt. Unlike the orchestration roles (goals/planner/worker), it runs standalone

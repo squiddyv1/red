@@ -69,6 +69,9 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 		BashEnv:       proxyEnv(e.proxyAddr, e.proxyCACert),
 		WorkingDir:    in.dir,
 		ToolOutputDir: cmdOutDir(in.dir),
+		// Frame every text tool result as untrusted data between nonce-tagged
+		// markers; on by default, ARTEX_UNTRUSTED_BOUNDARY=0 opts out.
+		UntrustedOutputBoundary: untrustedBoundaryEnabled(),
 	}
 }
 
@@ -91,6 +94,9 @@ func (p *Planner) runOptions(in runInput, maxDur time.Duration, settle *harness.
 	opts.Settlement = settle
 	opts.NonStreaming = p.nonStreaming() // when this profile selects non-streaming, use Provider.Complete
 	opts.MaxTokens = p.maxTokens()       // 0 = send no cap; the server default decides
+	if p.guard != nil {                  // built-in deny rules on the planner's own tool calls
+		opts.Hooks = p.guard.Hooks()
+	}
 	return opts
 }
 
@@ -108,6 +114,9 @@ func (m *MainAgent) runOptions(in runInput, settle *harness.Settlement, todos *a
 	opts.Settlement = settle
 	opts.NonStreaming = m.nonStreaming() // when this profile selects non-streaming, use Provider.Complete
 	opts.MaxTokens = m.maxTokens()       // 0 = send no cap, the server's default decides
+	if m.guard != nil {                  // built-in deny rules on the main agent's own tool calls
+		opts.Hooks = m.guard.Hooks()
+	}
 	return opts
 }
 
