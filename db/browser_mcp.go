@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 )
 
@@ -108,12 +109,19 @@ func rewriteBrowserMCPRow(command string, args []string) (string, []string, bool
 // rewritten on the next start. A missing row still records the flag: there is
 // nothing to migrate and the seed already wrote the current command.
 func (d *DB) migrateStockBrowserMCP() error {
-	if v, _, _ := d.GetSetting(browserMCPSeedSetting); v == "done" {
+	v, _, err := seedSetting(d, browserMCPSeedSetting)
+	if err != nil {
+		// An unreadable flag is not evidence that the rewrite never ran;
+		// re-running it would overwrite a row the operator may have restored.
+		log.Printf("[seed] browser mcp rewrite skipped: %v", err)
+		return nil
+	}
+	if v == "done" {
 		return nil
 	}
 	var command string
 	var argsRaw []byte
-	err := d.QueryRow(`SELECT COALESCE(command,''), args FROM mcp_servers WHERE name=$1`, browserMCPName).Scan(&command, &argsRaw)
+	err = d.QueryRow(`SELECT COALESCE(command,''), args FROM mcp_servers WHERE name=$1`, browserMCPName).Scan(&command, &argsRaw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d.SetSetting(browserMCPSeedSetting, "done")
 	}

@@ -2,6 +2,7 @@ package db
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 )
@@ -292,6 +293,24 @@ func TestSeedAndMigrateBrowserMCP(t *testing.T) {
 		want := []string{"--headless", "--proxy-server", "http://127.0.0.1:8788", "--browser", "chromium"}
 		if cmd != browserMCPCommand || !slices.Equal(args, want) {
 			t.Fatalf("got %q %q", cmd, args)
+		}
+	})
+
+	t.Run("unreadable gate leaves the row alone", func(t *testing.T) {
+		custom := []string{"@playwright/mcp", "--headless"}
+		putBrowserMCP(t, d, "npx", custom)
+		resetGate(t)
+		orig := seedSetting
+		seedSetting = func(*DB, string) (string, bool, error) {
+			return "", false, errors.New("transient settings read failure")
+		}
+		defer func() { seedSetting = orig }()
+		if err := d.seedBuiltins(); err != nil {
+			t.Fatal(err)
+		}
+		cmd, args, _ := readBrowserMCP(t, d)
+		if cmd != "npx" || !slices.Equal(args, custom) {
+			t.Fatalf("rewrite ran after a settings read error: %q %q", cmd, args)
 		}
 	})
 
