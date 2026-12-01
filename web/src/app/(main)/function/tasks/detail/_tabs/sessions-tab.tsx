@@ -374,7 +374,7 @@ function SessionItem({
   return (
     <div
       className={cn(
-        "group/session flex w-full items-center rounded-md transition-colors",
+        "group/session flex w-full items-center rounded-xl transition-colors",
         active ? "bg-accent text-accent-foreground" : "hover:bg-accent/50",
       )}
     >
@@ -385,7 +385,7 @@ function SessionItem({
       >
         {icon ?? <span className="size-3.5 shrink-0" />}
         {s.intent_id && (
-          <span className="shrink-0 rounded bg-muted px-1 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
+          <span className="shrink-0 rounded-md bg-muted px-1 py-0.5 font-mono text-[10px] tabular-nums text-muted-foreground">
             #{s.intent_id}
           </span>
         )}
@@ -411,7 +411,7 @@ function SessionItem({
           </span>
         ) : null}
         {s.live && (
-          <span className="inline-flex items-center gap-1 rounded bg-steel/12 px-1.5 py-0.5 font-medium text-[10px] text-steel-strong">
+          <span className="inline-flex items-center gap-1 rounded-full bg-steel/12 px-1.5 py-0.5 font-medium text-[10px] text-steel-strong">
             <span className="size-1 animate-pulse rounded-full bg-steel" />
             Live
           </span>
@@ -1566,18 +1566,18 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
 
   return (
     <TooltipProvider delayDuration={300}>
-      {/* Height reserve: page header (title row + goal + Tabs ≈ 7.5rem) + content padding. Mobile p-4,
-        desktop lg:p-6, and desktop also needs scroll headroom, so the two tiers reserve 10rem / 13rem respectively — mobile
-        reusing 13rem would waste 3rem of transcript height. */}
+      {/* Height reserve: page header (breadcrumb + title + goal + tab pills) + content padding. The title wraps to two
+        lines on most tasks, so mobile p-4 reserves 14rem and desktop lg:p-6 reserves 16rem; reusing the desktop value on
+        mobile would waste transcript height on short titles. */}
       <div
         className={cn(
-          "grid h-[calc(100svh-10rem)] min-h-0 grid-cols-1 gap-4",
+          "grid h-[calc(100svh-14rem)] min-h-0 grid-cols-1 gap-4",
           listOpen ? "grid-rows-[minmax(0,40svh)_minmax(0,1fr)]" : "grid-rows-[auto_minmax(0,1fr)]",
-          "lg:h-[calc(100svh-13rem)] lg:grid-cols-[18rem_1fr] lg:grid-rows-[minmax(0,1fr)]",
+          "lg:h-[calc(100svh-16rem)] lg:grid-cols-[18rem_1fr] lg:grid-rows-[minmax(0,1fr)]",
         )}
       >
         {/* Left: session list */}
-        <div className="flex min-h-0 flex-col overflow-hidden rounded-[12px] border bg-card">
+        <div className="flex min-h-0 flex-col overflow-hidden rounded-[20px] bg-card">
           <div className="border-b px-3 py-2">
             <div className="flex items-center justify-between gap-2">
               <button
@@ -1676,7 +1676,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                           disabled={creatingMain}
                           title="New main agent session (clears context, task state preserved)"
                           aria-label="New main agent session"
-                          className="ml-auto flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
+                          className="ml-auto flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent/60 hover:text-foreground disabled:opacity-50"
                         >
                           {creatingMain ? (
                             <Loader2Icon className="size-3.5 animate-spin" />
@@ -1742,7 +1742,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
           side={side}
           label={active.role === "worker" ? `Worker #${active.intent_id} · ${activeDisplayTitle}` : activeDisplayTitle}
         >
-          <div className="flex min-h-0 flex-1 min-w-0 flex-col overflow-hidden rounded-[12px] border bg-card">
+          <div className="flex min-h-0 flex-1 min-w-0 flex-col overflow-hidden rounded-[20px] bg-card">
             <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-3 py-2 sm:px-4 sm:py-2.5">
               {(() => {
                 const isWorker = active.role === "worker";
@@ -1792,7 +1792,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                 <Badge variant="outline">Source task #{active.source_task_id} · read-only history</Badge>
               )}
               {active.live && (
-                <span className="inline-flex items-center gap-1 rounded bg-steel/12 px-1.5 py-0.5 font-medium text-[10px] text-steel-strong">
+                <span className="inline-flex items-center gap-1 rounded-full bg-steel/12 px-1.5 py-0.5 font-medium text-[10px] text-steel-strong">
                   <span className="size-1 animate-pulse rounded-full bg-steel" />
                   Live
                 </span>

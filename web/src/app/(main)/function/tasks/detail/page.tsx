@@ -8,6 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { ArchiveIcon, ArrowLeftIcon, BrainIcon, CheckIcon, CircleAlertIcon, PauseIcon, PlayIcon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -31,7 +32,6 @@ import {
   PopoverTitle,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { Separator } from "@/components/ui/separator";
 import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -160,7 +160,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
           className="h-9"
         >
           <BrainIcon data-icon="inline-start" />
-          <span className="hidden max-w-36 truncate lg:inline">{currentLabel}</span>
+          <span className="max-w-36 truncate">{currentLabel}</span>
           {backupCount > 0 && <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>}
         </Button>
       </PopoverTrigger>
@@ -357,70 +357,70 @@ function TaskDetailInner() {
     </Button>
   );
 
+  const taskTitle = task.name || task.description;
   return (
     <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
-      {/* Top fixed area */}
-      <header className="sticky top-0 z-10 bg-background">
-        <div className="flex h-14 items-center gap-2 border-b px-4 lg:px-6">
+      <div className="bg-background px-4 pt-4 lg:px-6">
+        <div className="flex min-w-0 items-center gap-1.5">
           <SidebarTrigger className="-ml-1 text-muted-foreground" />
-          <Button asChild variant="ghost" size="icon-sm" className="text-muted-foreground">
-            <Link href="/function/tasks">
-              <ArrowLeftIcon />
+          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+            <Link href="/function/tasks" className="shrink-0 transition-colors hover:text-foreground">
+              Tasks
             </Link>
-          </Button>
-          <div className="flex min-w-0 flex-1 flex-col justify-center">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h1 className="min-w-0 truncate text-sm font-medium" title={task.name || task.description}>
-                {task.name || task.description}
-              </h1>
-              <code className="hidden shrink-0 font-mono text-xs text-muted-foreground sm:inline">{task.id}</code>
-            </div>
-            <p className="truncate text-xs text-muted-foreground">{task.goal}</p>
-          </div>
-          <Separator orientation="vertical" className="mx-1 hidden h-4 sm:block" />
-          <div className="flex shrink-0 items-center gap-1.5">
-            <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
-            <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
-            {canArchive ? (
-              <AlertDialog>
-                <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
-                <AlertDialogContent>
-                  <AlertDialogHeader>
-                    <AlertDialogTitle>Archive task #{task.id}?</AlertDialogTitle>
-                    <AlertDialogDescription>
-                      The task graph, related records, exclusive assets and traffic, working files, and LLM history will
-                      be compressed into cold storage. Once archiving completes, restore it from the "Archived" tab of
-                      the task list.
-                    </AlertDialogDescription>
-                  </AlertDialogHeader>
-                  <AlertDialogFooter>
-                    <AlertDialogCancel>Cancel</AlertDialogCancel>
-                    <AlertDialogAction onClick={() => void archiveTask()}>Confirm archive</AlertDialogAction>
-                  </AlertDialogFooter>
-                </AlertDialogContent>
-              </AlertDialog>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span className="inline-flex">{archiveTrigger}</span>
-                </TooltipTrigger>
-                <TooltipContent>{archiveDisabledReason}</TooltipContent>
-              </Tooltip>
-            )}
-            <Button size="lg" variant={controlVariant} onClick={togglePause} disabled={terminal}>
-              {controlIcon}
-              {controlLabel}
-            </Button>
-          </div>
+            <span className="shrink-0">/</span>
+            <span className="truncate">{taskTitle}</span>
+          </nav>
         </div>
+        <PageHeader
+          className="mt-3"
+          title={taskTitle}
+          titleClassName="break-words"
+          subtitle={task.goal}
+          actions={
+            <>
+              <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+              <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+              {canArchive ? (
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>Archive task #{task.id}?</AlertDialogTitle>
+                      <AlertDialogDescription>
+                        The task graph, related records, exclusive assets and traffic, working files, and LLM history
+                        will be compressed into cold storage. Once archiving completes, restore it from the "Archived"
+                        tab of the task list.
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>Cancel</AlertDialogCancel>
+                      <AlertDialogAction onClick={() => void archiveTask()}>Confirm archive</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <span className="inline-flex">{archiveTrigger}</span>
+                  </TooltipTrigger>
+                  <TooltipContent>{archiveDisabledReason}</TooltipContent>
+                </Tooltip>
+              )}
+              <Button variant={controlVariant} onClick={togglePause} disabled={terminal}>
+                {controlIcon}
+                {controlLabel}
+              </Button>
+            </>
+          }
+        />
         {/* Tabs */}
-        <div className="no-scrollbar min-w-0 overflow-x-auto border-b px-4 lg:px-6">
-          <TabsList variant="line" className="h-10 min-w-max">
+        <div className="no-scrollbar mt-4 min-w-0 overflow-x-auto">
+          <TabsList variant="line" className="h-9 min-w-max">
             {TABS.map((t) => (
-              <TabsTrigger key={t.value} value={t.value} className="text-xs">
+              <TabsTrigger key={t.value} value={t.value} className="px-3 text-[13px]">
                 {t.label}
                 {t.value === "intercept" && interceptPendingCount > 0 && (
-                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-ochre/15 px-1 font-semibold text-[10px] text-ochre-strong leading-none">
+                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground leading-none tabular-nums">
                     {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
                   </span>
                 )}
@@ -428,7 +428,7 @@ function TaskDetailInner() {
             ))}
           </TabsList>
         </div>
-      </header>
+      </div>
 
       {/* Tab content */}
       <div className="flex flex-1 flex-col gap-5 p-4 lg:p-6">

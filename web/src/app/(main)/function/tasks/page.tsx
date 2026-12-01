@@ -46,6 +46,7 @@ import {
 import { toast } from "sonner";
 
 import { AssetInterceptRulesEditor } from "@/components/asset-intercept-rules-editor";
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { TaskLLMProfileChain } from "@/components/task-llm-profile-chain";
@@ -784,22 +785,25 @@ export default function TasksPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <span className="label-caps">Functions</span>
-          <h1 className="font-medium text-xl tracking-tight">Tasks</h1>
-          <p className="text-muted-foreground text-xs">Persistent exploration tasks and their categories</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Tasks"
+        subtitle="Persistent exploration tasks and their categories"
+        actions={
+          <CreateTaskSheet
+            tasks={tasks}
+            categories={categories}
+            onCreated={refreshCategoriesAndTasks}
+            onCategoriesChanged={refreshCategoriesAndTasks}
+          />
+        }
+      />
       <Tabs value={activeTab} onValueChange={setActiveTab} className="flex flex-1 flex-col gap-4">
-        <Card className="flex flex-1 flex-col gap-0 py-0">
-          <div className="border-border/80 border-b px-4 py-2 lg:px-6">
-            <TabsList>
-              <TabsTrigger value="current">Current tasks</TabsTrigger>
-              <TabsTrigger value="archived">Archived</TabsTrigger>
-            </TabsList>
-          </div>
-          <TabsContent value="current" className="flex flex-col">
+        <TabsList>
+          <TabsTrigger value="current">Current tasks</TabsTrigger>
+          <TabsTrigger value="archived">Archived</TabsTrigger>
+        </TabsList>
+        <TabsContent value="current" className="flex flex-1 flex-col">
+          <Card className="flex flex-1 flex-col gap-0 py-0">
             <div className="flex flex-wrap items-center gap-2 border-border/80 border-b px-4 py-4 lg:px-6">
               <div className="relative w-full sm:max-w-xs">
                 <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2" />
@@ -911,19 +915,15 @@ export default function TasksPage() {
                   <BulkDeleteTasksDialog ids={[...selectedIds]} onDelete={deleteTasks} />
                 </>
               )}
-              <ConcurrencySettingsDialog />
-              <CategoryManagementSheet
-                categories={categories}
-                tasks={tasks}
-                onChanged={refreshCategoriesAndTasks}
-                onTaskMoved={applyTaskCategoryMove}
-              />
-              <CreateTaskSheet
-                tasks={tasks}
-                categories={categories}
-                onCreated={refreshCategoriesAndTasks}
-                onCategoriesChanged={refreshCategoriesAndTasks}
-              />
+              <div className="ml-auto flex items-center gap-2">
+                <ConcurrencySettingsDialog />
+                <CategoryManagementSheet
+                  categories={categories}
+                  tasks={tasks}
+                  onChanged={refreshCategoriesAndTasks}
+                  onTaskMoved={applyTaskCategoryMove}
+                />
+              </div>
             </div>
 
             {tasks.length === 0 ? (
@@ -1031,11 +1031,13 @@ export default function TasksPage() {
                 setPage(1);
               }}
             />
-          </TabsContent>
-          <TabsContent value="archived" className="flex flex-col">
+          </Card>
+        </TabsContent>
+        <TabsContent value="archived" className="flex flex-1 flex-col">
+          <Card className="flex flex-1 flex-col gap-0 py-0">
             <TaskArchivesPanel onChanged={load} />
-          </TabsContent>
-        </Card>
+          </Card>
+        </TabsContent>
       </Tabs>
     </div>
   );
@@ -1135,7 +1137,7 @@ function ConcurrencySettingsDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button size="sm" variant="outline" className="ml-auto" aria-label="Task concurrency settings">
+        <Button size="sm" variant="outline" aria-label="Task concurrency settings">
           <SlidersHorizontalIcon /> Concurrency
         </Button>
       </DialogTrigger>
@@ -1218,7 +1220,7 @@ const TaskRow = React.memo(function TaskRow({
         />
       </TableCell>
       <TableCell>
-        <code className="bg-muted rounded px-1.5 py-0.5 font-mono text-xs">{task.id}</code>
+        <code className="bg-muted rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums">{task.id}</code>
       </TableCell>
       <TableCell className="font-medium">
         <div className="flex max-w-[184px] min-w-0 items-center gap-2" title={task.description || undefined}>
@@ -1259,9 +1261,9 @@ const TaskRow = React.memo(function TaskRow({
           const seg = (n: number, cls: string) => <span className={n > 0 ? cls : "text-muted-foreground"}>{n}</span>;
           return (
             <span className="font-medium whitespace-nowrap" title="Critical / High / Medium / Low">
-              {seg(f.critical, "text-destructive")}
+              {seg(f.critical, "text-primary")}
               <span className="text-muted-foreground">/</span>
-              {seg(f.high, "text-primary")}
+              {seg(f.high, "text-sev-high-strong")}
               <span className="text-muted-foreground">/</span>
               {seg(f.medium, "text-ochre-strong")}
               <span className="text-muted-foreground">/</span>
@@ -1277,7 +1279,7 @@ const TaskRow = React.memo(function TaskRow({
           <span className="text-muted-foreground">0</span>
         )}
       </TableCell>
-      <TableCell className="text-muted-foreground text-right text-xs whitespace-nowrap tabular-nums">
+      <TableCell className="text-muted-foreground text-right font-mono text-xs whitespace-nowrap tabular-nums">
         {fmtDateTime(task.created_unix)}
       </TableCell>
       <TableCell
@@ -1941,7 +1943,7 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                         {archive.task_name || archive.task_description || `Task #${archive.task_id}`}
                       </span>
                       <span className="text-muted-foreground truncate text-xs">
-                        #{archive.task_id} · {archive.task_description}
+                        <span className="font-mono tabular-nums">#{archive.task_id}</span> · {archive.task_description}
                       </span>
                     </div>
                   </TableCell>
@@ -1949,11 +1951,11 @@ function TaskArchivesPanel({ onChanged }: { onChanged: () => void }) {
                     <StatusBadge domain="task" value={archive.original_status} dot />
                   </TableCell>
                   <TableCell className="text-muted-foreground">{archive.category_name || "Uncategorized"}</TableCell>
-                  <TableCell className="text-muted-foreground whitespace-nowrap text-xs">
+                  <TableCell className="text-muted-foreground whitespace-nowrap font-mono text-xs tabular-nums">
                     {archiveDate(archive.archived_at || archive.requested_at)}
                   </TableCell>
                   <TableCell
-                    className="whitespace-nowrap text-xs"
+                    className="whitespace-nowrap font-mono text-xs tabular-nums"
                     title={`Before compression: ${formatArchiveBytes(archive.original_size)}`}
                   >
                     {archiveCompressionLabel(archive)}
