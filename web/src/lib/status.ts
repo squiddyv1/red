@@ -1,31 +1,49 @@
 // Centralised status → color/label semantics, reused across the whole app.
 // Spec §8.3: intent / coverage / task / severity each have a consistent color set.
 
-export type Tone = "neutral" | "blue" | "green" | "amber" | "red" | "rose" | "violet" | "slate" | "brand";
+export type Tone =
+  | "neutral"
+  | "blue"
+  | "green"
+  | "amber"
+  | "red"
+  | "rose"
+  | "violet"
+  | "slate"
+  | "brand"
+  | "ochre"
+  | "steel";
 
+// Direction A uses colour as a signal, not decoration: severity gets the solid
+// red / warm tints, success states get the sage tint, and every other status is
+// a quiet neutral outline.
 export const toneClasses: Record<Tone, string> = {
-  neutral: "bg-muted text-muted-foreground border-transparent",
-  blue: "bg-steel/12 text-steel-strong border-steel/25",
-  green: "bg-sage/14 text-sage-strong border-sage/30",
-  amber: "bg-ochre/12 text-ochre-strong border-ochre/30",
-  red: "bg-destructive/10 text-destructive border-destructive/25",
-  // rose is used for "Critical" — a solid high-emphasis fill clearly above the soft red outline of "High".
-  rose: "bg-destructive text-white border-destructive",
-  violet: "bg-sand/20 text-ochre-strong border-sand/40",
-  slate: "bg-steel/16 text-steel-strong border-steel/50",
-  brand: "bg-primary/10 text-primary border-primary/20",
+  neutral: "border-border bg-transparent text-muted-foreground",
+  blue: "border-border bg-transparent text-muted-foreground",
+  green: "border-transparent bg-sage text-sage-strong",
+  amber: "border-border bg-transparent text-muted-foreground",
+  red: "border-border bg-transparent text-muted-foreground",
+  // rose = "Critical": the only solid red chip besides the primary button.
+  rose: "border-transparent bg-primary text-primary-foreground",
+  violet: "border-border bg-transparent text-muted-foreground",
+  slate: "border-border bg-transparent text-muted-foreground",
+  brand: "border-transparent bg-sev-high text-sev-high-strong",
+  ochre: "border-transparent bg-ochre text-ochre-strong",
+  steel: "border-transparent bg-steel text-steel-strong",
 };
 
 export const toneDot: Record<Tone, string> = {
   neutral: "bg-muted-foreground",
-  blue: "bg-steel",
-  green: "bg-sage",
-  amber: "bg-ochre",
-  red: "bg-destructive",
-  rose: "bg-white",
-  violet: "bg-sand",
-  slate: "bg-steel",
-  brand: "bg-primary",
+  blue: "bg-muted-foreground",
+  green: "bg-sage-strong",
+  amber: "bg-muted-foreground",
+  red: "bg-muted-foreground",
+  rose: "bg-primary-foreground",
+  violet: "bg-muted-foreground",
+  slate: "bg-muted-foreground",
+  brand: "bg-sev-high-strong",
+  ochre: "bg-ochre-strong",
+  steel: "bg-steel-strong",
 };
 
 interface StatusMeta {
@@ -61,14 +79,14 @@ const task: Record<string, StatusMeta> = {
 const severity: Record<string, StatusMeta> = {
   critical: { label: "Critical", tone: "rose" },
   high: { label: "High", tone: "brand" },
-  medium: { label: "Medium", tone: "amber" },
-  low: { label: "Low", tone: "slate" },
+  medium: { label: "Medium", tone: "ochre" },
+  low: { label: "Low", tone: "steel" },
 };
 
 const finding: Record<string, StatusMeta> = {
   pending: { label: "Pending", tone: "amber" },
   in_progress: { label: "In progress", tone: "blue" },
-  confirmed: { label: "Confirmed", tone: "red" },
+  confirmed: { label: "Confirmed", tone: "green" },
   resolved: { label: "Resolved", tone: "green" },
   fixed: { label: "Fixed", tone: "green" },
   false_positive: { label: "False positive", tone: "slate" },
@@ -78,7 +96,7 @@ const finding: Record<string, StatusMeta> = {
 };
 
 const engine: Record<string, StatusMeta> = {
-  exploring: { label: "Exploring", tone: "blue" },
+  exploring: { label: "Exploring", tone: "green" },
   paused: { label: "Paused", tone: "amber" },
   stalled: { label: "Stalled", tone: "red" },
   idle: { label: "Idle", tone: "neutral" },

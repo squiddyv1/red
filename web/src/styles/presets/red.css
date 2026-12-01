@@ -1,0 +1,135 @@
+/*
+  Red — the single application theme (light + dark).
+  Applied unconditionally: no preset attribute, cookie or generator is involved.
+*/
+
+:root {
+  --radius: 1rem;
+
+  --background: #f6f8fb;
+  --foreground: #1b1f24;
+  --card: #ffffff;
+  --card-foreground: #1b1f24;
+  --popover: #ffffff;
+  --popover-foreground: #1b1f24;
+
+  --primary: #d7263d;
+  --primary-foreground: #ffffff;
+  --secondary: #eef2f7;
+  --secondary-foreground: #1b1f24;
+  --muted: #eef2f7;
+  --muted-foreground: #5f6b7a;
+  --accent: #fde8eb;
+  --accent-foreground: #b3152b;
+  --destructive: #d7263d;
+
+  --panel-ink: #1b1f24;
+  --panel-ink-foreground: #f6f8fb;
+
+  --border: #e3e8ef;
+  --input: #e3e8ef;
+  --ring: #d7263d;
+
+  --chart-1: #1b1f24;
+  --chart-2: #9aa4b2;
+  --chart-3: #d7263d;
+  --chart-4: #c2410c;
+  --chart-5: #475569;
+
+  --sage: #dcfce7;
+  --sage-strong: #15803d;
+  --ochre: #fef3c7;
+  --ochre-strong: #a16207;
+  --steel: #e8edf3;
+  --steel-strong: #475569;
+  --sand: #f1f3f6;
+  --sev-high: #ffedd5;
+  --sev-high-strong: #c2410c;
+
+  --sidebar: #f6f8fb;
+  --sidebar-foreground: #1b1f24;
+  --sidebar-primary: #d7263d;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #fde8eb;
+  --sidebar-accent-foreground: #b3152b;
+  --sidebar-border: transparent;
+  --sidebar-ring: #d7263d;
+
+  --font-sans:
+    "Google Sans Flex Variable", "Google Sans Flex", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue",
+    Arial, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono:
+    "Google Sans Code Variable", "Google Sans Code", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono",
+    monospace;
+
+  /* Shadows are reserved for popovers and dialogs in the new design */
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 1px 2px -1px rgb(16 24 40 / 0.08);
+  --shadow: 0 1px 3px -1px rgb(16 24 40 / 0.1);
+  --shadow-md: 0 10px 24px -16px rgb(16 24 40 / 0.22);
+  --shadow-lg: 0 16px 32px -20px rgb(16 24 40 / 0.24);
+  --shadow-xl: 0 20px 40px -24px rgb(16 24 40 / 0.26);
+  --shadow-2xl: 0 24px 48px -28px rgb(16 24 40 / 0.3);
+}
+
+.dark {
+  --background: #0e1013;
+  --foreground: #e8ebef;
+  --card: #16191e;
+  --card-foreground: #e8ebef;
+  --popover: #16191e;
+  --popover-foreground: #e8ebef;
+
+  --primary: #ff5a6a;
+  --primary-foreground: #22060b;
+  --secondary: #1e232a;
+  --secondary-foreground: #e8ebef;
+  --muted: #1e232a;
+  --muted-foreground: #9aa4b2;
+  --accent: #3a1a20;
+  --accent-foreground: #ff8a96;
+  --destructive: #ff5a6a;
+
+  --panel-ink: #16191e;
+  --panel-ink-foreground: #e8ebef;
+
+  --border: #262c34;
+  --input: #262c34;
+  --ring: #ff5a6a;
+
+  --chart-1: #e8ebef;
+  --chart-2: #9aa4b2;
+  --chart-3: #ff5a6a;
+  --chart-4: #fb923c;
+  --chart-5: #94a3b8;
+
+  --sage: #12301d;
+  --sage-strong: #4ade80;
+  --ochre: #332a0e;
+  --ochre-strong: #facc15;
+  --steel: #222833;
+  --steel-strong: #94a3b8;
+  --sand: #1b2027;
+  --sev-high: #3a2214;
+  --sev-high-strong: #fb923c;
+
+  --sidebar: #0e1013;
+  --sidebar-foreground: #e8ebef;
+  --sidebar-primary: #ff5a6a;
+  --sidebar-primary-foreground: #22060b;
+  --sidebar-accent: #3a1a20;
+  --sidebar-accent-foreground: #ff8a96;
+  --sidebar-border: transparent;
+  --sidebar-ring: #ff5a6a;
+
+  --shadow-2xs: 0 0 #0000;
+  --shadow-xs: 0 0 #0000;
+  --shadow-sm: 0 1px 2px -1px rgb(0 0 0 / 0.45);
+  --shadow: 0 1px 3px -1px rgb(0 0 0 / 0.5);
+  --shadow-md: 0 10px 24px -16px rgb(0 0 0 / 0.55);
+  --shadow-lg: 0 16px 32px -20px rgb(0 0 0 / 0.6);
+  --shadow-xl: 0 20px 40px -24px rgb(0 0 0 / 0.65);
+  --shadow-2xl: 0 24px 48px -28px rgb(0 0 0 / 0.7);
+}
