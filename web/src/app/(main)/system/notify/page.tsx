@@ -16,6 +16,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "
 import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
+import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
 import type { NotificationChannel, NotificationFilter, NotificationMeta } from "@/lib/types";
 
@@ -40,7 +41,7 @@ import { formatBacklog, StatTile } from "./_components/stat-tile";
 export default function NotifyPage() {
   const [meta, setMeta] = React.useState<NotificationMeta | null>(null);
   const [channels, setChannels] = React.useState<NotificationChannel[]>([]);
-  const [tab, setTab] = React.useState<"channels" | "deliveries">("channels");
+  const [tab, setTab] = useQueryState("tab", "channels", ["channels", "deliveries"]);
 
   const [open, setOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<NotificationChannel | null>(null);
@@ -340,7 +341,7 @@ export default function NotifyPage() {
         </CardContent>
       </Card>
 
-      <Tabs value={tab} onValueChange={(v) => setTab(v as "channels" | "deliveries")} className="flex flex-col gap-4">
+      <Tabs value={tab} onValueChange={setTab} className="flex flex-col gap-4">
         <TabsList>
           <TabsTrigger value="channels">Channels</TabsTrigger>
           <TabsTrigger value="deliveries">Delivery log</TabsTrigger>

@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useRecordHistory } from "@/hooks/use-record-history";
 import { api } from "@/lib/api";
 import type { LLMRecordDetail, LLMRecordItem, LLMTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -135,7 +136,7 @@ export default function LLMRecordsPage() {
   const [recBusy, setRecBusy] = React.useState(false);
 
   // Inline detail panel (Burp-style split, not a dialog)
-  const [selected, setSelected] = React.useState<LLMRecordItem | null>(null);
+  const [selected, setSelected] = useRecordHistory<LLMRecordItem>("record", records);
   const [detail, setDetail] = React.useState<LLMRecordDetail | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
   // Normalized view / raw HTTP view. The raw exchange is the only authoritative source when debugging

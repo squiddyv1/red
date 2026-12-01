@@ -138,8 +138,8 @@ function Row({
           <Link
             href={
               f.inherited
-                ? `/function/findings/detail?id=${f.finding_id}&context_task=${contextTaskId}`
-                : `/function/findings/detail?id=${f.finding_id}`
+                ? `/function/findings/detail?id=${f.finding_id}&context_task=${contextTaskId}&from_task=${contextTaskId}`
+                : `/function/findings/detail?id=${f.finding_id}&from_task=${contextTaskId}`
             }
             className="text-muted-foreground hover:text-primary hidden w-16 shrink-0 items-center justify-end gap-0.5 text-xs sm:inline-flex"
             title="View vulnerability details"

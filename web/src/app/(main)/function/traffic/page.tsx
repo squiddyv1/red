@@ -48,7 +48,10 @@ import { SortableHead } from "@/components/ui/sortable-head";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useQueryState } from "@/hooks/use-query-state";
+import { useRecordHistory } from "@/hooks/use-record-history";
 import { api } from "@/lib/api";
+import { updateQuery } from "@/lib/navigation";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import { httpStatusChipClass } from "@/lib/status";
 import type { TrafficDetail, TrafficExchange, TrafficHARImportResult, TrafficHost, TrafficResp } from "@/lib/types";
@@ -173,7 +176,10 @@ export default function TrafficPage() {
   const [sort, setSort] = useStoredSortPreference<SortField>(SORT_STORAGE_KEY, SORT_FIELDS, "ts", "desc");
 
   const [traffic, setTraffic] = React.useState<TrafficResp | null>(null);
-  const [selected, setSelected] = React.useState<TrafficExchange | null>(null);
+  // The open exchange and both tab rows live in the URL: back/forward restores
+  // the list tab, the inspected row and its detail tab.
+  const [selected, setSelected] = useRecordHistory<TrafficExchange>("exchange", traffic?.exchanges ?? []);
+  const [tab, setTab] = useQueryState("tab", "captures", ["captures", "rules"]);
   const [detail, setDetail] = React.useState<TrafficDetail | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
 
@@ -185,7 +191,7 @@ export default function TrafficPage() {
   const [deleteMode, setDeleteMode] = React.useState<"filter" | "selected" | "all" | null>(null); // null = dialog closed
   const [deleting, setDeleting] = React.useState(false);
   const [reloadTick, setReloadTick] = React.useState(0); // manual refetch trigger
-  const [detailTab, setDetailTab] = React.useState("request");
+  const [detailTab, setDetailTab] = useQueryState("dtab", "request", ["request", "response", "stream", "replay"]);
 
   // HAR 1.2 import/export state.
   const harInputRef = React.useRef<HTMLInputElement | null>(null);
@@ -362,7 +368,6 @@ export default function TrafficPage() {
 
   // Lazy-load the raw request/response for the selected exchange.
   React.useEffect(() => {
-    setDetailTab("request");
     if (!selected) {
       setDetail(null);
       return;
@@ -459,6 +464,10 @@ export default function TrafficPage() {
 
   const exchanges = React.useMemo(() => traffic?.exchanges ?? [], [traffic]);
   const streamKind = streamKindOf(detail, selected);
+  // Stream and replay exist on different kinds of exchange; a URL tab left over
+  // from the previous row falls back to Request instead of an empty panel.
+  const activeDetailTab =
+    (detailTab === "stream" && !streamKind) || (detailTab === "replay" && streamKind) ? "request" : detailTab;
   const total = traffic?.total ?? exchanges.length;
   const pageCount = Math.max(1, Math.ceil(total / size));
   const rangeStart = total === 0 ? 0 : page * size + 1;
@@ -550,7 +559,7 @@ export default function TrafficPage() {
         </Alert>
       ) : null}
 
-      <Tabs defaultValue="captures" className="flex min-h-0 flex-1 flex-col gap-3">
+      <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col gap-3">
         <TabsList>
           <TabsTrigger value="captures">Captures</TabsTrigger>
           <TabsTrigger value="rules">Rewrite rules</TabsTrigger>
@@ -883,7 +892,12 @@ export default function TrafficPage() {
                       <TableRow
                         key={e.id}
                         className={cn("cursor-pointer", selected?.id === e.id && "bg-accent hover:bg-accent")}
-                        onClick={() => setSelected(e)}
+                        onClick={() => {
+                          // A new exchange starts on Request; replace so this
+                          // normalization rides on the row's history entry.
+                          setSelected(e);
+                          updateQuery({ dtab: null }, "replace");
+                        }}
                       >
                         <TableCell>
                           <Checkbox
@@ -983,7 +997,7 @@ export default function TrafficPage() {
                 <SheetTitle className="break-all font-mono">{selected.host}</SheetTitle>
                 <SheetDescription className="break-all font-mono">{selected.url}</SheetDescription>
               </SheetHeader>
-              <Tabs value={detailTab} onValueChange={setDetailTab} className="min-h-0 flex-1 gap-0">
+              <Tabs value={activeDetailTab} onValueChange={setDetailTab} className="min-h-0 flex-1 gap-0">
                 <TabsList className={cn("mx-5 mt-4 grid w-auto", streamKind ? "grid-cols-4" : "grid-cols-3")}>
                   <TabsTrigger value="request">Request</TabsTrigger>
                   <TabsTrigger value="response">Response</TabsTrigger>

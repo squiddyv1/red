@@ -52,11 +52,13 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
+import { useQueryState } from "@/hooks/use-query-state";
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { mergeActivities } from "@/lib/activity-merge";
 import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
+import { updateQuery } from "@/lib/navigation";
 import { isBtwCommand } from "@/lib/side-questions";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -1068,20 +1070,25 @@ export default function ChatPage() {
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [convs, setConvs] = React.useState<Conversation[]>([]);
   const [agentFilter, setAgentFilter] = React.useState<string | null>(null);
-  const [selectedId, setSelectedId] = React.useState<number | null>(null);
-  const [sourceRequested, setSourceRequested] = React.useState(false);
+  // The open conversation lives in the URL (?c=<id>), so back/forward moves
+  // between threads. Selecting pushes an entry; switching threads also drops
+  // the approval focus, which belongs to the thread it was opened from.
+  const [conversationID] = useQueryState("c", "");
+  const selectedId = /^[1-9]\d*$/.test(conversationID) ? Number(conversationID) : null;
+  const setSelectedId = React.useCallback((next: React.SetStateAction<number | null>) => {
+    const raw = new URLSearchParams(window.location.search).get("c");
+    const current = raw && /^[1-9]\d*$/.test(raw) ? Number(raw) : null;
+    const id = typeof next === "function" ? next(current) : next;
+    if (id !== current) updateQuery({ c: id === null ? null : String(id), approval: null });
+  }, []);
+  const [approvalID] = useQueryState("approval", "");
+  const sourceRequested = Boolean(approvalID);
   const [convsLoaded, setConvsLoaded] = React.useState(false);
   const selectConversation = React.useCallback(
     (id: number | null) => {
-      if (id !== selectedId) {
-        const url = new URL(window.location.href);
-        url.searchParams.delete("approval");
-        setSourceRequested(false);
-        window.history.replaceState(null, "", url);
-      }
       setSelectedId(id);
     },
-    [selectedId],
+    [setSelectedId],
   );
 
   const [renamingId, setRenamingId] = React.useState<number | null>(null);
@@ -1179,27 +1186,9 @@ export default function ChatPage() {
     });
   }, []);
 
-  // Restore the open conversation from the URL (?c=<id>) on mount, so a refresh
-  // returns to the same thread instead of the empty draft view. Runs after
-  // hydration (not a lazy useState init) to avoid a server/client mismatch.
-  React.useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    setSourceRequested(params.has("approval"));
-    const c = params.get("c");
-    const id = c ? Number(c) : NaN;
-    if (Number.isFinite(id)) setSelectedId(id);
-  }, []);
-  // Mirror the current selection into the URL (replaceState → no history spam). A
-  // selectedId with no matching conversation (e.g. a stale ?c=, or a just-created
-  // one before reloadConvs lands) simply renders the draft view — harmless — so we
-  // deliberately do NOT auto-clear it here (that raced new-conversation creation).
-  React.useEffect(() => {
-    const url = new URL(window.location.href);
-    if (selectedId != null) url.searchParams.set("c", String(selectedId));
-    else url.searchParams.delete("c");
-    window.history.replaceState(null, "", url);
-  }, [selectedId]);
-
+  // A stale ?c= (deleted conversation, or a just-created one before reloadConvs
+  // lands) simply renders the draft view — harmless — so we deliberately do not
+  // auto-clear it here; that raced new-conversation creation.
   const selected = React.useMemo(() => convs.find((c) => c.id === selectedId) ?? null, [convs, selectedId]);
   const agentByKey = React.useMemo(() => new Map(agents.map((agent) => [agent.key, agent])), [agents]);
   const filteredConversations = React.useMemo(
@@ -1295,7 +1284,7 @@ export default function ChatPage() {
         toast.error("Delete failed: " + (e as Error).message);
       }
     },
-    [reloadConvs],
+    [reloadConvs, setSelectedId],
   );
 
   async function deleteSelectedConversations() {
