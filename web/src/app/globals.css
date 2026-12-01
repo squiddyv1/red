@@ -70,7 +70,15 @@
     font-family: var(--font-sans);
     font-size: 0.875rem;
     line-height: 1.55;
-    letter-spacing: -0.005em;
+    /*
+     * Do not add a negative letter-spacing here. At 11-12px it shaves the word
+     * space down until "Traffic evidence 0" reads as one word on 1x displays.
+     *
+     * geometricPrecision keeps glyph advances on subpixel positions instead of
+     * rounding them to whole pixels, which is what collapsed the spaces in the
+     * low-DPI/headless rasterizer.
+     */
+    text-rendering: geometricPrecision;
     -webkit-font-smoothing: antialiased;
   }
   html {
@@ -81,7 +89,7 @@
   h3,
   h4 {
     font-weight: 500;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.01em;
   }
   ::selection {
     background: color-mix(in srgb, var(--primary) 18%, transparent);
