@@ -8,12 +8,12 @@ import {
   ChevronRightIcon,
   CopyIcon,
   Loader2Icon,
-  RadioIcon,
   SearchIcon,
   Trash2Icon,
   XIcon,
 } from "lucide-react";
 
+import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -108,7 +108,7 @@ function CopyButton({ text }: { text: string }) {
       title={copied ? "Copied" : "Copy content"}
       onClick={copy}
     >
-      {copied ? <CheckIcon className="size-3 text-emerald-600" /> : <CopyIcon className="size-3" />}
+      {copied ? <CheckIcon className="text-sage-strong size-3" /> : <CopyIcon className="size-3" />}
     </Button>
   );
 }
@@ -282,14 +282,14 @@ export default function LLMRecordsPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <RadioIcon className="h-5 w-5 text-muted-foreground" />
-          <h1 className="text-xl font-semibold tracking-tight">LLM recording</h1>
-          <Badge variant="secondary">{total}</Badge>
-        </div>
-      </div>
+      <PageHeader
+        title="LLM recording"
+        subtitle={
+          <>
+            Raw model exchanges captured for debugging · <span className="tabular-nums">{total} total</span>
+          </>
+        }
+      />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -347,7 +347,7 @@ export default function LLMRecordsPage() {
         </Select>
 
         {/* Recording on/off — off means no LLM calls are recorded */}
-        <div className="flex items-center gap-2 rounded-md border px-2.5 py-1">
+        <div className="flex items-center gap-2 rounded-full bg-muted/60 px-3 py-1">
           <Switch
             id="llm-rec-toggle"
             size="sm"
@@ -436,7 +436,7 @@ export default function LLMRecordsPage() {
                         {rec.task_id ? `#${rec.task_id}` : "-"}
                       </TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="text-xs font-mono">
+                        <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                           {rec.worker || "-"}
                         </Badge>
                       </TableCell>
@@ -447,24 +447,25 @@ export default function LLMRecordsPage() {
                         <span className="text-xs font-mono">{rec.model || "-"}</span>
                       </TableCell>
                       <TableCell>
-                        <span className={cn("text-xs", rec.latency_ms > 30000 && "text-amber-500")}>
+                        <span
+                          className={cn(
+                            "font-mono text-xs tabular-nums",
+                            rec.latency_ms > 30000 && "text-ochre-strong",
+                          )}
+                        >
                           {fmtLatency(rec.latency_ms)}
                         </span>
                       </TableCell>
                       <TableCell>
-                        <span className="text-xs">
+                        <span className="font-mono text-xs tabular-nums">
                           {fmtTokens(rec.input_tokens)} / {fmtTokens(rec.output_tokens)}
                         </span>
                       </TableCell>
                       <TableCell>
                         {rec.status === "ok" ? (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">
-                            OK
-                          </Badge>
+                          <Badge className="bg-sage text-xs text-sage-strong">OK</Badge>
                         ) : (
-                          <Badge variant="destructive" className="text-xs">
-                            Error
-                          </Badge>
+                          <Badge className="bg-accent text-xs text-accent-foreground">Error</Badge>
                         )}
                       </TableCell>
                     </TableRow>
@@ -480,32 +481,30 @@ export default function LLMRecordsPage() {
           <Card className="flex h-[42%] min-h-0 flex-col overflow-hidden py-0">
             {/* Detail header */}
             <div className="flex items-center gap-2 border-b px-3 py-2">
-              <Badge variant="outline" className="text-xs font-mono">
+              <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                 #{selected.id}
               </Badge>
-              <Badge variant="outline" className="text-xs font-mono">
+              <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                 {selected.profile_name || "-"}
               </Badge>
-              <Badge variant="outline" className="text-xs font-mono">
+              <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                 {selected.model || "-"}
               </Badge>
               {selected.task_id && (
-                <Badge variant="outline" className="text-xs font-mono">
+                <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                   Task #{selected.task_id}
                 </Badge>
               )}
-              <span className="text-xs text-muted-foreground">{fmtTime(selected.ts)}</span>
-              <span className={cn("text-xs", selected.latency_ms > 30000 && "text-amber-500")}>
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">{fmtTime(selected.ts)}</span>
+              <span
+                className={cn("font-mono text-xs tabular-nums", selected.latency_ms > 30000 && "text-ochre-strong")}
+              >
                 {fmtLatency(selected.latency_ms)}
               </span>
               {selected.status === "ok" ? (
-                <Badge variant="secondary" className="text-xs text-emerald-600">
-                  OK
-                </Badge>
+                <Badge className="bg-sage text-xs text-sage-strong">OK</Badge>
               ) : (
-                <Badge variant="destructive" className="text-xs">
-                  Error
-                </Badge>
+                <Badge className="bg-accent text-xs text-accent-foreground">Error</Badge>
               )}
               {/* Raw view toggle. Old records have no raw data; disable it rather than silently
                   falling back, to avoid looking like "raw matches parsed". */}
@@ -560,7 +559,7 @@ export default function LLMRecordsPage() {
                     <pre
                       className={cn(
                         "p-3 font-mono text-xs break-all whitespace-pre-wrap",
-                        selected.status !== "ok" && "text-red-600 dark:text-red-400",
+                        selected.status !== "ok" && "text-accent-foreground",
                       )}
                     >
                       {respText || "(empty)"}

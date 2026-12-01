@@ -2,8 +2,9 @@
 
 import * as React from "react";
 
-import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon, TerminalIcon } from "lucide-react";
+import { BarChart3Icon, ChevronLeftIcon, ChevronRightIcon, Loader2Icon, SearchIcon } from "lucide-react";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -126,14 +127,14 @@ export default function CommandsPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      {/* Header */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex items-center gap-2">
-          <TerminalIcon className="h-5 w-5 text-muted-foreground" />
-          <h1 className="text-xl font-semibold tracking-tight">Tool executions</h1>
-          <Badge variant="secondary">{total}</Badge>
-        </div>
-      </div>
+      <PageHeader
+        title="Tool executions"
+        subtitle={
+          <>
+            Every tool call recorded from worker sessions · <span className="tabular-nums">{total} total</span>
+          </>
+        }
+      />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -233,17 +234,17 @@ export default function CommandsPage() {
                       className={cn("cursor-pointer", selected?.id === cmd.id && "bg-accent hover:bg-accent")}
                       onClick={() => setSelected(cmd)}
                     >
-                      <TableCell className="text-xs text-muted-foreground tabular-nums">
+                      <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
                         {fmtTime(cmd.created_at)}
                       </TableCell>
                       <TableCell className="text-xs font-mono text-muted-foreground">#{cmd.exploration_id}</TableCell>
                       <TableCell>
-                        <Badge variant="outline" className="text-xs font-mono">
+                        <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                           {cmd.worker || "-"}
                         </Badge>
                       </TableCell>
                       <TableCell>
-                        <Badge variant="secondary" className="text-xs font-mono">
+                        <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                           {cmd.tool || "-"}
                         </Badge>
                       </TableCell>
@@ -254,13 +255,9 @@ export default function CommandsPage() {
                       </TableCell>
                       <TableCell>
                         {cmd.is_error ? (
-                          <Badge variant="destructive" className="text-xs">
-                            Failed
-                          </Badge>
+                          <Badge className="bg-accent text-xs text-accent-foreground">Failed</Badge>
                         ) : (
-                          <Badge variant="secondary" className="text-xs text-emerald-600">
-                            Success
-                          </Badge>
+                          <Badge className="bg-sage text-xs text-sage-strong">Success</Badge>
                         )}
                       </TableCell>
                     </TableRow>
@@ -287,7 +284,7 @@ export default function CommandsPage() {
                   {statsErrors > 0 && (
                     <>
                       {" · Failed "}
-                      <span className="tabular-nums text-red-600 dark:text-red-400">{statsErrors}</span>
+                      <span className="tabular-nums text-accent-foreground">{statsErrors}</span>
                     </>
                   )}
                 </>
@@ -309,14 +306,12 @@ export default function CommandsPage() {
                     <div className="flex items-center gap-2">
                       <span className="truncate font-mono text-xs font-medium">{s.tool}</span>
                       {s.errors > 0 && (
-                        <span className="text-[11px] tabular-nums text-red-600 dark:text-red-400">
-                          Failed {s.errors}
-                        </span>
+                        <span className="text-[11px] tabular-nums text-accent-foreground">Failed {s.errors}</span>
                       )}
                     </div>
                     <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-muted">
                       <div
-                        className="h-full rounded-full bg-primary"
+                        className="h-full rounded-full bg-steel-strong"
                         style={{ width: `${statsMax > 0 ? (s.total / statsMax) * 100 : 0}%` }}
                       />
                     </div>
@@ -342,23 +337,19 @@ export default function CommandsPage() {
                 <SheetTitle className="pr-8">Tool execution details</SheetTitle>
                 <SheetDescription>{fmtTime(selected.created_at)}</SheetDescription>
                 <div className="flex flex-wrap items-center gap-2 pt-2">
-                  <Badge variant="outline" className="text-xs font-mono">
+                  <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                     #{selected.exploration_id}
                   </Badge>
-                  <Badge variant="outline" className="text-xs font-mono">
+                  <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                     {selected.worker || "-"}
                   </Badge>
-                  <Badge variant="secondary" className="text-xs font-mono">
+                  <Badge variant="secondary" className="bg-muted font-mono text-xs text-muted-foreground">
                     {selected.tool || "-"}
                   </Badge>
                   {selected.is_error ? (
-                    <Badge variant="destructive" className="text-xs">
-                      Failed
-                    </Badge>
+                    <Badge className="bg-accent text-xs text-accent-foreground">Failed</Badge>
                   ) : (
-                    <Badge variant="secondary" className="text-xs text-emerald-600">
-                      Success
-                    </Badge>
+                    <Badge className="bg-sage text-xs text-sage-strong">Success</Badge>
                   )}
                 </div>
               </SheetHeader>
@@ -377,7 +368,7 @@ export default function CommandsPage() {
                     <pre
                       className={cn(
                         "p-5 font-mono text-xs break-all whitespace-pre-wrap",
-                        selected.is_error && "text-red-600 dark:text-red-400",
+                        selected.is_error && "text-accent-foreground",
                       )}
                     >
                       {selected.output || "(empty)"}

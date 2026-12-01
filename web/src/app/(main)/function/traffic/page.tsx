@@ -19,6 +19,7 @@ import { toast } from "sonner";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
+import { PageHeader } from "@/components/page-header";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,7 +30,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -66,16 +66,38 @@ function fmtBytes(n: number) {
   return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
 }
 
-function statusTone(status: number) {
-  if (status >= 500) return "text-red-500";
-  if (status >= 400) return "text-amber-500";
-  if (status >= 300) return "text-blue-500";
-  if (status >= 200) return "text-emerald-500";
-  return "text-muted-foreground";
+// Status and method chips reuse the shared tone vocabulary: 5xx errors, 4xx warnings,
+// 3xx neutral info, 2xx success. Red stays reserved for genuine failures.
+function statusChipClass(status: number) {
+  if (status >= 500) return "bg-accent text-accent-foreground";
+  if (status >= 400) return "bg-ochre text-ochre-strong";
+  if (status >= 300) return "bg-steel text-steel-strong";
+  if (status >= 200) return "bg-sage text-sage-strong";
+  return "bg-muted text-muted-foreground";
 }
 
+const METHOD_TONE: Record<string, string> = {
+  GET: "bg-sage text-sage-strong",
+  POST: "bg-steel text-steel-strong",
+  PUT: "bg-ochre text-ochre-strong",
+  PATCH: "bg-ochre text-ochre-strong",
+  DELETE: "bg-accent text-accent-foreground",
+  HEAD: "bg-steel text-steel-strong",
+  OPTIONS: "bg-muted text-muted-foreground",
+};
+
 function MethodBadge({ method }: { method: string }) {
-  return <Badge className="shrink-0 font-mono">{method}</Badge>;
+  const m = method.toUpperCase();
+  return (
+    <span
+      className={cn(
+        "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium leading-none",
+        METHOD_TONE[m] ?? "bg-muted text-muted-foreground",
+      )}
+    >
+      {m || "—"}
+    </span>
+  );
 }
 
 // Older captures may predate Host persistence because net/http keeps Host
@@ -339,29 +361,27 @@ export default function TrafficPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Traffic</h1>
-          <p className="text-muted-foreground text-sm">Global recording proxy · all HTTP traffic</p>
-        </div>
-        <div className="flex items-center gap-4 text-sm">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium",
-              traffic?.enabled
-                ? "border-emerald-500/20 bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                : "border-transparent bg-muted text-muted-foreground",
-            )}
-          >
-            <RadioTowerIcon className="size-3.5" />
-            {traffic?.enabled ? "Recording" : "Disabled"}
-          </span>
-          {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
-          <span className="text-xs text-muted-foreground">
-            <span className="tabular-nums">{traffic?.count ?? 0}</span> records
-          </span>
-        </div>
-      </div>
+      <PageHeader
+        title="Traffic"
+        subtitle="Global recording proxy · all HTTP traffic"
+        actions={
+          <>
+            <span
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium",
+                traffic?.enabled ? "bg-sage text-sage-strong" : "bg-muted text-muted-foreground",
+              )}
+            >
+              <RadioTowerIcon className="size-3.5" />
+              {traffic?.enabled ? "Recording" : "Disabled"}
+            </span>
+            {traffic?.proxy && <span className="font-mono text-xs text-muted-foreground">{traffic.proxy}</span>}
+            <span className="text-xs text-muted-foreground">
+              <span className="tabular-nums">{traffic?.count ?? 0}</span> records
+            </span>
+          </>
+        }
+      />
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -545,7 +565,7 @@ export default function TrafficPage() {
       </div>
 
       {/* Advanced filters (issue #177): narrow 660k+ exchanges down to the one packet. */}
-      <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-2 py-1.5">
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/50 px-3 py-2">
         <span className="pl-1 text-xs font-medium text-muted-foreground">Advanced filters</span>
         <div className="relative w-56">
           <Input
@@ -616,7 +636,7 @@ export default function TrafficPage() {
         ) : null}
       </div>
       {/* History table */}
-      <div className="flex h-[calc(100vh-15rem)] min-h-0 flex-col">
+      <div className="flex h-[calc(100vh-23rem)] min-h-0 flex-col">
         <Card className="flex min-h-0 flex-1 flex-col overflow-hidden py-0">
           <div className="min-h-0 flex-1 overflow-auto">
             <Table>
@@ -646,7 +666,7 @@ export default function TrafficPage() {
                     onSort={toggleSort}
                     className="w-36"
                   />
-                  <TableHead className="w-44">host</TableHead>
+                  <TableHead className="w-44">Host</TableHead>
                   <TableHead className="w-20">Method</TableHead>
                   <TableHead>URL</TableHead>
                   <SortableHead
@@ -657,7 +677,7 @@ export default function TrafficPage() {
                     onSort={toggleSort}
                     className="w-20"
                   />
-                  <TableHead className="w-36">content-type</TableHead>
+                  <TableHead className="w-36">Content type</TableHead>
                   <SortableHead
                     field="resp_len"
                     label="Response size"
@@ -691,7 +711,9 @@ export default function TrafficPage() {
                         }
                       />
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground tabular-nums">{fmtTime(e.ts)}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {fmtTime(e.ts)}
+                    </TableCell>
                     <TableCell className="font-mono text-xs">{e.host}</TableCell>
                     <TableCell>
                       <MethodBadge method={e.method} />
@@ -700,12 +722,17 @@ export default function TrafficPage() {
                       <span className="block truncate font-mono text-xs">{e.url}</span>
                     </TableCell>
                     <TableCell>
-                      <span className={cn("font-mono text-xs font-semibold tabular-nums", statusTone(e.status))}>
+                      <span
+                        className={cn(
+                          "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+                          statusChipClass(e.status),
+                        )}
+                      >
                         {e.status}
                       </span>
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{e.content_type}</TableCell>
-                    <TableCell className="text-right text-xs tabular-nums">{fmtBytes(e.resp_len)}</TableCell>
+                    <TableCell className="font-mono text-xs text-muted-foreground">{e.content_type}</TableCell>
+                    <TableCell className="text-right font-mono text-xs tabular-nums">{fmtBytes(e.resp_len)}</TableCell>
                   </TableRow>
                 ))}
                 {exchanges.length === 0 && (
@@ -735,10 +762,17 @@ export default function TrafficPage() {
               <SheetHeader className="border-b px-5 py-4">
                 <div className="flex items-center gap-2 pr-8">
                   <MethodBadge method={selected.method} />
-                  <Badge variant="secondary" className={cn("font-mono tabular-nums", statusTone(selected.status))}>
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums",
+                      statusChipClass(selected.status),
+                    )}
+                  >
                     {selected.status}
-                  </Badge>
-                  <span className="ml-auto text-xs text-muted-foreground tabular-nums">{fmtTime(selected.ts)}</span>
+                  </span>
+                  <span className="ml-auto font-mono text-xs text-muted-foreground tabular-nums">
+                    {fmtTime(selected.ts)}
+                  </span>
                 </div>
                 <SheetTitle className="break-all font-mono">{selected.host}</SheetTitle>
                 <SheetDescription className="break-all font-mono">{selected.url}</SheetDescription>

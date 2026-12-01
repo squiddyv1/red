@@ -18,6 +18,7 @@ import {
 import { toast } from "sonner";
 
 import { FindingRetestDialog } from "@/components/finding-retest-dialog";
+import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { TablePagination } from "@/components/table-pagination";
 import { Button } from "@/components/ui/button";
@@ -753,48 +754,12 @@ export default function FindingsPage() {
   }
 
   const statCards = [
-    {
-      label: "Total findings",
-      value: stats.total,
-      icon: BugIcon,
-      tone: "text-foreground",
-      tile: "bg-muted text-muted-foreground",
-    },
-    {
-      label: "Pending",
-      value: stats.pending,
-      icon: ClockIcon,
-      tone: "text-ochre-strong",
-      tile: "bg-ochre/10 text-ochre-strong",
-    },
-    {
-      label: "Critical",
-      value: stats.critical,
-      icon: ShieldAlertIcon,
-      tone: "text-destructive",
-      tile: "bg-destructive/10 text-destructive",
-    },
-    {
-      label: "High",
-      value: stats.high,
-      icon: TriangleAlertIcon,
-      tone: "text-primary",
-      tile: "bg-primary/10 text-primary",
-    },
-    {
-      label: "Medium",
-      value: stats.medium,
-      icon: TriangleAlertIcon,
-      tone: "text-ochre-strong",
-      tile: "bg-ochre/10 text-ochre-strong",
-    },
-    {
-      label: "Low",
-      value: stats.low,
-      icon: InfoIcon,
-      tone: "text-steel-strong",
-      tile: "bg-steel/10 text-steel-strong",
-    },
+    { label: "Total findings", value: stats.total, icon: BugIcon, tone: "text-foreground" },
+    { label: "Pending", value: stats.pending, icon: ClockIcon, tone: "text-ochre-strong" },
+    { label: "Critical", value: stats.critical, icon: ShieldAlertIcon, tone: "text-primary" },
+    { label: "High", value: stats.high, icon: TriangleAlertIcon, tone: "text-sev-high-strong" },
+    { label: "Medium", value: stats.medium, icon: TriangleAlertIcon, tone: "text-ochre-strong" },
+    { label: "Low", value: stats.low, icon: InfoIcon, tone: "text-steel-strong" },
   ];
 
   // The "current filter" count in the export dialog: both views share the same filters, only the counting source differs.
@@ -824,7 +789,7 @@ export default function FindingsPage() {
   };
 
   // The flat view and the asset view's right side are the same table + pagination, differing only in filter conditions.
-  const flatListCard = (
+  const flatListCard = (dense = false) => (
     <Card className="gap-0 py-0">
       <CardContent className="px-0">
         {flat.loading && !flat.loaded ? (
@@ -833,7 +798,7 @@ export default function FindingsPage() {
           </div>
         ) : (
           <>
-            <FindingsTable items={flat.items} selectAllLabel="Select all on this page" {...rowProps} />
+            <FindingsTable items={flat.items} selectAllLabel="Select all on this page" dense={dense} {...rowProps} />
             <TablePagination
               page={flatPage}
               pageSize={flatPageSize}
@@ -853,43 +818,42 @@ export default function FindingsPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div className="flex flex-col gap-1">
-          <span className="label-caps">Functions</span>
-          <h1 className="text-xl font-medium tracking-tight">Findings</h1>
-          <p className="text-muted-foreground text-sm">Cross-task vulnerability overview</p>
-        </div>
-        <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
-          <TabsList>
-            <TabsTrigger value="flat">All findings</TabsTrigger>
-            <TabsTrigger value="grouped">By task</TabsTrigger>
-            <TabsTrigger value="asset">By asset</TabsTrigger>
-          </TabsList>
-        </Tabs>
-      </div>
+      <PageHeader
+        title="Findings"
+        subtitle="Cross-task vulnerability overview"
+        actions={
+          <Tabs value={view} onValueChange={(v) => setView(v as FindingView)}>
+            <TabsList>
+              <TabsTrigger value="flat">All findings</TabsTrigger>
+              <TabsTrigger value="grouped">By task</TabsTrigger>
+              <TabsTrigger value="asset">By asset</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        }
+      />
       <div className="flex flex-1 flex-col gap-5">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
           {statCards.map((stat) => {
             const StatIcon = stat.icon;
             return (
-              <Card key={stat.label} className="gap-0 py-3">
-                <CardContent className="flex items-center gap-2.5 px-3">
-                  <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-md", stat.tile)}>
+              <Card key={stat.label} className="gap-1">
+                <CardHeader className="pb-0">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                     <StatIcon className="size-3.5" aria-hidden="true" />
-                  </span>
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <span className="label-caps">{stat.label}</span>
-                    <span className={cn("text-2xl font-medium tabular-nums leading-none", stat.tone)}>
-                      {stat.value}
-                    </span>
+                    {stat.label}
                   </div>
-                </CardContent>
+                  <div
+                    className={cn("text-[26px] leading-none font-medium tracking-[-0.02em] tabular-nums", stat.tone)}
+                  >
+                    {stat.value}
+                  </div>
+                </CardHeader>
               </Card>
             );
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted/40 p-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-muted/50 p-2">
           <InputGroup className="h-[38px] w-full sm:w-72">
             <InputGroupInput
               type="search"
@@ -1006,10 +970,10 @@ export default function FindingsPage() {
           </div>
         </div>
 
-        {view === "flat" && flatListCard}
+        {view === "flat" && flatListCard()}
 
         {view === "asset" && (
-          <div className="grid min-h-0 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[24rem_minmax(0,1fr)]">
+          <div className="grid min-h-0 items-start gap-4 lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
             <Card className="gap-0 py-2 lg:sticky lg:top-4">
               <CardContent className="flex flex-col px-2">
                 {assetTree.loading && !assetTree.loaded ? (
@@ -1060,7 +1024,7 @@ export default function FindingsPage() {
                 ))}
                 <span className="ml-auto shrink-0 text-[11px] tabular-nums">{flat.total} in total</span>
               </div>
-              {flatListCard}
+              {flatListCard(true)}
             </div>
           </div>
         )}
@@ -1119,7 +1083,7 @@ export default function FindingsPage() {
                             </span>
                           );
                         })}
-                        <span className="text-[11px] tabular-nums text-muted-foreground">
+                        <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
                           {fmtTime(group.last_found_at)}
                         </span>
                         {group.task_id !== null && (
@@ -1163,7 +1127,7 @@ export default function FindingsPage() {
               );
             })}
             {groups.length === 0 && (
-              <Empty className="border border-border bg-card py-10">
+              <Empty className="bg-card py-10">
                 <EmptyMedia variant="icon">
                   <SearchIcon aria-hidden="true" />
                 </EmptyMedia>
