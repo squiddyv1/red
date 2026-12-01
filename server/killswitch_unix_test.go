@@ -39,8 +39,9 @@ func TestKillLocalTaskProcesses(t *testing.T) {
 	escaped := start(taskDir, true)    // own process group: a setsid/nohup escape
 	workspace := start(taskDir, false) // inherited group, cwd inside the task dir
 	unrelated := start(otherDir, false)
+	otherTask := start(otherDir, true) // another task's shell: its own group, cwd outside this task
 	t.Cleanup(func() {
-		for _, cmd := range []*exec.Cmd{escaped, workspace, unrelated} {
+		for _, cmd := range []*exec.Cmd{escaped, workspace, unrelated, otherTask} {
 			_ = cmd.Process.Kill()
 			_, _ = cmd.Process.Wait()
 		}
@@ -65,6 +66,9 @@ func TestKillLocalTaskProcesses(t *testing.T) {
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s process survived the task kill switch", name)
 		}
+	}
+	if err := otherTask.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("kill switch terminated another task's own-group process: %v", err)
 	}
 	if err := unrelated.Process.Signal(syscall.Signal(0)); err != nil {
 		t.Fatalf("kill switch terminated an unrelated same-group process: %v", err)

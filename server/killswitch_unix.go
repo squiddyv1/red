@@ -85,13 +85,17 @@ func (p procEntry) isZombie() bool {
 }
 
 // findLocalTaskPIDs returns every live descendant of this process that belongs
-// to the task: a descendant whose process group differs from ours (a `setsid`
-// or `nohup` escape), or whose working directory is inside taskDir (an agent
-// script that kept its inherited group). The subreaper reparents double-forked
-// daemons to us, so the descendant walk still reaches them.
+// to the task: a descendant whose working directory is inside taskDir, and every
+// descendant of such a process (a `setsid`/`nohup` escape keeps its parent link or
+// is reparented to us by the subreaper, so the walk still reaches it).
+//
+// Upstream also matched any descendant in a different process group. Red runs
+// every task's shells as children of this one process without a per-task UID or
+// sandbox, and Norma puts each shell in its own group, so that rule would kill
+// the other running tasks' commands when one task is paused. Matching by the
+// task directory keeps the kill to the paused task.
 func findLocalTaskPIDs(taskDir string) []int {
 	self := os.Getpid()
-	selfPGID := syscall.Getpgrp()
 	procs := readProcTable()
 	if len(procs) == 0 {
 		return nil
@@ -117,7 +121,7 @@ func findLocalTaskPIDs(taskDir string) []int {
 				continue
 			}
 			seen[ch.pid] = true
-			inTask := inheritedMatch || ch.pgrp != selfPGID
+			inTask := inheritedMatch
 			if !inTask && cleanTaskDir != "" {
 				if cwd, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(ch.pid), "cwd")); err == nil {
 					if cwd == cleanTaskDir || strings.HasPrefix(cwd, cleanTaskDir+string(filepath.Separator)) {
