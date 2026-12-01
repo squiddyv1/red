@@ -102,8 +102,8 @@ const verification: Record<string, StatusMeta> = {
   verified: { label: "Verified", tone: "green" },
   unverified: { label: "Unverified", tone: "slate" },
   blocked: { label: "Blocked", tone: "amber" },
-  not_assessed: { label: "Not assessed", tone: "red" },
-  false_positive: { label: "False positive", tone: "neutral" },
+  not_assessed: { label: "Not assessed", tone: "neutral" },
+  false_positive: { label: "False positive", tone: "red" },
 };
 
 const engine: Record<string, StatusMeta> = {
