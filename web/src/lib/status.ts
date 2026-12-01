@@ -177,3 +177,18 @@ export type StatusDomain = keyof typeof maps;
 export function statusMeta(domain: StatusDomain, key: string): StatusMeta {
   return maps[domain][key] ?? { label: key, tone: "neutral" };
 }
+
+// httpStatusTone maps an HTTP response code to the shared tone vocabulary, so
+// the traffic list, the replay result and any other HTTP status chip agree.
+export function httpStatusTone(status: number): Tone {
+  if (status >= 500) return "red";
+  if (status >= 400) return "amber";
+  if (status >= 300) return "blue";
+  if (status >= 200) return "green";
+  return "neutral";
+}
+
+// httpStatusChipClass is the filled chip treatment for an HTTP status code.
+export function httpStatusChipClass(status: number): string {
+  return toneClasses[httpStatusTone(status)];
+}

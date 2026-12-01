@@ -95,4 +95,5 @@ jobs:
       # don't fail the job. Keep at zero errors so the debt cleared in
       # chore/web-lint can't build up again.
       - run: npm run check
+      - run: npm run test:replay
       - run: npm run build:static

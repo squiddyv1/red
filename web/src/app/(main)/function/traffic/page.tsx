@@ -7,6 +7,7 @@ import {
   ArrowUpNarrowWideIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  DownloadIcon,
   EraserIcon,
   FilterXIcon,
   ListChecksIcon,
@@ -14,13 +15,17 @@ import {
   RadioTowerIcon,
   SearchIcon,
   Trash2Icon,
+  UploadIcon,
+  XIcon,
 } from "lucide-react";
 import { toast } from "sonner";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { LinkTrafficDialog } from "@/components/link-traffic-dialog";
 import { PageHeader } from "@/components/page-header";
+import { TrafficReplayPanel } from "@/components/traffic-replay-panel";
 import { StreamMessagesPanel } from "@/components/traffic-stream-messages";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,7 +49,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import { useStoredSortPreference } from "@/lib/sort-preference";
-import type { TrafficDetail, TrafficExchange, TrafficHost, TrafficResp } from "@/lib/types";
+import { httpStatusChipClass } from "@/lib/status";
+import type { TrafficDetail, TrafficExchange, TrafficHARImportResult, TrafficHost, TrafficResp } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 function fmtTime(ts: string) {
@@ -65,16 +71,6 @@ function fmtBytes(n: number) {
   const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
   const v = n / 1024 ** i;
   return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
-}
-
-// Status and method chips reuse the shared tone vocabulary: 5xx errors, 4xx warnings,
-// 3xx neutral info, 2xx success. Red stays reserved for genuine failures.
-function statusChipClass(status: number) {
-  if (status >= 500) return "bg-accent text-accent-foreground";
-  if (status >= 400) return "bg-ochre text-ochre-strong";
-  if (status >= 300) return "bg-steel text-steel-strong";
-  if (status >= 200) return "bg-sage text-sage-strong";
-  return "bg-muted text-muted-foreground";
 }
 
 const METHOD_TONE: Record<string, string> = {
@@ -183,6 +179,14 @@ export default function TrafficPage() {
   const [deleteMode, setDeleteMode] = React.useState<"filter" | "selected" | "all" | null>(null); // null = dialog closed
   const [deleting, setDeleting] = React.useState(false);
   const [reloadTick, setReloadTick] = React.useState(0); // manual refetch trigger
+  const [detailTab, setDetailTab] = React.useState("request");
+
+  // HAR 1.2 import/export state.
+  const harInputRef = React.useRef<HTMLInputElement | null>(null);
+  const [harImporting, setHarImporting] = React.useState(false);
+  const [harExporting, setHarExporting] = React.useState(false);
+  const [harSummary, setHarSummary] = React.useState<TrafficHARImportResult | null>(null);
+  const [harError, setHarError] = React.useState<string | null>(null);
 
   // Debounce both filters so we don't refetch on every keystroke.
   React.useEffect(() => {
@@ -333,6 +337,7 @@ export default function TrafficPage() {
 
   // Lazy-load the raw request/response for the selected exchange.
   React.useEffect(() => {
+    setDetailTab("request");
     if (!selected) {
       setDetail(null);
       return;
@@ -365,6 +370,67 @@ export default function TrafficPage() {
         : { field, direction: "desc" },
     );
 
+  const handleHarFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setHarError(null);
+    setHarSummary(null);
+    if (file.size > 32 * 1024 * 1024) {
+      const msg = "HAR file exceeds the 32 MiB limit";
+      setHarError(msg);
+      toast.error(msg);
+      return;
+    }
+    setHarImporting(true);
+    try {
+      const raw = await file.text();
+      const res = await api.trafficImportHAR(raw);
+      setHarSummary(res);
+      const summary = `HAR import complete: ${res.imported} imported, ${res.skipped} skipped, ${res.failed} failed`;
+      if (res.failed > 0 || res.truncated) {
+        toast.warning(summary);
+      } else {
+        toast.success(summary);
+      }
+      setPage(0);
+      setReloadTick((n) => n + 1);
+    } catch (e) {
+      const msg = `HAR import failed: ${(e as Error).message}`;
+      setHarError(msg);
+      toast.error(msg);
+    } finally {
+      setHarImporting(false);
+    }
+  };
+
+  const handleHarExport = async () => {
+    setHarExporting(true);
+    try {
+      const meta = await api.trafficExportHAR({
+        host: hostQ,
+        method,
+        q: queryQ,
+        body: bodyQ,
+        path: pathQ,
+        status: statusFilter,
+        respMin: respMinQ,
+        respMax: respMaxQ,
+      });
+      if (meta.truncated) {
+        toast.warning(
+          `Exported ${meta.exported} of ${meta.matched} matching exchanges (truncated: ${meta.truncatedReason ?? "limit"})`,
+        );
+      } else {
+        toast.success(`Exported ${meta.exported} exchanges to HAR`);
+      }
+    } catch (e) {
+      toast.error((e as Error).message);
+    } finally {
+      setHarExporting(false);
+    }
+  };
+
   const exchanges = React.useMemo(() => traffic?.exchanges ?? [], [traffic]);
   const streamKind = streamKindOf(detail, selected);
   const total = traffic?.total ?? exchanges.length;
@@ -392,9 +458,71 @@ export default function TrafficPage() {
             <span className="text-xs text-muted-foreground">
               <span className="tabular-nums">{traffic?.count ?? 0}</span> records
             </span>
+            <input
+              ref={harInputRef}
+              type="file"
+              accept=".har,application/json"
+              className="hidden"
+              onChange={(e) => void handleHarFileChange(e)}
+            />
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={harImporting}
+              onClick={() => harInputRef.current?.click()}
+            >
+              {harImporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <UploadIcon className="size-3.5" />}
+              {harImporting ? "Importing HAR…" : "Import HAR"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8"
+              disabled={harExporting || !traffic?.count}
+              onClick={() => void handleHarExport()}
+            >
+              {harExporting ? <Loader2Icon className="size-3.5 animate-spin" /> : <DownloadIcon className="size-3.5" />}
+              {harExporting ? "Exporting HAR…" : "Export HAR"}
+            </Button>
           </>
         }
       />
+
+      {harError ? (
+        <Alert variant="destructive" className="flex items-center justify-between gap-2 py-2">
+          <AlertDescription className="text-xs">{harError}</AlertDescription>
+          <Button variant="ghost" size="icon-xs" aria-label="Dismiss" onClick={() => setHarError(null)}>
+            <XIcon className="size-3.5" />
+          </Button>
+        </Alert>
+      ) : null}
+
+      {harSummary ? (
+        <Alert className="flex items-start justify-between gap-2 py-2">
+          <AlertDescription className="space-y-1 text-xs">
+            <p>
+              HAR import complete: {harSummary.imported} imported, {harSummary.skipped} skipped, {harSummary.failed}{" "}
+              failed
+            </p>
+            {harSummary.truncated ? (
+              <p className="text-ochre-strong">HAR import stopped early at the 32 MiB decoded body cap.</p>
+            ) : null}
+            {harSummary.errors && harSummary.errors.length > 0 ? (
+              <ul className="list-disc pl-4 text-muted-foreground">
+                {harSummary.errors.slice(0, 5).map((item) => (
+                  <li key={`${item.index}-${item.reason}`} className="font-mono">
+                    #{item.index}: {item.reason}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </AlertDescription>
+          <Button variant="ghost" size="icon-xs" aria-label="Dismiss" onClick={() => setHarSummary(null)}>
+            <XIcon className="size-3.5" />
+          </Button>
+        </Alert>
+      ) : null}
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -738,7 +866,7 @@ export default function TrafficPage() {
                       <span
                         className={cn(
                           "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums",
-                          statusChipClass(e.status),
+                          httpStatusChipClass(e.status),
                         )}
                       >
                         {e.status}
@@ -778,7 +906,7 @@ export default function TrafficPage() {
                   <span
                     className={cn(
                       "inline-flex items-center rounded-full px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums",
-                      statusChipClass(selected.status),
+                      httpStatusChipClass(selected.status),
                     )}
                   >
                     {selected.status}
@@ -790,11 +918,20 @@ export default function TrafficPage() {
                 <SheetTitle className="break-all font-mono">{selected.host}</SheetTitle>
                 <SheetDescription className="break-all font-mono">{selected.url}</SheetDescription>
               </SheetHeader>
-              <Tabs defaultValue="request" className="min-h-0 flex-1 gap-0">
-                <TabsList className={cn("mx-5 mt-4 grid w-auto", streamKind ? "grid-cols-3" : "grid-cols-2")}>
+              <Tabs value={detailTab} onValueChange={setDetailTab} className="min-h-0 flex-1 gap-0">
+                <TabsList className={cn("mx-5 mt-4 grid w-auto", streamKind ? "grid-cols-4" : "grid-cols-3")}>
                   <TabsTrigger value="request">Request</TabsTrigger>
                   <TabsTrigger value="response">Response</TabsTrigger>
                   {streamKind ? <TabsTrigger value="stream">Stream</TabsTrigger> : null}
+                  {streamKind ? (
+                    <span title="Stream replay is not supported" className="flex">
+                      <TabsTrigger value="replay" disabled>
+                        Replay
+                      </TabsTrigger>
+                    </span>
+                  ) : (
+                    <TabsTrigger value="replay">Replay</TabsTrigger>
+                  )}
                 </TabsList>
                 <TabsContent value="request" className="min-h-0 overflow-auto">
                   {detailLoading ? (
@@ -821,6 +958,24 @@ export default function TrafficPage() {
                     <StreamMessagesPanel exchangeId={selected.id} kind={streamKind} />
                   </TabsContent>
                 ) : null}
+                {!streamKind && (
+                  // Kept mounted so edits survive a look at another tab.
+                  <TabsContent value="replay" forceMount className="min-h-0 overflow-auto data-[state=inactive]:hidden">
+                    {detailLoading || !detail ? (
+                      <div className="flex items-center gap-2 p-5 text-xs text-muted-foreground">
+                        <Loader2Icon className="size-3.5 animate-spin" />
+                        Loading…
+                      </div>
+                    ) : (
+                      <TrafficReplayPanel
+                        exchange={selected}
+                        raw={requestWithHost(detail.req, selected)}
+                        methods={METHODS}
+                        onRecorded={() => setReloadTick((n) => n + 1)}
+                      />
+                    )}
+                  </TabsContent>
+                )}
               </Tabs>
             </>
           )}
