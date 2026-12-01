@@ -101,6 +101,8 @@ docker compose up -d --build
 
 The image is built from the local checkout. Application data, skills, keys, and the PostgreSQL volume persist across container rebuilds.
 
+`POSTGRES_PASSWORD` is passed to the server as its own variable and percent-encoded into the connection URL, so a password may contain `/`, `?`, `%`, `@`, `:` or spaces. In `.env`, quote a value that contains `#`, and write `$$` for a literal `$`. An explicit `ARTEX_PG_DSN` still overrides the assembled URL.
+
 The web console listens on `127.0.0.1:8787` by default. Use an SSH tunnel or a correctly configured reverse proxy for remote access. The Docker publish address and trusted-proxy settings are documented in `.env.example`.
 
 ### Build from source
