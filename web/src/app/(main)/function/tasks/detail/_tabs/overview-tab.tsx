@@ -313,6 +313,21 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     }
   };
 
+  // Approving is a scope authorization change, not a coverage edit: the backend
+  // marks the row operator-approved so scoped reads and the target gate honour it.
+  const approveScope = async (row: TaskScopeRow) => {
+    setScopeBusy(true);
+    setScopeErr("");
+    try {
+      await api.approveTaskScope(taskId, row.id);
+      await loadScope();
+    } catch (e) {
+      setScopeErr(e instanceof Error ? e.message : "Failed to approve");
+    } finally {
+      setScopeBusy(false);
+    }
+  };
+
   const markRerun = (key: string, on: boolean) =>
     setRerunning((prev) => {
       const next = new Set(prev);
@@ -815,7 +830,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheckIcon className="size-4 text-sage-strong" /> Test scope
             <span className="text-muted-foreground text-xs font-normal">
-              (coverage denominator + authorization boundary, {scope.length} in total)
+              (coverage denominator + authorization boundary, {scope.length} in total; approve a coverage-only row to
+              authorize it)
             </span>
           </CardTitle>
         </CardHeader>
@@ -875,6 +891,31 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeValue(row)}</span>
                   <span className="text-muted-foreground shrink-0 text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
+                  <span
+                    className={
+                      row.approved_by_operator
+                        ? "shrink-0 rounded-full bg-sage/12 px-1.5 py-0.5 text-[11px] text-sage-strong"
+                        : "shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                    }
+                    title={
+                      row.approved_by_operator
+                        ? "Operator-approved: scoped reads and gated targets may use this entry."
+                        : "Coverage only: the agent or an asset insert added this entry; approve it to authorize scoped reads and gated targets."
+                    }
+                  >
+                    {row.approved_by_operator ? "Approved" : "Coverage only"}
+                  </span>
+                  {row.task_id.toString() === taskId && !row.approved_by_operator ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                      disabled={scopeBusy}
+                      onClick={() => void approveScope(row)}
+                    >
+                      <CheckIcon className="size-3.5" /> Approve
+                    </Button>
+                  ) : null}
                   {row.task_id.toString() === taskId ? (
                     <Button
                       size="sm"

@@ -1,8 +1,10 @@
 package agent
 
 import (
+	"context"
 	"time"
 
+	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -15,6 +17,7 @@ import (
 // Factored out of the four agent entry points so the option sets stay testable
 // (see options_equivalence_test.go).
 type runInput struct {
+	ctx      context.Context // the run's context: it carries the target-gate scope
 	system   []string
 	boundary int
 	tools    []actool.CoreTool
@@ -38,6 +41,18 @@ type agentEnv struct {
 // run's working/output directories. Each agent layers on only its own budgets,
 // compaction window, todos and settlement.
 func (e agentEnv) baseOptions(in runInput) agentcore.Options {
+	// WebFetch's redirect policy and dialer read the target-gate scope from the
+	// context of each request (net/http keeps the request's values on every hop
+	// and passes them to the dial). With the gate off, or a run without a scope,
+	// both fall back to the behaviour of today.
+	var ctx context.Context
+	if in.ctx != nil {
+		ctx = in.ctx
+	} else {
+		ctx = context.Background()
+	}
+	scope, scoped := intercept.TargetScopeFromContext(ctx)
+	gated := scoped && scope.Enabled != nil && scope.Enabled()
 	return agentcore.Options{
 		Provider:        e.prov,
 		SystemPrompt:    in.system,
@@ -52,6 +67,13 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 		EnableWebFetch: true,
 		WebFetchProxy:  e.proxyAddr,
 		WebFetchCACert: e.proxyCACert,
+		// Every redirect hop goes through the target gate, and every connection
+		// through its pinned dialer. A client built for a scope never dials
+		// without one, and a gated run turns off the direct (no-proxy) retry,
+		// which would leave without the proxy.
+		WebFetchCheckRedirect:      intercept.RedirectCheck("WebFetch"),
+		WebFetchDialContext:        intercept.PinnedDialer("WebFetch", scoped),
+		WebFetchDisableDirectRetry: gated,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily
 		// needs TavilyKey. WebSearchProxy is a dedicated egress proxy
 		// (http/https/socks5), unrelated to the traffic-recording MITM proxy;
@@ -69,6 +91,9 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 		BashEnv:       proxyEnv(e.proxyAddr, e.proxyCACert),
 		WorkingDir:    in.dir,
 		ToolOutputDir: cmdOutDir(in.dir),
+		// Frame every text tool result as untrusted data between nonce-tagged
+		// markers; on by default, ARTEX_UNTRUSTED_BOUNDARY=0 opts out.
+		UntrustedOutputBoundary: untrustedBoundaryEnabled(),
 	}
 }
 

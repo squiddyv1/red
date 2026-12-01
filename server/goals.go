@@ -97,17 +97,17 @@ func (s *Server) runningTaskCount(excludeID string) int {
 // work. It atomically either starts the task or appends it to the persistent FIFO
 // queue. mode is bootstrap for a freshly-created task and resume otherwise.
 func (s *Server) admitTask(t *Task, mode string) (queued bool, err error) {
-	return s.admitTaskWhen(t, mode, false)
+	return s.admitTaskWhen(t, mode, false, false)
 }
 
 // admitPausedTask is the task-control resume path. The paused precondition is
 // checked under the same scheduler lock as admission so a concurrent pause,
 // dequeue or FIFO promotion cannot leave database and Engine state divergent.
 func (s *Server) admitPausedTask(t *Task) (queued bool, err error) {
-	return s.admitTaskWhen(t, "resume", true)
+	return s.admitTaskWhen(t, "resume", true, false)
 }
 
-func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued bool, err error) {
+func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused, blockTimeoutRevive bool) (queued bool, err error) {
 	if t == nil {
 		return false, fmt.Errorf("task not found")
 	}
@@ -136,6 +136,9 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 			return false, fmt.Errorf("only a paused task can be resumed")
 		}
 		mode = s.resumeAdmissionMode(t)
+	}
+	if err := s.admitRefusal(t, lifecycle, blockTimeoutRevive); err != nil {
+		return false, err
 	}
 	wasTerminal := isTerminalStatus(lifecycle.Status)
 	wasPaused := lifecycle.Paused || s.engine.IsPaused(t.ID)
@@ -197,6 +200,10 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 		// otherwise the old settling flag would make every worker skip forever.
 		s.engine.resetTimeoutRevival(t.ID)
 	}
+	if wasTerminal && status == "running" {
+		// done/failed -> running: the previous run's settle state must not gate the new run.
+		s.engine.resetSettledRun(t.ID)
+	}
 	if shouldQueue {
 		if !wasQueued {
 			summary := fmt.Sprintf("Queued: concurrency limit %d reached; starts automatically once a slot frees up", limit)
@@ -212,6 +219,27 @@ func (s *Server) admitTaskWhen(t *Task, mode string, requirePaused bool) (queued
 	}
 	s.startAdmittedTask(t, mode)
 	return false, nil
+}
+
+// admitRefusal returns why a task must not be admitted right now, or nil. The
+// guards keep three revive loops from re-billing a task that is already ending:
+// an in-flight settlement, a timed-out task revived by an agent tool (the agent
+// may not extend a timed-out run indefinitely), and a terminal task whose run
+// budget is exhausted. An explicit operator resume (console/chat) passes
+// blockTimeoutRevive=false and may still revive a timed-out task, as long as no
+// run budget is exhausted.
+func (s *Server) admitRefusal(t *Task, lifecycle taskLifecycleState, blockTimeoutRevive bool) error {
+	wasTerminal := isTerminalStatus(lifecycle.Status)
+	if !wasTerminal && s.engine.isSettling(t.ID) {
+		return fmt.Errorf("task %s is settling and cannot be admitted", t.ID)
+	}
+	if blockTimeoutRevive && lifecycle.Status == "timeout" {
+		return fmt.Errorf("task %s is timed out and cannot be revived automatically", t.ID)
+	}
+	if wasTerminal && s.engine.budgetBlocksPlan(t.ID) {
+		return fmt.Errorf("task %s run budget is exhausted", t.ID)
+	}
+	return nil
 }
 
 func (s *Server) hasReadyQueuedTask(excludeID string) bool {
@@ -358,6 +386,19 @@ func (s *Server) reviveTask(t *Task) {
 	}
 	if _, err := s.admitTask(t, "resume"); err != nil {
 		log.Printf("[revive] task %s failed to revive: %v", t.ID, err)
+	}
+}
+
+// reviveTaskFromAgent is the automatic revival callback for agent tools
+// (set_goals / add_intent). Unlike explicit operator actions it refuses to pull
+// a timed-out task back to running, and it shares the in-flight settlement and
+// run-budget exhaustion guards inside admitTaskWhen.
+func (s *Server) reviveTaskFromAgent(t *Task) {
+	if t == nil {
+		return
+	}
+	if _, err := s.admitTaskWhen(t, "resume", false, true); err != nil {
+		log.Printf("[revive] task %s skipped automatic agent revival: %v", t.ID, err)
 	}
 }
 

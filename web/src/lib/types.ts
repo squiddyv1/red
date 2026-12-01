@@ -362,6 +362,9 @@ export interface TaskScopeRow {
   value?: string;
   source: "auto" | "agent" | "manual";
   reason?: string;
+  // Operator-approved scope authorizes scoped reads and target-gate decisions;
+  // agent and auto rows are coverage-only until an operator approves them.
+  approved_by_operator: boolean;
 }
 
 export type CompanyScopeKind = "domain" | "ip" | "cidr" | "icp" | "keyword";
@@ -1372,7 +1375,7 @@ export interface AssetInterceptRule {
 }
 
 export interface InterceptPending {
-  decision_source?: "rule" | "model" | "unknown" | "";
+  decision_source?: "rule" | "model" | "target" | "unknown" | "";
   id: number;
   rule_id?: number;
   conversation_id?: number;
@@ -1416,7 +1419,7 @@ export interface JudgeUsage {
 
 export interface InterceptApprovalFilter {
   status?: InterceptPending["status"];
-  decision_source?: "rule" | "model" | "unknown";
+  decision_source?: "rule" | "model" | "target" | "unknown";
 }
 
 // InterceptApprovalRow enriches InterceptPending with conversation/task and rule context.
@@ -1571,6 +1574,39 @@ export interface InterceptAudit {
   output?: string;
   output_truncated?: boolean;
   execution_ended_at?: string;
+  // Targets is set on the rows of the target gate: approval requests, blocks,
+  // and the first use of an exemption or pin version.
+  targets?: InterceptTarget[];
+  merged_ask?: boolean;
+  approver?: string;
+  approver_addr?: string;
+}
+
+// One asset target of a target approval request: what was asked for, the
+// addresses shown to the operator, and the pin it relates to.
+export interface InterceptTarget {
+  host: string;
+  port: number; // 0 = port not declared: every port of the host
+  kind?: "domain" | "ip" | "cidr";
+  resolved_ips: string[];
+  resolver?: string;
+  resolved_at?: string;
+  pin_id?: number;
+  pin_version?: number;
+  pinned_ips?: string[];
+  reason?: "no_pin" | "new_ip" | "revoked";
+  outcome:
+    | "requested"
+    | "pinned"
+    | "denied"
+    | "pin_match"
+    | "exempt"
+    | "rule_blocked"
+    | "resolve_failed"
+    | "too_many"
+    | "gate_unavailable";
+  name_only_effective?: boolean;
+  exempt_void?: boolean;
 }
 export interface InterceptDetail extends InterceptApprovalRow {
   audit: InterceptAudit | null;

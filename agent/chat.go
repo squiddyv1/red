@@ -84,8 +84,12 @@ func chatWorkDirSpec(workDir string) string {
 
 // chatSystem renders the DB-managed prompt body for agentKey. Custom agents have
 // no per-key in-code default, so DefaultAssistantPrompt is the render fallback.
+// Every chat agent, built-in or custom, can read target-derived content through
+// WebFetch or Bash, so all of them get the code-owned untrusted-content tail
+// after the editable body.
 func chatSystem(agentKey, dataDir, workDir string) string {
-	return renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()}) + chatWorkDirSpec(workDir)
+	body := renderSystem(agentKey, DefaultAssistantPrompt, chatVars{DataDir: dataDir, Now: nowStr()})
+	return body + untrustedContentTail(body) + chatWorkDirSpec(workDir)
 }
 
 // chatVars carries the runtime variables a custom agent's prompt may reference.
@@ -161,7 +165,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	defer cleanup()
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
-	opts := c.runOptions(runInput{system: system, boundary: boundary, tools: tools, def: def, dir: sessionWorkDir}, maxTurns, maxDuration, ws, wrapupSettlement(agentKey, nil), actool.NewTodoStore())
+	opts := c.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: sessionWorkDir}, maxTurns, maxDuration, ws, wrapupSettlement(agentKey, nil), actool.NewTodoStore())
 	if c.guard != nil {
 		opts.Hooks = c.guard.Hooks()
 	}

@@ -63,6 +63,23 @@ func (d *DB) EnsureLLMUsageTable() error {
 	return tx.Commit()
 }
 
+// TaskLLMSpend is the token and turn total a task's run-budget ledger would
+// already have counted from the ledger rows: one row is one turn. Only the lanes
+// the in-memory ledger meters (planner, worker, judge, compactor) are included.
+// Main-agent chat, goal decomposition and side questions write rows for the same
+// task but never enter the ledger, so counting them after a restart would tighten
+// the cap. Cache read/write are not added: input_tokens already includes them.
+// Every status counts, because a failed call is metered too.
+func (d *DB) TaskLLMSpend(taskID string) (tokens, turns int64, err error) {
+	if d == nil || taskID == "" {
+		return 0, 0, nil
+	}
+	err = d.QueryRow(`SELECT COALESCE(SUM(input_tokens + output_tokens), 0), COUNT(*)
+FROM llm_usage
+WHERE task_id=$1 AND worker IN ('planner', 'worker', 'judge', 'compactor')`, taskID).Scan(&tokens, &turns)
+	return tokens, turns, err
+}
+
 // InsertLLMUsage appends one metering row. Best-effort: callers log and continue on
 // error (a lost metering row must never break the LLM call).
 func (d *DB) InsertLLMUsage(u *LLMUsage) error {

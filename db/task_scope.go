@@ -25,6 +25,10 @@ type TaskScope struct {
 	Value       string `json:"value,omitempty"`
 	Source      string `json:"source"`
 	Reason      string `json:"reason,omitempty"`
+	// ApprovedByOperator marks operator-granted scope. Only these rows authorize
+	// scoped asset reads and target-gate/egress decisions; agent and auto rows are
+	// coverage-only (they still count toward the coverage denominator).
+	ApprovedByOperator bool `json:"approved_by_operator"`
 }
 
 // stripHostPort drops a trailing :port from a host:port / ip:port / [ipv6]:port
@@ -54,7 +58,9 @@ func ipToHostCIDR(ip string) string {
 }
 
 // upsertTaskScope inserts one scope row idempotently (uq_task_scope). A duplicate is
-// silently ignored. taskID<=0 or empty kind → no-op.
+// silently ignored, except for an operator-approved row, which promotes an existing
+// unapproved coverage row for the same entry and marks it operator-sourced.
+// taskID<=0 or empty kind → no-op.
 func (s *AssetStore) upsertTaskScopeResult(ts TaskScope) (bool, error) {
 	if ts.TaskID <= 0 || ts.Kind == "" {
 		return false, nil
@@ -77,17 +83,30 @@ func (s *AssetStore) upsertTaskScopeResult(ts TaskScope) (bool, error) {
 		src = "auto"
 	}
 	query := `
-INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason)
-VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''))
+INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, approved_by_operator)
+VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),$9)
 ON CONFLICT DO NOTHING`
+	args := []any{ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason, ts.ApprovedByOperator}
+	if ts.ApprovedByOperator {
+		// Operator-only path: promote an existing agent/auto coverage row for the
+		// same entry instead of leaving it unapproved. Agent and auto callers never
+		// take this branch, so they can never approve themselves.
+		query = `
+INSERT INTO task_scope(task_id, kind, company_id, domain, net, value, source, reason, approved_by_operator)
+VALUES ($1,$2,$3,$4,$5::cidr,$6,$7,NULLIF($8,''),true)
+ON CONFLICT (task_id, kind, COALESCE(domain,''), COALESCE(net::text,''), COALESCE(company_id,0), COALESCE(value,''))
+DO UPDATE SET approved_by_operator = TRUE, source = 'manual'
+WHERE task_scope.approved_by_operator = FALSE`
+		args = args[:8]
+	}
 	var (
 		result sql.Result
 		err    error
 	)
 	if s.tx != nil {
-		result, err = s.tx.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason)
+		result, err = s.tx.Exec(query, args...)
 	} else {
-		result, err = s.db.Exec(query, ts.TaskID, ts.Kind, companyVal, domainVal, netVal, valueVal, src, ts.Reason)
+		result, err = s.db.Exec(query, args...)
 	}
 	if err != nil {
 		return false, err
@@ -139,15 +158,28 @@ func (s *AssetStore) AddAutoScope(taskID int64, assetType, domain, rawURL, ip st
 	return nil
 }
 
-// AddAgentScope parses a (kind,value) pair and records it as task scope.
-// source is "agent" when called from an LLM tool, "manual" from the UI.
-// company: value = company name or id (must already exist). root_domain/subdomain:
-// value = a domain. ip/cidr: value = an IP or CIDR (bare IP → /32,/128).
+// AddOperatorScope parses a (kind,value) pair and records it as
+// operator-approved task scope. This is the only scope-addition helper (besides
+// operator-selected CompanyIDs at task creation) that sets
+// approved_by_operator=true; AddAgentScope and AddAutoScope leave it false.
+func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) (TaskScope, error) {
+	return s.addScope(taskID, kind, value, reason, "manual", true)
+}
+
+// AddAgentScope parses a (kind,value) pair and records it as coverage-only task
+// scope (approved_by_operator is always false): the coverage denominator grows,
+// but the row never authorizes scoped reads or egress until an operator approves
+// it. source is "agent" for a tool call, "auto" for an asset side effect; the
+// operator paths (UI/API, operator-selected companies) use AddOperatorScope.
 func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source string) (TaskScope, error) {
+	return s.addScope(taskID, kind, value, reason, source, false)
+}
+
+func (s *AssetStore) addScope(taskID int64, kind, value, reason, source string, approvedByOperator bool) (TaskScope, error) {
 	if source == "" {
 		source = "agent"
 	}
-	ts := TaskScope{TaskID: taskID, Kind: kind, Source: source, Reason: reason}
+	ts := TaskScope{TaskID: taskID, Kind: kind, Source: source, Reason: reason, ApprovedByOperator: approvedByOperator}
 	if taskID <= 0 {
 		return ts, fmt.Errorf("task_id is required")
 	}
@@ -220,6 +252,22 @@ func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source str
 	return ts, nil
 }
 
+// ApproveTaskScope promotes one existing scope row of the task to
+// operator-approved, whatever source added it (agent tool, auto-inserted asset,
+// or an earlier operator entry). The row must belong to taskID. Returns whether a
+// row was updated.
+func (s *AssetStore) ApproveTaskScope(taskID, scopeID int64) (bool, error) {
+	res, err := s.db.Exec(`
+UPDATE task_scope
+SET approved_by_operator = TRUE, source = 'manual'
+WHERE id=$1 AND task_id=$2 AND approved_by_operator = FALSE`, scopeID, taskID)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // DeleteTaskScope removes a single scope row by id, scoped to the given task.
 // Returns whether a row was actually deleted.
 func (s *AssetStore) DeleteTaskScope(taskID, scopeID int64) (bool, error) {
@@ -235,7 +283,8 @@ func (s *AssetStore) DeleteTaskScope(taskID, scopeID int64) (bool, error) {
 func (s *AssetStore) ListTaskScope(taskID int64) ([]TaskScope, error) {
 	rows, err := s.db.Query(`
 SELECT ts.id, ts.kind, COALESCE(ts.company_id,0), COALESCE(c.name,''), COALESCE(ts.domain,''),
-       COALESCE(ts.net::text,''), COALESCE(ts.value,''), ts.source, COALESCE(ts.reason,'')
+       COALESCE(ts.net::text,''), COALESCE(ts.value,''), ts.source, COALESCE(ts.reason,''),
+       COALESCE(ts.approved_by_operator,false)
 FROM task_scope ts
 LEFT JOIN companies c ON c.id=ts.company_id
 WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
@@ -247,7 +296,7 @@ WHERE ts.task_id=$1 ORDER BY ts.id`, taskID)
 	for rows.Next() {
 		var t TaskScope
 		var cid int64
-		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.Reason); err != nil {
+		if err := rows.Scan(&t.ID, &t.Kind, &cid, &t.CompanyName, &t.Domain, &t.Net, &t.Value, &t.Source, &t.Reason, &t.ApprovedByOperator); err != nil {
 			return nil, err
 		}
 		t.TaskID = taskID

@@ -151,6 +151,36 @@ Keep `config.json`, `.env`, signing keys, and runtime data out of version contro
 
 Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` before startup, or configure a provider in the console. Supported provider modes include Anthropic, OpenAI, OpenAI Responses, and Ollama. Agent profiles can use different models and tool permissions.
 
+### Run budgets
+
+Run budgets are off by default. Unset or `0` means unlimited, and behavior is unchanged.
+
+| Variable | Caps |
+| --- | --- |
+| `ARTEX_TASK_BUDGET_TOKENS` | Tokens for a whole task: its planner rounds and all its workers |
+| `ARTEX_TASK_BUDGET_TURNS` | Turns for a whole task |
+| `ARTEX_INTENT_BUDGET_TOKENS` | Tokens for one worker run (intent) |
+| `ARTEX_INTENT_BUDGET_TURNS` | Turns for one worker run |
+
+A child level never gets more than its parent has left: an intent's effective budget is the smaller of its own cap and the task's remaining budget above the wrap-up reserve. A worker is not dispatched when the remaining task budget cannot cover its estimated cost: the average of the task's finished workers, else 50,000 tokens and 10 turns, never above the intent cap.
+
+A normal planner round is only started when the remaining budget covers the planner estimate and the next worker. When the remaining budget reaches the wrap-up reserve (the larger of 5% and 20,000 tokens, and 2 turns), the task enters a forced wrap-up: the planner makes the final goal judgment and may not dispatch new intents or goals, and workers may only write back (`record_fact`, `insert_assets`, `report_finding`, `update_finding_report`). The task then ends `done` if its goals are met, otherwise `timeout`. Once lifetime spend passes the task budget plus the reserve, the final planner round is skipped, so an over-budget task cannot spend more.
+
+Spend already in `llm_usage` (planner, worker, judge and compactor calls) is restored when a task's budget ledger is created, including after a restart: a restored task already inside the wrap-up reserve only has that reserve left, so it wraps up instead of starting another worker. Chat, goal decomposition and side questions are not counted. Per-worker and per-planner averages are not restored (usage rows carry no run boundary), so estimates start from the defaults until a run finishes.
+
+Automatic revival from agent tools refuses timed-out, settling and budget-exhausted tasks. An explicit resume from the console or the chat still works while no run budget is exhausted.
+
+Example:
+
+```
+ARTEX_TASK_BUDGET_TOKENS=1000000
+ARTEX_TASK_BUDGET_TURNS=400
+ARTEX_INTENT_BUDGET_TOKENS=200000
+ARTEX_INTENT_BUDGET_TURNS=40
+```
+
+Practical floor: below 50,000 task tokens no worker starts; 50,000–70,000 typically gives one worker and then the wrap-up. Pick well above 70,000 for real exploration.
+
 ### Ports
 
 | Port | Purpose |
