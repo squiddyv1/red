@@ -136,7 +136,7 @@ func (m *MainAgent) Chat(ctx context.Context, taskID int64, mainSeg int, as *db.
 	mainDir := ensureRunDir(m.workDir, taskID, 0)
 	ctx = intercept.WithReviewWorkingDirectory(ctx, mainDir)
 	system, boundary := deferredSystem(mainAgentSystem(goal, m.workDir, mainDir), def)
-	opts := m.runOptions(runInput{system: system, boundary: boundary, tools: tools, def: def, dir: mainDir}, wrapupSettlement("mainagent", nil), actool.NewTodoStore())
+	opts := m.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: mainDir}, wrapupSettlement("mainagent", nil), actool.NewTodoStore())
 	if hooks != nil { // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
 	}

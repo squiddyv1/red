@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"regexp"
 	"strconv"
 	"strings"
@@ -190,6 +191,9 @@ type Interceptor struct {
 	// upstreamProxy reports whether target traffic leaves through an upstream
 	// egress proxy (nil = no). Injected by the server layer.
 	upstreamProxy func() bool
+	// toolProxy reports whether one tool's own configuration routes its traffic
+	// through a proxy (nil = no). Injected by the server layer.
+	toolProxy func(string) bool
 	// derivedExempt lists the endpoints of the platform's own services (nil =
 	// none). Injected by the server layer. See SetDerivedExemptions.
 	derivedExempt func() []string
@@ -199,6 +203,9 @@ type Interceptor struct {
 	targets  targetStore
 	resolve  *resolveCache
 	firstUse sync.Map
+	// dial is the base dialer of PinnedDialer: every connection it lets through
+	// is opened here. See SetBaseDialer.
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 // SetUpstreamProxyCheck installs the function that reports whether an upstream
@@ -208,6 +215,25 @@ func (i *Interceptor) SetUpstreamProxyCheck(f func() bool) {
 	i.mu.Lock()
 	i.upstreamProxy = f
 	i.mu.Unlock()
+}
+
+// SetToolProxyCheck installs the function that reports whether a tool sends its
+// own traffic through a proxy. The proxy then chooses the address it connects
+// to, so a target approval for that call is name-only. Passing nil disables it.
+func (i *Interceptor) SetToolProxyCheck(f func(string) bool) {
+	i.mu.Lock()
+	i.toolProxy = f
+	i.mu.Unlock()
+}
+
+// nameOnly reports whether a proxy chooses the address this call connects to:
+// the upstream egress proxy (the recording proxy or the global one) or the
+// tool's own proxy. Such a call can never be bound to an approved address.
+func (i *Interceptor) nameOnly(toolName string) bool {
+	i.mu.RLock()
+	proxied, toolProxy := i.upstreamProxy, i.toolProxy
+	i.mu.RUnlock()
+	return proxied != nil && proxied() || toolProxy != nil && toolProxy(toolName)
 }
 
 // SetReviewer installs the LLM fallback judge callback. Passing nil disables it.
@@ -233,7 +259,7 @@ var defaultEnabledTools = []string{
 // first use.
 func New(d *db.DB) *Interceptor {
 	return &Interceptor{db: d, pending: newPendingManager(),
-		targets: dbTargetStore{d}, resolve: newResolveCache(systemResolver{})}
+		targets: dbTargetStore{d}, resolve: newResolveCache(systemResolver{}), dial: baseDial}
 }
 
 // Invalidate clears the in-memory rule cache and the enabled-tools cache.

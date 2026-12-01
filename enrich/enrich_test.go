@@ -1,6 +1,7 @@
 package enrich
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -25,7 +26,7 @@ func TestCloseWaitsForInFlightJob(t *testing.T) {
 		},
 	}
 	e.start(1)
-	e.ProbeSite(1, "http://example.invalid/")
+	e.ProbeSite(context.Background(), 1, "http://example.invalid/")
 
 	select {
 	case <-started:
@@ -58,7 +59,7 @@ func TestCloseWaitsForInFlightJob(t *testing.T) {
 	// No worker may still be running after Close: a job enqueued now is never run.
 	// Enqueue after Close must also neither panic nor block.
 	before := runs.Load()
-	e.ProbeSite(2, "http://example.invalid/2")
+	e.ProbeSite(context.Background(), 2, "http://example.invalid/2")
 	time.Sleep(100 * time.Millisecond)
 	if got := runs.Load(); got != before {
 		t.Fatalf("worker still running after Close: %d extra job(s) ran", got-before)

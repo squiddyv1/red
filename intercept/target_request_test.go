@@ -633,7 +633,7 @@ func TestPinUnderGlobalProxyIsNameOnly(t *testing.T) {
 
 	proxied.Store(true)
 	named, reason := approve("proxied.example.com")
-	if !named.NameOnlyEffective || !strings.Contains(reason, sentence) || !strings.Contains(reason, "upstream proxy") {
+	if !named.NameOnlyEffective || !strings.Contains(reason, sentence) || !strings.Contains(reason, "goes through a proxy") {
 		t.Fatalf("behind the proxy: pin=%+v reason=%q, want a name-only pin and a request that says so", named, reason)
 	}
 	if !slices.Equal(named.PinnedIPs, []string{"203.0.113.7"}) {

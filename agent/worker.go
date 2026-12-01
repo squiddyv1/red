@@ -457,7 +457,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
 	}
-	opts := w.runOptions(runInput{system: system, boundary: boundary, tools: tools, def: def, dir: runDir}, maxDur, settle, actool.NewTodoStore())
+	opts := w.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: runDir}, maxDur, settle, actool.NewTodoStore())
 	opts.MaxTurns = w.turnCap(ctx) // own cap, clamped by the intent run budget
 	if hooks != nil {              // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks

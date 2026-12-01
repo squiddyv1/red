@@ -165,7 +165,7 @@ func (c *ChatAgent) Chat(ctx context.Context, agentKey, sessionID, message strin
 	defer cleanup()
 
 	system, boundary := deferredSystem(chatSystem(agentKey, c.workDir, sessionWorkDir), def)
-	opts := c.runOptions(runInput{system: system, boundary: boundary, tools: tools, def: def, dir: sessionWorkDir}, maxTurns, maxDuration, ws, wrapupSettlement(agentKey, nil), actool.NewTodoStore())
+	opts := c.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: sessionWorkDir}, maxTurns, maxDuration, ws, wrapupSettlement(agentKey, nil), actool.NewTodoStore())
 	if c.guard != nil {
 		opts.Hooks = c.guard.Hooks()
 	}
