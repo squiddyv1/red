@@ -967,11 +967,12 @@ const ConversationItem = React.memo(function ConversationItem({
               </>
             )}
             <span className="shrink-0 font-mono tabular-nums">
-              {new Date(conv.created_at).toLocaleDateString("zh-CN", {
+              {new Date(conv.created_at).toLocaleDateString("en-US", {
                 month: "numeric",
                 day: "numeric",
                 hour: "2-digit",
                 minute: "2-digit",
+                hour12: false,
               })}
             </span>
             <span className="shrink-0 font-mono tabular-nums opacity-60">#{conv.id}</span>
@@ -1238,7 +1239,7 @@ export default function ChatPage() {
     if (agentFilter !== null) keys.add(agentFilter);
     return [...keys]
       .map((key) => ({ key, name: agentByKey.get(key)?.name || key, count: counts.get(key) ?? 0 }))
-      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+      .sort((a, b) => a.name.localeCompare(b.name, "en-US"));
   }, [convs, chatAgents, agentByKey, agentFilter]);
   const conversationCountLabel =
     agentFilter === null ? `${convs.length} total` : `${filteredConversations.length} / ${convs.length}`;

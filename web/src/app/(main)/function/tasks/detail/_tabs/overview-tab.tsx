@@ -922,7 +922,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
             <div className="text-xs text-muted-foreground">Last activity</div>
             <div className="mt-1 inline-flex items-center gap-1 font-mono text-sm tabular-nums">
               <ClockIcon className="size-3.5" />
-              {task?.last_activity ? new Date(task.last_activity).toLocaleTimeString("zh-CN") : "—"}
+              {task?.last_activity ? new Date(task.last_activity).toLocaleTimeString("en-US", { hour12: false }) : "—"}
             </div>
           </div>
           <div>
@@ -936,7 +936,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
               <div className="text-xs text-muted-foreground">Completed at</div>
               <div className="mt-1 inline-flex items-center gap-1 font-mono text-sm tabular-nums">
                 <ClockIcon className="size-3.5" />
-                {new Date(task.completed_unix * 1000).toLocaleString("zh-CN")}
+                {new Date(task.completed_unix * 1000).toLocaleString("en-US", { hour12: false })}
               </div>
             </div>
           ) : null}
