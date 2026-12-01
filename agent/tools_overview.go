@@ -741,7 +741,8 @@ func compactNode(n *db.Node) map[string]any {
 	return m
 }
 
-// compactFinding is compactNode plus the vuln-specific vulnclass/severity.
+// compactFinding is compactNode plus the vuln-specific vulnclass/severity and
+// the triage status mirrored onto the node payload by the finding setters.
 func compactFinding(n *db.Node) map[string]any {
 	p := payloadMap(n)
 	m := map[string]any{"id": n.ID, "state": n.State, "summary": p["summary"]}
@@ -753,6 +754,9 @@ func compactFinding(n *db.Node) map[string]any {
 	}
 	if sv, ok := p["severity"]; ok && sv != nil && sv != "" {
 		m["severity"] = sv
+	}
+	if st, ok := p["status"]; ok && st != nil && st != "" {
+		m["status"] = st
 	}
 	return m
 }

@@ -18,6 +18,7 @@
 
 - **Class**: weird
 - **Status**: risk_accepted
+- **Report stage**: none
 - **Found at**: 2026-02-02 02:02:02
 - **Finding record**: #106
 - **PoE level**: 0
@@ -30,6 +31,7 @@
 
 - **Class**: open_redirect
 - **Status**: confirmed
+- **Report stage**: none
 - **Found at**: 2026-01-01 00:00:00
 - **Finding record**: #101
 - **PoE level**: 0
@@ -42,6 +44,7 @@
 
 - **Class**: xss
 - **Status**: confirmed
+- **Report stage**: none
 - **Task**: Review profile rendering
 - **Found at**: 2026-02-02 02:02:02
 - **Finding record**: #102
@@ -64,6 +67,7 @@ A report with trailing whitespace.
 
 - **Class**: info_disclosure
 - **Status**: pending
+- **Report stage**: none
 - **Found at**: 2026-02-03 04:05:06
 - **Finding record**: #103
 - **PoE level**: 0
@@ -76,6 +80,7 @@ A report with trailing whitespace.
 
 - **Class**: ssrf
 - **Status**: in_progress
+- **Report stage**: none
 - **Found at**: 2026-02-04 04:05:06
 - **Finding record**: #104
 - **PoE level**: 0
@@ -100,6 +105,7 @@ The evidence has changed; the detailed report needs updating.
 
 - **Class**: misconfig
 - **Status**: pending
+- **Report stage**: none
 - **Found at**: 2026-02-05 04:05:06
 - **Finding record**: #105
 - **PoE level**: 0

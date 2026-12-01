@@ -1,6 +1,7 @@
 package report
 
 import (
+	"encoding/csv"
 	"flag"
 	"os"
 	"path/filepath"
@@ -317,5 +318,76 @@ func TestFindingTitleFallbacks(t *testing.T) {
 		if got := findingTitle(tc.f); got != tc.want {
 			t.Errorf("%s: findingTitle = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// Spreadsheet apps evaluate cells starting with = + - @ tab or CR even when the
+// CSV writer quoted them; FindingsCSV must neutralize those cells with a leading
+// apostrophe while leaving ordinary text untouched.
+func TestFindingsCSVNeutralizesFormulaCells(t *testing.T) {
+	fs := []*db.DBFinding{
+		{
+			ID:              1,
+			Name:            "=cmd|' /C calc'!A0",
+			VulnClass:       "+SUM(A1)",
+			Severity:        "high",
+			Status:          "confirmed",
+			ReportState:     db.FindingReportSubmitted,
+			TaskDescription: "@evil",
+			CreatedAt:       time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
+			Summary:         "-2+3",
+			TrafficBindings: []db.FindingTrafficBinding{{ID: 1}, {ID: 2}},
+		},
+		{
+			ID:        2,
+			Name:      "ordinary",
+			VulnClass: "XSS",
+			Severity:  "low",
+			Status:    "pending",
+			Summary:   "plain summary",
+			CreatedAt: time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC),
+		},
+	}
+
+	raw := FindingsCSV(fs)
+	body := strings.TrimPrefix(string(raw), "\xEF\xBB\xBF")
+	records, err := csv.NewReader(strings.NewReader(body)).ReadAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 3 {
+		t.Fatalf("want header + 2 rows, got %d", len(records))
+	}
+	header := records[0]
+	col := func(name string) int {
+		for i, h := range header {
+			if h == name {
+				return i
+			}
+		}
+		t.Fatalf("missing column %q in %v", name, header)
+		return -1
+	}
+	// Sorted critical→low, so the high row is first and the low row last.
+	high, low := records[1], records[2]
+	for _, tc := range []struct{ col, want string }{
+		{"Name", "'=cmd|' /C calc'!A0"},
+		{"Class", "'+SUM(A1)"},
+		{"Task", "'@evil"},
+		{"Summary", "'-2+3"},
+		{"Report Stage", db.FindingReportSubmitted},
+	} {
+		if got := high[col(tc.col)]; got != tc.want {
+			t.Fatalf("%s cell = %q, want %q", tc.col, got, tc.want)
+		}
+	}
+	if got := low[col("Name")]; got != "ordinary" {
+		t.Fatalf("ordinary text was altered: %q", got)
+	}
+	if got := low[col("Summary")]; got != "plain summary" {
+		t.Fatalf("plain summary was altered: %q", got)
+	}
+	if got := low[col("Traffic Evidence IDs")]; got != "" {
+		t.Fatalf("empty traffic ids cell = %q", got)
 	}
 }
