@@ -960,7 +960,7 @@ export default function TasksPage() {
                       label="ID"
                       activeField={sortField}
                       direction={sortDirection}
-                      className="w-[88px] font-mono"
+                      className="w-16 font-mono"
                       onSort={sortTasksBy}
                     />
                     <TableHead>Name</TableHead>
@@ -1227,7 +1227,7 @@ const TaskRow = React.memo(function TaskRow({
       </TableCell>
       <TableCell className="overflow-hidden">
         <code
-          className="bg-muted block truncate rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums"
+          className="bg-muted inline-block max-w-full truncate rounded px-1 py-px align-middle font-mono text-[11px] leading-4 tabular-nums"
           title={task.id}
         >
           {task.id}

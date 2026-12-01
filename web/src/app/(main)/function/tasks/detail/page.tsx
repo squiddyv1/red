@@ -379,7 +379,6 @@ function TaskDetailInner() {
             className="mt-3"
             title={taskTitle}
             titleClassName="break-words"
-            subtitle={task.goal}
             actions={
               <>
                 <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
