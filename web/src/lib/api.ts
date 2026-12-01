@@ -849,6 +849,7 @@ export const api = {
       respMax?: string;
       sort?: string;
       order?: string;
+      rewritten?: string;
       company?: number | null;
     } = {},
   ) =>
@@ -864,6 +865,7 @@ export const api = {
         (opts.respMax ? `&resp_max=${encodeURIComponent(opts.respMax)}` : "") +
         (opts.sort ? `&sort=${encodeURIComponent(opts.sort)}` : "") +
         (opts.order ? `&order=${encodeURIComponent(opts.order)}` : "") +
+        (opts.rewritten && opts.rewritten !== "all" ? `&rewritten=${encodeURIComponent(opts.rewritten)}` : "") +
         (opts.company ? `&company=${opts.company}` : ""),
     ),
   trafficExchange: (id: string) => get<TrafficDetail>(`/traffic/exchange?id=${encodeURIComponent(id)}`),
@@ -894,6 +896,7 @@ export const api = {
       status?: string;
       respMin?: string;
       respMax?: string;
+      rewritten?: string;
     } = {},
   ): Promise<TrafficHARExportMeta> => {
     if (MOCK) throw new Error("HAR export is not available in mock mode");
@@ -904,6 +907,7 @@ export const api = {
     if (opts.body) qs.set("body", opts.body);
     if (opts.path) qs.set("path", opts.path);
     if (opts.status && opts.status !== "all") qs.set("status", opts.status);
+    if (opts.rewritten && opts.rewritten !== "all") qs.set("rewritten", opts.rewritten);
     if (opts.respMin) qs.set("resp_min", opts.respMin);
     if (opts.respMax) qs.set("resp_max", opts.respMax);
     const suffix = qs.toString();

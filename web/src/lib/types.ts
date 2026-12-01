@@ -947,6 +947,17 @@ export interface TrafficExchange {
   status: number;
   content_type: string;
   resp_len: number;
+  // At least one capture rewrite rule changed this exchange; the row shows the
+  // original request and response, never the rewritten values.
+  rewritten?: boolean;
+}
+
+export interface TrafficRewriteStats {
+  large_responses: number;
+  capacity_refusals: number;
+  tombstone_drops: number;
+  conversions: number;
+  sweeps: number;
 }
 
 export interface TrafficResp {
@@ -957,6 +968,8 @@ export interface TrafficResp {
   page?: number;
   size?: number;
   exchanges?: TrafficExchange[];
+  // Proxy-side rewrite counters since start.
+  rewrite?: TrafficRewriteStats;
 }
 
 // Full raw request/response of one exchange (lazy-loaded on row select).
@@ -1011,6 +1024,9 @@ export interface TrafficReplayRequest {
   headers: TrafficReplayHeader[];
   body: string;
   body_base64: boolean;
+  // Opt in to the capture proxy's rewrite rules. Off by default: a replay
+  // bypasses them.
+  apply_rules: boolean;
 }
 
 export interface TrafficReplayResult {
@@ -1740,6 +1756,9 @@ export interface TrafficEvidenceSnapshot {
   resp_hash: string;
   req_len: number;
   resp_len: number;
+  // Capture-proxy rewrite provenance, excluded from the snapshot ID.
+  rewritten?: boolean;
+  rewrite_rule_ids?: number[];
 }
 export interface FindingTrafficBinding {
   id: string;

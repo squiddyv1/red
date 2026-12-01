@@ -163,6 +163,8 @@ export default function TrafficPage() {
   const [path, setPath] = React.useState("");
   const [pathQ, setPathQ] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("all");
+  // Capture-proxy rewrite provenance: all rows, only rewritten, or only original.
+  const [rewrittenFilter, setRewrittenFilter] = React.useState("all");
   const [respMin, setRespMin] = React.useState("");
   const [respMinQ, setRespMinQ] = React.useState("");
   const [respMax, setRespMax] = React.useState("");
@@ -217,13 +219,15 @@ export default function TrafficPage() {
     return () => clearTimeout(t);
   }, [respMax]);
 
-  const hasAdvancedFilter = Boolean(bodyQ || pathQ || respMinQ || respMaxQ) || statusFilter !== "all";
+  const hasAdvancedFilter =
+    Boolean(bodyQ || pathQ || respMinQ || respMaxQ) || statusFilter !== "all" || rewrittenFilter !== "all";
   const resetAdvancedFilters = () => {
     setBody("");
     setBodyQ("");
     setPath("");
     setPathQ("");
     setStatusFilter("all");
+    setRewrittenFilter("all");
     setRespMin("");
     setRespMinQ("");
     setRespMax("");
@@ -234,7 +238,7 @@ export default function TrafficPage() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: these values intentionally trigger a page reset.
   React.useEffect(() => {
     setPage(0);
-  }, [hostQ, queryQ, method, size, bodyQ, pathQ, statusFilter, respMinQ, respMaxQ, sort, companyId]);
+  }, [hostQ, queryQ, method, size, bodyQ, pathQ, statusFilter, rewrittenFilter, respMinQ, respMaxQ, sort, companyId]);
 
   // Load the current page. Auto-refresh only on page 0 (newest) so paging back
   // through history isn't yanked out from under the user.
@@ -247,6 +251,7 @@ export default function TrafficPage() {
           body: bodyQ,
           path: pathQ,
           status: statusFilter,
+          rewritten: rewrittenFilter,
           respMin: respMinQ,
           respMax: respMaxQ,
           sort: sort.field,
@@ -277,7 +282,22 @@ export default function TrafficPage() {
       alive = false;
       clearInterval(t);
     };
-  }, [page, size, hostQ, method, queryQ, bodyQ, pathQ, statusFilter, respMinQ, respMaxQ, sort, reloadTick, companyId]);
+  }, [
+    page,
+    size,
+    hostQ,
+    method,
+    queryQ,
+    bodyQ,
+    pathQ,
+    statusFilter,
+    rewrittenFilter,
+    respMinQ,
+    respMaxQ,
+    sort,
+    reloadTick,
+    companyId,
+  ]);
 
   // Delete traffic for the current host filter (substring) or the checked
   // hosts (exact batch), then refetch.
@@ -418,6 +438,7 @@ export default function TrafficPage() {
         body: bodyQ,
         path: pathQ,
         status: statusFilter,
+        rewritten: rewrittenFilter,
         respMin: respMinQ,
         respMax: respMaxQ,
       });
@@ -741,6 +762,16 @@ export default function TrafficPage() {
             ))}
           </SelectContent>
         </Select>
+        <Select value={rewrittenFilter} onValueChange={setRewrittenFilter}>
+          <SelectTrigger size="sm" className="w-40">
+            <SelectValue placeholder="Capture" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All captures</SelectItem>
+            <SelectItem value="rewritten">Rewritten</SelectItem>
+            <SelectItem value="original">Original</SelectItem>
+          </SelectContent>
+        </Select>
         <div className="flex items-center gap-1 text-xs text-muted-foreground">
           <span>Response size</span>
           <Input
@@ -864,7 +895,17 @@ export default function TrafficPage() {
                       <MethodBadge method={e.method} />
                     </TableCell>
                     <TableCell className="max-w-0">
-                      <span className="block truncate font-mono text-xs">{e.url}</span>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="min-w-0 truncate font-mono text-xs">{e.url}</span>
+                        {e.rewritten ? (
+                          <span
+                            className="shrink-0 rounded-full bg-ochre px-2 py-0.5 text-[11px] font-medium text-ochre-strong"
+                            title="A capture rewrite rule changed this exchange. The row shows the original request and response values."
+                          >
+                            rewritten
+                          </span>
+                        ) : null}
+                      </div>
                     </TableCell>
                     <TableCell>
                       <span

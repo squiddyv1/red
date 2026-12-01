@@ -6,6 +6,7 @@ import { Loader2Icon, PlusIcon, SendIcon, XIcon } from "lucide-react";
 
 import { HttpCodeBlock } from "@/components/http-code-block";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
@@ -26,6 +27,9 @@ type ReplayForm = {
   dropped: string[];
   binary: boolean;
   bodyPreviewOnly: boolean;
+  // Opt in to the capture proxy's rewrite rules. Off by default: a replay
+  // bypasses them, so the recorded exchange stays comparable to the original.
+  applyRules: boolean;
 };
 
 let rowKey = 0;
@@ -42,6 +46,7 @@ function initialForm(exchange: TrafficExchange, raw: string): ReplayForm {
     dropped: notSent.filter((n) => n.toLowerCase() !== "host"),
     binary: parsed.binary,
     bodyPreviewOnly: parsed.bodyPreviewOnly,
+    applyRules: false,
   };
 }
 
@@ -82,6 +87,7 @@ export function TrafficReplayPanel({
   // Answers for an older exchange are dropped.
   const generation = React.useRef(0);
   const methodListId = React.useId();
+  const applyRulesId = React.useId();
 
   React.useEffect(() => {
     generation.current++;
@@ -110,6 +116,7 @@ export function TrafficReplayPanel({
         headers: splitReplayHeaders(form.rows).sent,
         body: form.body,
         body_base64: false,
+        apply_rules: form.applyRules,
       })
       .then((r) => {
         if (gen !== generation.current) return;
@@ -152,6 +159,21 @@ export function TrafficReplayPanel({
           onChange={(e) => update({ url: e.target.value })}
         />
       </div>
+
+      <label htmlFor={applyRulesId} className="flex items-start gap-2 text-sm">
+        <Checkbox
+          id={applyRulesId}
+          checked={form.applyRules}
+          onCheckedChange={(checked) => update({ applyRules: checked === true })}
+          className="mt-0.5"
+        />
+        <span>
+          Apply capture rewrite rules
+          <span className="block text-muted-foreground text-xs">
+            Off by default: a replay bypasses the proxy's rewrite rules and sends the request as edited.
+          </span>
+        </span>
+      </label>
 
       <div className="space-y-2">
         <div className="flex items-center justify-between">
