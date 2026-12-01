@@ -71,8 +71,8 @@ export default function LoginPage() {
       const { token } = await api.login("Red", password);
       auth.setToken(token);
       window.location.replace("/function/tasks");
-    } catch {
-      setError("Incorrect username or password");
+    } catch (e) {
+      setError((e as Error).message || "Incorrect username or password");
     } finally {
       setLoading(false);
     }

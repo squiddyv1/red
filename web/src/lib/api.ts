@@ -125,7 +125,10 @@ export async function http<T>(path: string, init?: RequestInit): Promise<T> {
       ...(init?.headers as Record<string, string> | undefined),
     },
   });
-  if (r.status === 401) {
+  // A rejected login is an answer, not an expired session: keep the stored token
+  // and let the login page render the server's message instead of bouncing to /login.
+  const loginAttempt = path === "/auth/login";
+  if (r.status === 401 && !loginAttempt) {
     if (typeof window !== "undefined") {
       localStorage.removeItem("artex_token");
       document.cookie = "artex_token=; path=/; max-age=0";
