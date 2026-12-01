@@ -268,7 +268,7 @@ Run `scripts/rotate-secrets.sh` when `jwt.key` or `secret.key` may have been exp
 ARTEX_PG_DSN="$ARTEX_PG_DSN" scripts/rotate-secrets.sh --key-dir ./keys
 
 # Docker Compose
-docker compose exec artex /app/scripts/rotate-secrets.sh --key-dir /app/keys --dsn "$ARTEX_PG_DSN" --artex-bin /app/artex
+docker compose exec artex sh -c '/app/scripts/rotate-secrets.sh --key-dir /app/keys --dsn "$ARTEX_PG_DSN" --artex-bin /app/artex'
 docker compose restart artex
 ```
 
