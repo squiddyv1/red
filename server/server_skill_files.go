@@ -9,8 +9,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/Autumn-27/norma/skill"
 )
 
 // ---------- skills: frontmatter and path helpers ----------
@@ -28,9 +26,9 @@ func yamlScalar(s string) string {
 // verifySkillFile re-loads a written SKILL.md with the real skill parser and
 // asserts the name and the mcps list survived the round trip.
 func verifySkillFile(skillPath, wantName string, wantMCPs []string) error {
-	reg, err := skill.LoadDir(skillPath)
+	reg, err := loadSkillsConfined(skillPath)
 	if err != nil {
-		return fmt.Errorf("load: %w", err)
+		return fmt.Errorf("load: %s", safeFSErr(err))
 	}
 	for _, s := range reg.List() {
 		if s.Dir == "" {
@@ -44,14 +42,14 @@ func verifySkillFile(skillPath, wantName string, wantMCPs []string) error {
 		}
 		return nil
 	}
-	return fmt.Errorf("no skill loaded from %s", skillPath)
+	return fmt.Errorf("no skill loaded from %s", filepath.Base(skillPath))
 }
 
 // warnBrokenSkills logs skills whose parsed name does not match their directory
 // name: the signature of frontmatter that failed to parse and silently fell back
 // (fields empty, mcps gate lost). Best-effort, startup only.
 func warnBrokenSkills(dir string) {
-	reg, err := skill.LoadDir(dir)
+	reg, err := loadSkillsConfined(dir)
 	if err != nil {
 		return
 	}
