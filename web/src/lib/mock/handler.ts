@@ -23,6 +23,9 @@ import type {
   FindingTraffic,
   FindingTrafficBinding,
   IntentAsset,
+  NotificationChannel,
+  NotificationDelivery,
+  NotificationKind,
   ScopeRow,
   Task,
   TaskArchive,
@@ -52,6 +55,118 @@ const mockTaskCategories = structuredClone(D.taskCategories);
 const mockConversations = structuredClone(D.conversations);
 const mockRetests: FindingRetest[] = [];
 const mockRetestMessages: Record<number, Activity[]> = {};
+
+// ── notification channels ──────────────────────────────────────────────────────────────────
+// /system/notify reads /notify/meta, /notify/channels and /notify/deliveries. Without routes the generic
+// fallback answered /notify/meta with `{}`, a truthy object without `stats`, and the page crashed reading
+// meta.stats.channels_on. These fixtures give the page the shape the real API returns.
+const mockNotifyKinds: NotificationKind[] = [
+  { kind: "dingtalk", default_rate_per_min: 20, secret_keys: ["secret"] },
+  { kind: "feishu", default_rate_per_min: 20, secret_keys: ["secret"] },
+  { kind: "wecom", default_rate_per_min: 20, secret_keys: ["webhook"] },
+  { kind: "webhook", default_rate_per_min: 60, secret_keys: [] },
+  { kind: "telegram", default_rate_per_min: 30, secret_keys: ["bot_token"] },
+  { kind: "email", default_rate_per_min: 10, secret_keys: ["password"] },
+];
+
+const mockNotifyChannels: NotificationChannel[] = [
+  {
+    id: 1,
+    name: "Security response group",
+    kind: "dingtalk",
+    enabled: true,
+    mode: "realtime",
+    config: {
+      webhook: "https://oapi.dingtalk.com/robot/send?access_token=…9f2c",
+      secret: "__masked__:…4d81",
+    },
+    filter: { min_severity: "high" },
+    rate_per_min: 20,
+    created_at: "2026-07-18T09:12:00Z",
+    updated_at: "2026-07-24T10:03:00Z",
+    secret_keys: ["secret"],
+  },
+  {
+    id: 2,
+    name: "Daily digest",
+    kind: "feishu",
+    enabled: true,
+    mode: "digest",
+    config: { webhook: "https://open.feishu.cn/open-apis/bot/v2/hook/…", secret: "__masked__:…771a" },
+    filter: { vulnclass_exclude: ["Information disclosure"], on_status_change: true },
+    rate_per_min: 20,
+    created_at: "2026-07-20T02:40:00Z",
+    updated_at: "2026-07-20T02:40:00Z",
+    secret_keys: ["secret"],
+  },
+];
+
+const mockNotifyDeliveries: NotificationDelivery[] = [
+  {
+    id: 101,
+    finding_id: "f-1",
+    event_kind: "finding_created",
+    channel_id: 1,
+    channel_name: "Security response group",
+    channel_kind: "dingtalk",
+    state: "sent",
+    attempts: 1,
+    last_error: "",
+    created_at: "2026-07-26T03:41:12Z",
+    sent_at: "2026-07-26T03:41:13Z",
+    next_attempt_at: "2026-07-26T03:41:12Z",
+    title: "SQL injection on www.acme.com/search",
+    severity: "critical",
+  },
+  {
+    id: 102,
+    finding_id: "f-2",
+    event_kind: "finding_created",
+    channel_id: 1,
+    channel_name: "Security response group",
+    channel_kind: "dingtalk",
+    state: "failed",
+    attempts: 3,
+    last_error: "dingtalk: sign not match (errcode 310000)",
+    created_at: "2026-07-26T03:44:51Z",
+    next_attempt_at: "2026-07-26T03:49:51Z",
+    title: "IDOR on api.acme.com/v1/orders",
+    severity: "high",
+  },
+  {
+    id: 103,
+    finding_id: "f-12",
+    event_kind: "finding_status_changed",
+    channel_id: 2,
+    channel_name: "Daily digest",
+    channel_kind: "feishu",
+    state: "pending",
+    attempts: 0,
+    last_error: "",
+    created_at: "2026-07-26T03:52:04Z",
+    next_attempt_at: "2026-07-26T04:02:04Z",
+    title: "Fastjson deserialization RCE",
+    severity: "critical",
+  },
+  {
+    id: 104,
+    finding_id: "f-15",
+    event_kind: "finding_created",
+    channel_id: 2,
+    channel_name: "Daily digest",
+    channel_kind: "feishu",
+    state: "skipped",
+    attempts: 0,
+    last_error: "excluded by vulnclass filter: information disclosure",
+    created_at: "2026-07-26T03:55:26Z",
+    next_attempt_at: "2026-07-26T03:55:26Z",
+    title: "Jenkins Script Console exposed",
+    severity: "medium",
+  },
+];
+const mockNotifyEnabled = true;
+let nextMockNotifyChannelID = 3;
+const nextMockNotifyDeliveryID = 105;
 
 // ── related traffic evidence (finding traffic) ─────────────────────────────────────────────
 // The backend stores request/response snapshots in a separate evidence table; the frontend detail page renders them with FindingTrafficPanel.
@@ -2629,6 +2744,92 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
   if (seg.at(-1) === "side-questions") {
     if (m === "GET") return { items: [], current: null, next_cursor: 0, snapshot: null };
     if (m === "POST") throw new Error("demo mode does not support side questions");
+  }
+
+  // ── notifications (/system/notify) ──
+  if (path === "/notify/meta" && m === "GET") {
+    const pending = mockNotifyDeliveries.filter((delivery) => delivery.state === "pending");
+    const failed = mockNotifyDeliveries.filter((delivery) => delivery.state === "failed");
+    return {
+      kinds: mockNotifyKinds,
+      enabled: mockNotifyEnabled,
+      public_base_url: "https://artex.example.com",
+      digest_interval_min: "30",
+      defaults: { digest_interval_min: 30 },
+      stats: {
+        channels: mockNotifyChannels.length,
+        channels_on: mockNotifyChannels.filter((channel) => channel.enabled).length,
+        pending: pending.length,
+        failed: failed.length,
+        sent_today: mockNotifyDeliveries.filter((delivery) => delivery.state === "sent").length,
+        backlog_age_ms: pending.length ? 45_000 : 0,
+      },
+    };
+  }
+  if (path === "/notify/channels" && m === "GET") return { channels: mockNotifyChannels };
+  if (path === "/notify/channels" && m === "POST") {
+    const kind = String(b.kind ?? "dingtalk");
+    const channel: NotificationChannel = {
+      id: nextMockNotifyChannelID++,
+      name: String(b.name ?? "New channel"),
+      kind,
+      enabled: b.enabled !== false,
+      mode: b.mode === "digest" ? "digest" : "realtime",
+      config: (b.config as Record<string, unknown> | undefined) ?? {},
+      filter: (b.filter as NotificationChannel["filter"] | undefined) ?? {},
+      rate_per_min:
+        Number(b.rate_per_min) || mockNotifyKinds.find((item) => item.kind === kind)?.default_rate_per_min || 0,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+      secret_keys: mockNotifyKinds.find((item) => item.kind === kind)?.secret_keys ?? [],
+    };
+    mockNotifyChannels.push(channel);
+    return { id: channel.id };
+  }
+  if (seg[0] === "notify" && seg[1] === "channels" && seg.length >= 3) {
+    const channel = mockNotifyChannels.find((item) => item.id === Number(seg[2]));
+    if (!channel) throw new Error("channel not found");
+    if (seg[3] === "test" && m === "POST") return { ok: true, latency_ms: 218 };
+    if (m === "PATCH") {
+      if (typeof b.name === "string") channel.name = b.name;
+      if (typeof b.enabled === "boolean") channel.enabled = b.enabled;
+      if (b.mode === "realtime" || b.mode === "digest") channel.mode = b.mode;
+      if (typeof b.rate_per_min === "number") channel.rate_per_min = b.rate_per_min;
+      if (b.filter && typeof b.filter === "object") channel.filter = b.filter as NotificationChannel["filter"];
+      if (b.config && typeof b.config === "object") {
+        // Masked values sent back verbatim mean "keep the stored value".
+        const config = b.config as Record<string, unknown>;
+        for (const [key, value] of Object.entries(config)) {
+          if (typeof value === "string" && value.startsWith("__masked__")) continue;
+          channel.config[key] = value;
+        }
+      }
+      channel.updated_at = new Date().toISOString();
+      return { id: channel.id };
+    }
+    if (m === "DELETE") {
+      mockNotifyChannels.splice(mockNotifyChannels.indexOf(channel), 1);
+      return { ok: true };
+    }
+  }
+  if (path === "/notify/deliveries" && m === "GET") {
+    const channelID = Number(q.get("channel_id")) || 0;
+    const state = q.get("state") ?? "";
+    const filtered = mockNotifyDeliveries.filter(
+      (delivery) => (!channelID || delivery.channel_id === channelID) && (!state || delivery.state === state),
+    );
+    const page = Math.max(1, Number(q.get("page")) || 1);
+    const size = Math.min(100, Math.max(1, Number(q.get("page_size")) || 50));
+    const offset = (page - 1) * size;
+    return { deliveries: filtered.slice(offset, offset + size), total: filtered.length, page, page_size: size };
+  }
+  if (seg[0] === "notify" && seg[1] === "deliveries" && seg[3] === "retry" && m === "POST") {
+    const delivery = mockNotifyDeliveries.find((item) => item.id === Number(seg[2]));
+    if (!delivery) throw new Error("delivery not found");
+    delivery.state = "pending";
+    delivery.attempts += 1;
+    delivery.last_error = "";
+    return { ok: true };
   }
 
   // ── Write fallback: succeed without persisting ──

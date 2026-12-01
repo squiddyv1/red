@@ -5,6 +5,7 @@ import * as React from "react";
 import { BanIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,6 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
+import { toneClasses } from "@/lib/status";
 import type { AssetInterceptKind, AssetInterceptRule } from "@/lib/types";
 
 // ---- kind metadata ----
@@ -41,16 +43,7 @@ function KindBadge({ kind }: { kind: AssetInterceptKind }) {
   const fuzzy = kind.startsWith("fuzzy_");
   const cidr = kind === "cidr";
   return (
-    <Badge
-      variant="outline"
-      className={
-        cidr
-          ? "border-sky-400 text-sky-600"
-          : fuzzy
-            ? "border-amber-400 text-amber-600"
-            : "border-emerald-400 text-emerald-600"
-      }
-    >
+    <Badge className={cidr ? toneClasses.steel : fuzzy ? toneClasses.amber : toneClasses.green}>
       {KIND_LABEL[kind]}
     </Badge>
   );
@@ -59,9 +52,9 @@ function KindBadge({ kind }: { kind: AssetInterceptKind }) {
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
   return (
     <div className="space-y-1.5">
-      <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">{label}</Label>
+      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
       {children}
-      {hint && <p className="text-[11px] text-muted-foreground">{hint}</p>}
+      {hint && <p className="text-muted-foreground text-xs">{hint}</p>}
     </div>
   );
 }
@@ -175,31 +168,24 @@ export default function AssetInterceptPage() {
   const placeholder = KIND_OPTIONS.find((o) => o.value === form.kind)?.placeholder ?? "";
 
   return (
-    <div className="flex flex-1 flex-col gap-5 p-6">
-      {/* header */}
-      <div className="flex items-center gap-2.5">
-        <BanIcon className="h-5 w-5 shrink-0" />
-        <div>
-          <h1 className="text-lg font-semibold leading-tight">Asset interception</h1>
-          <p className="text-sm text-muted-foreground mt-0.5">
-            Global asset blocklist: matching domains / IPs / URLs / networks are intercepted; no operations run against
-            them
-          </p>
-        </div>
-      </div>
+    <div className="flex flex-1 flex-col gap-4 md:gap-6">
+      <PageHeader
+        title="Asset interception"
+        subtitle="Global asset blocklist: matching domains / IPs / URLs / networks are intercepted; no operations run against them"
+        actions={
+          <Button onClick={openNew} size="sm">
+            <PlusIcon className="h-4 w-4" />
+            Create rule
+          </Button>
+        }
+      />
 
-      <div className="flex items-center justify-between gap-3">
-        <p className="text-xs text-muted-foreground">
-          Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy
-          blocks for government (.gov / .gov.cn) and education (.edu / .edu.cn) sites
-        </p>
-        <Button onClick={openNew} size="sm" className="shrink-0">
-          <PlusIcon className="h-4 w-4" />
-          Create rule
-        </Button>
-      </div>
+      <p className="text-muted-foreground text-xs">
+        Supports exact and fuzzy matching for domains / IPs / URLs, plus CIDR networks; ships with built-in fuzzy blocks
+        for government (.gov / .gov.cn) and education (.edu / .edu.cn) sites
+      </p>
 
-      <Card>
+      <Card className="py-0">
         <CardContent className="p-0">
           {loading ? (
             <p className="p-6 text-sm text-muted-foreground">Loading…</p>
@@ -230,14 +216,14 @@ export default function AssetInterceptPage() {
                       <KindBadge kind={rule.kind} />
                     </TableCell>
                     <TableCell className="max-w-[280px]">
-                      <code className="block truncate rounded bg-muted px-1.5 py-0.5 text-xs font-mono">
+                      <code className="inline-block max-w-full truncate rounded-full bg-muted px-2.5 py-0.5 font-mono text-xs">
                         {rule.pattern}
                       </code>
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       <div className="flex items-center gap-1.5">
                         {rule.builtin && (
-                          <Badge variant="secondary" className="shrink-0 px-1 py-0 text-[10px]">
+                          <Badge variant="outline" className="shrink-0 px-1.5 py-0 text-[11px]">
                             Built-in
                           </Badge>
                         )}
@@ -272,8 +258,8 @@ export default function AssetInterceptPage() {
 
       {/* editor sheet */}
       <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="flex flex-col gap-0 p-0 sm:max-w-md">
-          <SheetHeader className="border-b px-6 py-4">
+        <SheetContent side="right" className="flex w-full flex-col gap-0 p-0 sm:max-w-md">
+          <SheetHeader className="px-6">
             <SheetTitle>{editing ? "Edit asset interception rule" : "Create asset interception rule"}</SheetTitle>
             <SheetDescription className="text-xs">
               Target assets matching this rule are intercepted globally
@@ -289,9 +275,7 @@ export default function AssetInterceptPage() {
                 <SelectContent>
                   {KIND_GROUPS.map((g) => (
                     <React.Fragment key={g}>
-                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        {g}
-                      </div>
+                      <div className="text-muted-foreground px-2 py-1 text-xs font-medium">{g}</div>
                       {KIND_OPTIONS.filter((o) => o.group === g).map((o) => (
                         <SelectItem key={o.value} value={o.value}>
                           {o.label}
@@ -340,7 +324,7 @@ export default function AssetInterceptPage() {
             </div>
           </div>
 
-          <SheetFooter className="border-t px-6 py-4 flex-row justify-end gap-2">
+          <SheetFooter className="flex-row justify-end gap-2 px-6 pb-6">
             <Button variant="outline" onClick={() => setOpen(false)}>
               Cancel
             </Button>

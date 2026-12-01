@@ -102,12 +102,12 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="w-40">Time</TableHead>
+              <TableHead className="w-36">Time</TableHead>
               <TableHead>Vulnerability</TableHead>
-              <TableHead className="w-40">Channel</TableHead>
+              <TableHead className="w-36">Channel</TableHead>
               <TableHead className="w-24">Status</TableHead>
               <TableHead className="w-16">Attempts</TableHead>
-              <TableHead>Error</TableHead>
+              <TableHead className="w-[26%]">Error</TableHead>
               <TableHead className="w-20" />
             </TableRow>
           </TableHeader>
@@ -121,7 +121,7 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
             ) : (
               rows.map((d) => (
                 <TableRow key={d.id}>
-                  <TableCell className="text-muted-foreground text-xs whitespace-nowrap">
+                  <TableCell className="text-muted-foreground font-mono text-xs whitespace-nowrap tabular-nums">
                     {formatTime(d.created_at)}
                   </TableCell>
                   <TableCell>
@@ -143,8 +143,10 @@ export function DeliveryList({ channels }: { channels: NotificationChannel[] }) 
                       {statusMeta("delivery", d.state).label}
                     </Badge>
                   </TableCell>
-                  <TableCell className="text-muted-foreground text-sm">{d.attempts}</TableCell>
-                  <TableCell className="text-muted-foreground max-w-md text-xs break-all">{d.last_error}</TableCell>
+                  <TableCell className="text-muted-foreground text-sm tabular-nums">{d.attempts}</TableCell>
+                  <TableCell className="text-muted-foreground font-mono text-xs break-words whitespace-normal">
+                    {d.last_error}
+                  </TableCell>
                   <TableCell>
                     {/* Only failed/skipped items get a retry button: re-sending a delivered one would duplicate the push. */}
                     {(d.state === "failed" || d.state === "skipped") && (

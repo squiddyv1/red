@@ -5,6 +5,7 @@ import * as React from "react";
 import { BellIcon, PlusIcon, SendIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -265,28 +266,25 @@ export default function NotifyPage() {
 
   return (
     <div className="flex flex-1 flex-col gap-4 md:gap-6">
-      <div className="flex items-start justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight">Notifications</h1>
-          <p className="text-muted-foreground text-sm">
-            Push findings to DingTalk / Feishu / WeCom and other channels · each channel has its own delivery timing and
-            filter rules
-          </p>
-        </div>
-        {meta && (
-          // A div, not a label: the Switch carries its own aria-label, and wrapping it in a label
-          // would associate it with no native control while making the text look like it should toggle.
-          <div className="flex shrink-0 items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Master switch</span>
-            <Switch
-              checked={meta.enabled}
-              disabled={globalSaving}
-              onCheckedChange={toggleGlobal}
-              aria-label="Push master switch"
-            />
-          </div>
-        )}
-      </div>
+      <PageHeader
+        title="Notifications"
+        subtitle="Push findings to DingTalk / Feishu / WeCom and other channels · each channel has its own delivery timing and filter rules"
+        actions={
+          meta ? (
+            // A div, not a label: the Switch carries its own aria-label, and wrapping it in a label
+            // would associate it with no native control while making the text look like it should toggle.
+            <div className="flex shrink-0 items-center gap-2 text-sm">
+              <span className="text-muted-foreground">Master switch</span>
+              <Switch
+                checked={meta.enabled}
+                disabled={globalSaving}
+                onCheckedChange={toggleGlobal}
+                aria-label="Push master switch"
+              />
+            </div>
+          ) : null
+        }
+      />
 
       {meta && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
@@ -353,7 +351,7 @@ export default function NotifyPage() {
             <button
               type="button"
               onClick={openAdd}
-              className="text-foreground/70 border-foreground/70 hover:bg-muted/60 hover:shadow-sm flex min-h-[130px] flex-col items-center justify-center gap-2 rounded-xl border border-dashed transition"
+              className="text-muted-foreground hover:bg-muted/70 flex min-h-[130px] flex-col items-center justify-center gap-2 rounded-[20px] border border-dashed border-border bg-muted/30 transition-colors"
             >
               <PlusIcon className="size-6" />
               <span className="text-sm">Add channel</span>
@@ -363,7 +361,7 @@ export default function NotifyPage() {
               <Card
                 key={ch.id}
                 onClick={() => openEdit(ch)}
-                className="hover:border-primary/60 cursor-pointer gap-3 transition hover:shadow-sm"
+                className="cursor-pointer gap-3 transition-colors hover:bg-muted/40"
               >
                 <CardHeader>
                   <div className="flex items-center gap-2">
