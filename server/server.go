@@ -156,6 +156,11 @@ type triggeredRun struct {
 	// targetGate: the source task had the target gate on when the event fired; a
 	// merged run is gated if any of its fires is. Never carries pins.
 	targetGate bool
+	// sourceTaskIDs are every task that fired this run (one per item, deduped
+	// when merged). The chat turn carries them as a server-owned ctx value so
+	// finding tools can scope writes to the originating task(s); empty for
+	// interval fires.
+	sourceTaskIDs []int64
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string, opts ...Option) *Server {

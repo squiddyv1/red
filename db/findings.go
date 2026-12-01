@@ -654,6 +654,15 @@ func (d *DB) GetFinding(id int64) (*DBFinding, error) {
 	return f, nil
 }
 
+// FindingIDByNodeID resolves the standalone findings row id behind an exploration
+// finding-node id (what report_finding returns). Returns sql.ErrNoRows when no row
+// has that node id.
+func (d *DB) FindingIDByNodeID(nodeID int64) (int64, error) {
+	var id int64
+	err := d.QueryRow(`SELECT id FROM findings WHERE node_id=$1`, nodeID).Scan(&id)
+	return id, err
+}
+
 // DeleteFinding removes a finding entirely: the standalone findings row and its
 // originating exploration node (kind='finding'), so it disappears from the
 // findings list, the per-task Findings tab, and the exploration graph alike.
