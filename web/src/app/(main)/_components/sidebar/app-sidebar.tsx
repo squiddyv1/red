@@ -37,14 +37,16 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
 
   return (
     <Sidebar {...props} variant={variant} collapsible={collapsible}>
-      <SidebarHeader className="h-[52px] shrink-0 justify-center px-3 py-0 group-data-[collapsible=icon]:px-2">
+      <SidebarHeader className="h-[60px] shrink-0 justify-center px-3 py-0 group-data-[collapsible=icon]:px-2">
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild size="lg" className="h-9 gap-2.5 px-2 hover:bg-transparent">
+            <SidebarMenuButton asChild size="lg" className="h-9 gap-2.5 rounded-full px-2 hover:bg-transparent">
               <Link prefetch={false} href="/function/tasks" onClick={closeMobileSidebar}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src="/logo.png" alt="Red" width={28} height={28} className="size-7 shrink-0 object-contain" />
-                <span className="truncate font-medium text-[15px] tracking-tight">{APP_CONFIG.name}</span>
+                <img src="/logo.png" alt="Red" width={26} height={26} className="size-[26px] shrink-0 object-contain" />
+                <span className="truncate font-semibold text-[17px] tracking-tight group-data-[collapsible=icon]:hidden">
+                  {APP_CONFIG.name}
+                </span>
               </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>

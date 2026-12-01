@@ -15,14 +15,15 @@ export type Tone =
   | "steel";
 
 // Direction A uses colour as a signal, not decoration: severity gets the solid
-// red / warm tints, success states get the sage tint, and every other status is
-// a quiet neutral outline.
+// red / warm tints, success stays sage, failures get the accent tint, work in
+// progress the steel tint and warnings the ochre tint; only the remaining statuses
+// fall back to a quiet neutral outline.
 export const toneClasses: Record<Tone, string> = {
   neutral: "border-border bg-transparent text-muted-foreground",
-  blue: "border-border bg-transparent text-muted-foreground",
+  blue: "border-transparent bg-steel text-steel-strong",
   green: "border-transparent bg-sage text-sage-strong",
-  amber: "border-border bg-transparent text-muted-foreground",
-  red: "border-border bg-transparent text-muted-foreground",
+  amber: "border-transparent bg-ochre text-ochre-strong",
+  red: "border-transparent bg-accent text-accent-foreground",
   // rose = "Critical": the only solid red chip besides the primary button.
   rose: "border-transparent bg-primary text-primary-foreground",
   violet: "border-border bg-transparent text-muted-foreground",
@@ -34,10 +35,10 @@ export const toneClasses: Record<Tone, string> = {
 
 export const toneDot: Record<Tone, string> = {
   neutral: "bg-muted-foreground",
-  blue: "bg-muted-foreground",
+  blue: "bg-steel-strong",
   green: "bg-sage-strong",
-  amber: "bg-muted-foreground",
-  red: "bg-muted-foreground",
+  amber: "bg-ochre-strong",
+  red: "bg-accent-foreground",
   rose: "bg-primary-foreground",
   violet: "bg-muted-foreground",
   slate: "bg-muted-foreground",

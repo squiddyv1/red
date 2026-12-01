@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation";
 
 import { Search } from "lucide-react";
 
-import { Button } from "@/components/ui/button";
 import {
   Command,
   CommandDialog,
@@ -132,18 +131,18 @@ export function SearchDialog() {
 
   return (
     <>
-      <Button
+      <button
+        type="button"
         onClick={() => handleOpenChange(true)}
-        variant="outline"
-        size="sm"
-        className="gap-2 px-2.5 font-normal text-muted-foreground"
+        className="flex h-9 w-full min-w-0 items-center gap-2.5 rounded-full bg-secondary px-4 text-left text-muted-foreground text-sm transition-colors hover:bg-secondary/80 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/40"
       >
-        <Search data-icon="inline-start" />
-        Search
-        <kbd className="inline-flex h-5 select-none items-center gap-1 rounded border border-border bg-muted px-1.5 font-medium text-[10px]">
+        <Search className="size-4 shrink-0" />
+        <span className="hidden truncate sm:inline">Search tasks, findings, assets</span>
+        <span className="truncate sm:hidden">Search</span>
+        <kbd className="ml-auto hidden h-5 shrink-0 select-none items-center gap-1 rounded-md border border-border bg-background px-1.5 font-medium font-mono text-[10px] sm:inline-flex">
           <span className="text-xs">⌘</span>J
         </kbd>
-      </Button>
+      </button>
       <CommandDialog open={open} onOpenChange={handleOpenChange}>
         <Command>
           <CommandInput placeholder="Search dashboards, users, and more…" value={query} onValueChange={setQuery} />
