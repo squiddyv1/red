@@ -617,7 +617,7 @@ func logTestConnection(c Config, capt *llmrec.Capture) {
 		return
 	}
 	for i, a := range attempts {
-		log.Printf("[llm-test] %s / %s @ %s — attempt %d/%d HTTP %d\nresponse body: %s",
+		log.Printf("[llm-test] %s / %s @ %s — attempt %d/%d HTTP %d; response body: %s",
 			c.Provider(), c.Model, c.BaseURL, i+1, len(attempts), a.Status, clipBody(a.Body))
 	}
 }
@@ -626,6 +626,11 @@ func logTestConnection(c Config, capt *llmrec.Capture) {
 // the head of an SSE stream while bounding a runaway response.
 func clipBody(s string) string {
 	s = strings.TrimSpace(s)
+	// One log record per attempt. A body that contains a newline would
+	// otherwise look like a second log line.
+	s = strings.ReplaceAll(s, "\r\n", " ")
+	s = strings.ReplaceAll(s, "\n", " ")
+	s = strings.ReplaceAll(s, "\r", " ")
 	if s == "" {
 		return "(empty)"
 	}
