@@ -215,9 +215,13 @@ The **Asset Sync** page imports domains, subdomains, addresses, ports, sites, an
 Create a database backup, optionally including the data directory:
 
 ```bash
-scripts/backup.sh --with-data
+scripts/backup.sh --with-data --with-keys
 scripts/backup.sh --keep 7
 ```
+
+`--with-keys` also archives `keys/` (`jwt.key` and `secret.key`). Keep that
+archive with the dump: credentials stored in the database are sealed with
+`secret.key`, so a dump restored without its key cannot decrypt them.
 
 Restore a database dump into the running Compose stack:
 
@@ -225,6 +229,19 @@ Restore a database dump into the running Compose stack:
 gunzip -c backups/<database-backup>.sql.gz | docker compose exec -T postgres \
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 ```
+
+Stored secrets (LLM API keys and proxies, MCP env, task credentials,
+notification channel config, the Brave and Tavily search keys, the web search
+and global proxies, the execution spec of custom tools, and the evidence
+snapshot heads) are encrypted in the database with AES-256-GCM using the key in
+`keys/secret.key` (generated at first start, mode 0600, next to `jwt.key`).
+**A database backup without that key can no longer restore those secrets**: back
+up `keys/` together with the dump, separately. A deployment without a persistent
+key directory sets `ARTEX_SECRET_KEY` (32 bytes, base64 or hex, e.g.
+`openssl rand -base64 32`) instead. The server refuses to start when the
+database holds encrypted secrets and no key is available, or when the key does
+not open them. Existing plaintext rows are sealed once at the first start after
+the upgrade; no manual step is needed.
 
 Back up before upgrading. To update a checkout with the guided script:
 
@@ -241,6 +258,24 @@ docker compose up -d --build
 ```
 
 The backend applies schema changes at startup. Persistent volumes, `data/`, `keys/`, and `skills/` are not replaced by a Git pull.
+
+### Rotate the keys
+
+Run `scripts/rotate-secrets.sh` when `jwt.key` or `secret.key` may have been exposed:
+
+```bash
+# Host install with PostgreSQL: re-encrypts every sealed value and invalidates sessions
+ARTEX_PG_DSN="$ARTEX_PG_DSN" scripts/rotate-secrets.sh --key-dir ./keys
+
+# Docker Compose
+docker compose exec artex /app/scripts/rotate-secrets.sh --key-dir /app/keys --dsn "$ARTEX_PG_DSN" --artex-bin /app/artex
+docker compose restart artex
+```
+
+The script stages new `jwt.key` and `secret.key` files, re-encrypts every sealed
+database value and bumps `auth.password_version` in **one** transaction, and only
+then moves the new `secret.key` into place. If the database step fails, neither
+key file changes. Every existing session is refused after the restart.
 
 ## Development
 

@@ -44,9 +44,10 @@ func TestScrubSecretEnvHidesAmbientAWSCredentials(t *testing.T) {
 	if err != nil {
 		t.Skip("no sh in PATH")
 	}
-	// The scrub also unsets ARTEX_PG_DSN; t.Setenv restores it for later tests.
-	if dsn := os.Getenv("ARTEX_PG_DSN"); dsn != "" {
-		t.Setenv("ARTEX_PG_DSN", dsn)
+	// The scrub unsets every startup secret; t.Setenv restores each of them for
+	// later tests (ARTEX_PG_DSN, ARTEX_SECRET_KEY, the API keys).
+	for _, k := range secretEnv {
+		t.Setenv(k, os.Getenv(k))
 	}
 	vars := map[string]string{
 		"AWS_ACCESS_KEY_ID":                      "AKIAAMBIENTTEST",
@@ -88,6 +89,8 @@ func TestNewAppliesSecretScrubOption(t *testing.T) {
 	if dsn := os.Getenv("ARTEX_PG_DSN"); dsn != "" {
 		t.Setenv("ARTEX_PG_DSN", dsn)
 	}
+	// The scrub unsets the secrets-at-rest key too: restore it for later tests.
+	t.Setenv("ARTEX_SECRET_KEY", os.Getenv("ARTEX_SECRET_KEY"))
 	t.Setenv("ANTHROPIC_API_KEY", "scrub-probe")
 	t.Setenv("OPENAI_API_KEY", "scrub-probe")
 

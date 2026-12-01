@@ -26,6 +26,14 @@ func (s *Server) pgListTools(w http.ResponseWriter, r *http.Request) {
 	if ts == nil {
 		ts = []*db.Tool{}
 	}
+	// A custom tool's exec (headers, proxy, body) is stored sealed; the list shows
+	// the secrets masked with their *_set flags. Runtime tool resolution reads the
+	// catalog through the db layer directly and keeps the clear spec.
+	for _, tool := range ts {
+		if !tool.System {
+			tool.Exec = maskToolExec(tool.Exec)
+		}
+	}
 	// Usage is best-effort decoration. Runtime tool resolution keeps using the plain
 	// catalog query, so agent assembly never pays for this aggregate.
 	counts, countErr := pg.ToolUsageCounts()
@@ -127,6 +135,9 @@ func (s *Server) pgListMCP(w http.ResponseWriter, r *http.Request) {
 	if ms == nil {
 		ms = []*db.MCPServer{}
 	}
+	for _, m := range ms {
+		m.Env = maskMCPEnv(m.Env)
+	}
 	writeJSON(w, 200, map[string]any{"servers": ms})
 }
 
@@ -137,6 +148,12 @@ func (s *Server) pgSaveMCP(w http.ResponseWriter, r *http.Request) {
 	}
 	var m db.MCPServer
 	if !decodeJSON(w, r, &m) {
+		return
+	}
+	// A masked env value echoed back from the list keeps the stored secret (only
+	// for the destination it was saved for); an explicit value replaces it.
+	if err := unmaskMCPEnv(pg, &m); err != nil {
+		writeErr(w, 400, err.Error())
 		return
 	}
 	isNew := m.ID == 0

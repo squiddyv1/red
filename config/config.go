@@ -55,6 +55,21 @@ func BaseDir() string {
 	return dir
 }
 
+// KeyDir is the directory that holds the server's key material: jwt.key and
+// secret.key. ARTEX_JWT_KEY_DIR names it (the Docker image points it at the
+// /app/keys volume); otherwise it is BaseDir(). Never the browsable data dir,
+// which the workspace file API can read.
+func KeyDir() string {
+	dir := strings.TrimSpace(os.Getenv("ARTEX_JWT_KEY_DIR"))
+	if dir == "" {
+		dir = BaseDir()
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dir = abs
+	}
+	return dir
+}
+
 // isGoRunDir reports whether dir is where `go run` parked its executable: under
 // the system temp dir (cache miss), or anywhere inside a Go build cache
 // (…/go-build/…, the cache-hit case — NOT under os.TempDir(), which is why the

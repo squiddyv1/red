@@ -25,6 +25,11 @@ func runEvidenceSuite(m *testing.M) int {
 		panic(err)
 	}
 	defer pg.Close()
+	// Snapshot inserts seal the heads: load a fixed test key from the env (no key file).
+	os.Setenv("ARTEX_SECRET_KEY", "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=")
+	if err = pg.InitSecrets(""); err != nil {
+		panic(err)
+	}
 	conn, err := pg.Conn(context.Background())
 	if err != nil {
 		panic(err)

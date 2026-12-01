@@ -55,6 +55,11 @@ install_docker(){
   else
     info "reusing existing .env"
   fi
+  # Bind-mounted key directory: jwt.key and secret.key live here. Create it up
+  # front with restrictive permissions instead of letting Docker create it 0755.
+  mkdir -p keys
+  chmod 700 keys 2>/dev/null || warn "could not tighten keys/ permissions (owned by another user?)"
+  ok "keys/ ready (jwt.key and secret.key are generated there on first start)"
   info "building the image from this checkout and starting..."
   docker compose up -d --build
   ok "started → http://localhost:8787"

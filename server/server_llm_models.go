@@ -38,6 +38,13 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 			storedProfile = p
 		}
 	}
+	// The form echoes the masked proxy from the list: list with the stored one.
+	if isMaskedSecret(req.Proxy) {
+		req.Proxy = ""
+		if storedProfile != nil {
+			req.Proxy = storedProfile.Proxy
+		}
+	}
 	apiKey := strings.TrimSpace(req.APIKey)
 	withheld := false
 	if apiKey == "" && storedProfile != nil {
