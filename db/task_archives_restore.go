@@ -626,6 +626,13 @@ func restoreTaskScopes(tx *sql.Tx, raw json.RawMessage) ([]string, error) {
 			warnings = append(warnings, fmt.Sprintf("company %d has been deleted; associated scope skipped", companyID))
 			continue
 		}
+		// Archives written before approved_by_operator existed have no key, so
+		// json_populate_recordset would store NULL and violate the NOT NULL
+		// column. A restored legacy row is coverage-only until an operator
+		// approves it.
+		if _, ok := row["approved_by_operator"]; !ok {
+			row["approved_by_operator"] = false
+		}
 		kept = append(kept, row)
 	}
 	if len(kept) == 0 {

@@ -551,8 +551,12 @@ CREATE TRIGGER trg_tasks_upd BEFORE UPDATE ON tasks
 -- planner heartbeat trigger interval (seconds); backfills old databases. Default 300s (5min). See docs/planner-trigger-impl-plan.md
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_heartbeat_seconds INTEGER NOT NULL DEFAULT 300;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_quiet_mode BOOLEAN NOT NULL DEFAULT true;
--- Approval gate for asset targets, opt-in per task; backfills old databases. false (default) = no gate, behaviour unchanged.
+-- Approval gate for asset targets. New scoped tasks (linked companies or task-level intercept rules) default it on;
+-- unscoped tasks keep it off. false (default) = no gate, behaviour unchanged.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS target_gate BOOLEAN NOT NULL DEFAULT false;
+-- Explicit opt-out of the scoped target-gate default, set when an operator turns the gate off (or creates a scoped
+-- task with target_gate=false); the startup backfill never re-enables those tasks.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS target_gate_opt_out BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS llm_rotate BOOLEAN NOT NULL DEFAULT false;
 -- Concurrency-limit hold state; backfills old databases. true=queued due to the concurrency limit, auto-starts when a slot frees up.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS queued BOOLEAN NOT NULL DEFAULT false;
@@ -753,20 +757,25 @@ WHERE t.active_llm_profile_id IS NULL
 --     side-effect-derived assets do not enter the scope (the hook sits at the handler top level; derivation is internal to the db layer).
 --   Agent-filled (source='agent'): add_task_scope adds company/root_domain/subdomain/ip.
 -- Coverage = among assets matching active rows (denominator), the share anchored by fact nodes (numerator).
+-- approved_by_operator: set only by an operator path (Task Scope UI/API, operator-selected companies at task
+-- creation, operator retarget). Agent/auto rows are coverage-only: they count toward the coverage denominator
+-- but never authorize scoped asset reads or egress.
 CREATE TABLE IF NOT EXISTS task_scope (
-    id          BIGSERIAL PRIMARY KEY,
-    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    kind        TEXT NOT NULL CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword')),
-    company_id  BIGINT REFERENCES companies(id) ON DELETE CASCADE,  -- kind='company'
-    domain      TEXT,          -- root_domain / subdomain
-    net         CIDR,          -- ip / cidr
-    value       TEXT,          -- icp / keyword
-    source      TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto','agent','manual')),
-    reason      TEXT,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                  BIGSERIAL PRIMARY KEY,
+    task_id             BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind                TEXT NOT NULL CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword')),
+    company_id          BIGINT REFERENCES companies(id) ON DELETE CASCADE,  -- kind='company'
+    domain              TEXT,          -- root_domain / subdomain
+    net                 CIDR,          -- ip / cidr
+    value               TEXT,          -- icp / keyword
+    source              TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto','agent','manual')),
+    reason              TEXT,
+    approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- Old database upgrade: expand task scope to match the company scope's single-textbox recognition capability.
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS value TEXT;
+ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE task_scope DROP CONSTRAINT IF EXISTS task_scope_kind_check;
 ALTER TABLE task_scope ADD CONSTRAINT task_scope_kind_check
     CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword'));
@@ -1565,3 +1574,32 @@ CREATE TABLE IF NOT EXISTS rsi_lesson_usage (
     shown_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (lesson_id, task_id, mode)
 );
+
+-- =====================================================================
+-- Target gate defaults and operator-approved task scope (upstream-sync 11d)
+--
+-- Upstream 0022/0023 migrations, re-expressed as idempotent backfills that run
+-- on every start (our schema has no migration ledger). Both predicates are
+-- stable once satisfied, and neither overrides an explicit operator choice:
+--   * task_scope.source='manual' is the operator path (Task Scope UI/API and
+--     operator-selected companies); a legacy manual row becomes approved once.
+--     Agent ('agent') and auto ('auto') rows stay coverage-only forever.
+--   * tasks.target_gate is enabled for active scoped tasks (linked companies,
+--     task-level intercept rules, or any task_scope row) that did not opt out
+--     through tasks.target_gate_opt_out.
+-- =====================================================================
+UPDATE task_scope
+SET approved_by_operator = TRUE
+WHERE source = 'manual'
+  AND approved_by_operator = FALSE;
+
+UPDATE tasks t
+SET target_gate = TRUE
+WHERE t.target_gate = FALSE
+  AND t.target_gate_opt_out = FALSE
+  AND t.deleted_at IS NULL
+  AND t.status NOT IN ('done', 'failed', 'timeout')
+  AND (
+    EXISTS (SELECT 1 FROM task_scope ts WHERE ts.task_id = t.id)
+    OR EXISTS (SELECT 1 FROM task_intercept_rules tir WHERE tir.task_id = t.id)
+  );

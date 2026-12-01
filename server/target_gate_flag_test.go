@@ -232,7 +232,10 @@ func TestSpawnedTaskInheritsGateFromCaller(t *testing.T) {
 		{Enabled: true, Action: "allow", Kind: "exact_domain", Pattern: "allowed.example.com"},
 	}
 	gated := g.newTask(t, db.TaskCreateOptions{TargetGate: &on, InterceptRules: parentRules})
-	open := g.newTask(t, db.TaskCreateOptions{InterceptRules: parentRules})
+	// Same rules but an explicit opt-out: the scoped default must not turn it on
+	// (the child inherits the caller's gate, so this is the "open caller" control).
+	off := false
+	open := g.newTask(t, db.TaskCreateOptions{TargetGate: &off, InterceptRules: parentRules})
 	if !gated.targetScope(0).Enabled() || open.targetScope(0).Enabled() {
 		t.Fatal("control: one parent gated, the other not")
 	}

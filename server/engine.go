@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -105,7 +106,10 @@ type Engine struct {
 	goalFP   sync.Map // taskID -> string (sorted open-goal ids joined)
 	paused   sync.Map // taskID -> bool, user-paused (planner + workers idle but loops alive)
 	deleting sync.Map // taskID -> bool, delete barrier (no new task-owned writes)
-	dropCnt  sync.Map // taskID -> *int64, running count of dropped (unpersistable) activity records
+	// killDataDir is the task workspace root (<data>/tasks/<id>) scanned by the
+	// local kill switch on Pause/BeginDelete.
+	killDataDir string
+	dropCnt     sync.Map // taskID -> *int64, running count of dropped (unpersistable) activity records
 
 	// deleteMu makes installing the delete barrier atomic with registering a new
 	// task operation. Once BeginDelete returns, every admitted writer is reflected
@@ -179,11 +183,30 @@ func (e *Engine) nextPlannerRound(taskID string) int {
 	return n
 }
 
+// SetKillSwitchConfig configures the data directory used by Pause/BeginDelete to
+// find and terminate escaped local child trees (setsid/nohup/double-fork daemons)
+// under <data>/tasks/<id>.
+func (e *Engine) SetKillSwitchConfig(dataDir string) {
+	e.killDataDir = dataDir
+}
+
+// killLocalTask terminates the task's local process tree from /proc, so a
+// cancelled run cannot keep egressing from an escaped daemon.
+func (e *Engine) killLocalTask(taskID string) {
+	taskDir := ""
+	if e.killDataDir != "" && taskID != "" {
+		taskDir = filepath.Join(e.killDataDir, "tasks", taskID)
+	}
+	_ = KillLocalTaskProcesses(taskDir)
+}
+
 // Pause stops a task: marks it paused AND cancels any in-flight planner/worker run
-// for it (a long worker.Execute would otherwise keep going until it finishes).
+// for it (a long worker.Execute would otherwise keep going until it finishes),
+// then sweeps any escaped local processes of the task.
 func (e *Engine) Pause(taskID string, cause error) {
 	e.paused.Store(taskID, true)
 	e.cancelExec(taskID, cause)
+	e.killLocalTask(taskID)
 }
 
 // BeginDelete installs an execution barrier before task data/files are removed.
@@ -199,6 +222,7 @@ func (e *Engine) BeginDelete(taskID string) bool {
 	e.paused.Store(taskID, true)
 	e.deleteMu.Unlock()
 	e.cancelExec(taskID, agent.AbortTaskDeleted)
+	e.killLocalTask(taskID)
 	return true
 }
 
@@ -394,6 +418,7 @@ func (e *Engine) ActiveLLMCalls(taskID string) int64 {
 func (e *Engine) touch(taskID string) { e.lastAct.Store(taskID, time.Now().Unix()) }
 
 func NewEngine(m *Manager) *Engine {
+	enableLocalKillSubreaper()
 	return &Engine{m: m, debounce: 800 * time.Millisecond, bc: NewBroadcaster(),
 		execCancel: map[string]context.CancelCauseFunc{}, execCtx: map[string]context.Context{},
 		work: map[int64]*workExecution{}, steerBox: map[int64][]string{},

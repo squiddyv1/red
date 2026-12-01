@@ -176,7 +176,11 @@ type TaskCreateOptions struct {
 	// chain instead of the single active head. nil = off (default), preserving
 	// the ordered-failover semantics.
 	LLMRotate *bool
-	// TargetGate opts the task into the approval gate for asset targets; nil = off.
+	// TargetGate controls the approval gate for asset targets. nil = default: on
+	// for a scoped task (CompanyIDs or InterceptRules) and off for an unscoped
+	// one, matching the operator's scoped-task default. An explicit false opts a
+	// scoped task out and persists that choice in tasks.target_gate_opt_out so
+	// the startup backfill never re-enables it.
 	TargetGate *bool
 }
 
@@ -256,11 +260,21 @@ VALUES ($1, 'fact', $2, 0, 'origin', 'system')`, expID, string(originPayload)); 
 	if opts.LLMRotate != nil {
 		rotate = *opts.LLMRotate
 	}
-	t.TargetGate = opts.TargetGate != nil && *opts.TargetGate
+	// Scoped tasks get the target gate by default: the operator linked companies
+	// or added task-level intercept rules, so every outbound call is approval
+	// gated from the start. An explicit false is remembered as an opt-out.
+	hasScope := len(opts.CompanyIDs) > 0 || len(opts.InterceptRules) > 0
+	targetGateOptOut := false
+	if opts.TargetGate != nil {
+		t.TargetGate = *opts.TargetGate
+		targetGateOptOut = !*opts.TargetGate
+	} else {
+		t.TargetGate = hasScope
+	}
 	if err := tx.QueryRow(`
-INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate)
-VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12)
-RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
+INSERT INTO tasks(name, category_id, description, goal, exploration_id, llm_profile_id, active_llm_profile_id, timeout_seconds, plan_heartbeat_seconds, plan_quiet_mode, coverage_enabled, llm_rotate, target_gate, target_gate_opt_out)
+VALUES ($1,$2,$3,$4,$5,$6,$6,$7,$8,$9,$10,$11,$12,$13)
+RETURNING id, status, paused, created_at`, opts.Name, opts.CategoryID, description, goal, expID, active, opts.TimeoutSeconds, opts.PlanHeartbeatSeconds, quietMode, coverageEnabled, rotate, t.TargetGate, targetGateOptOut).Scan(&t.ID, &t.Status, &t.Paused, &t.CreatedAt); err != nil {
 		return nil, err
 	}
 	if err := insertTaskRelations(tx, t.ID, opts.SourceTaskIDs); err != nil {
@@ -298,8 +312,8 @@ WITH requested(company_id, position) AS (
     SELECT company_id, position
     FROM unnest($2::bigint[]) WITH ORDINALITY AS requested(company_id, position)
 ), inserted AS (
-    INSERT INTO task_scope(task_id, kind, company_id, source, reason)
-    SELECT $1, 'company', companies.id, 'manual', 'associated with company at task creation'
+    INSERT INTO task_scope(task_id, kind, company_id, source, reason, approved_by_operator)
+    SELECT $1, 'company', companies.id, 'manual', 'associated with company at task creation', TRUE
     FROM requested
     JOIN companies ON companies.id=requested.company_id
     ORDER BY requested.position
@@ -448,7 +462,8 @@ func (d *DB) UpdateTask(id int64, patch TaskPatch) (*Task, error) {
 		ELSE NULL
 	END,
 	plan_quiet_mode = CASE WHEN $5::boolean THEN $6 ELSE plan_quiet_mode END,
-	target_gate = CASE WHEN $7::boolean THEN $8 ELSE target_gate END
+	target_gate = CASE WHEN $7::boolean THEN $8 ELSE target_gate END,
+	target_gate_opt_out = CASE WHEN $7::boolean THEN (NOT $8) ELSE target_gate_opt_out END
 WHERE id=$1 AND deleted_at IS NULL
 RETURNING `+taskCols, id, patch.Name != nil, patch.Name, patch.Pinned, patch.PlanQuietMode != nil, patch.PlanQuietMode, patch.TargetGate != nil, patch.TargetGate))
 	if errors.Is(err, sql.ErrNoRows) {

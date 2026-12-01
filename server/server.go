@@ -167,6 +167,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	for _, o := range opts {
 		o(s)
 	}
+	s.engine.SetKillSwitchConfig(dataDir)
 	s.initSetupToken()
 	s.loadPasswordVersion()
 	s.initSideQuestions()
