@@ -516,6 +516,9 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	// Run budget (off by default, see budget.go): the remaining-budget line, and on
 	// the forced wrap-up round the budget wrap-up instruction. Empty without a budget.
 	situational += plannerBudgetBlock(ctx)
+	// Risk coverage ledger (coverage-only): compact line each round; capped gap list on
+	// a wrap-up round. Its agent-reported gap lines are framed with this message's env.
+	situational += tsx.riskCoverageBlock(tc.Final || budgetRound.WrapUp, env)
 	// This task's work dir <workDir>/tasks/<taskID>; create it first.
 	taskDir := ensureRunDir(p.workDir, taskID, 0)
 	ctx = intercept.WithReviewContext(ctx, taskDir, intercept.ReviewBackground{})

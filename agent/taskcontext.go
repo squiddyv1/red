@@ -39,6 +39,7 @@ var taskContextTools = map[string]bool{
 	"list_worker_traces":          true,
 	"node_detail":                 true,
 	"prove_goal":                  true,
+	"record_coverage":             true,
 	"record_fact":                 true,
 	"report_finding":              true,
 	"report_planning_wait":        true,
