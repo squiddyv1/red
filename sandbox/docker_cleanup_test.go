@@ -248,3 +248,31 @@ func TestDeleteTreatsAbsentResourcesAsSuccess(t *testing.T) {
 		t.Fatal("Delete left the task in the map after proving every resource absent")
 	}
 }
+
+// TestDeleteRemovesWorkerBeforeNetwork is the regression for a delete that only
+// killed the worker's processes: the worker container stayed attached to the task
+// network, Docker refused to remove the network ("has active endpoints") and every
+// delete failed while the worker kept running. Found by the container smoke test.
+func TestDeleteRemovesWorkerBeforeNetwork(t *testing.T) {
+	f := &fakeDocker{}
+	b := newFakeDockerBackend(t, f)
+	seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
+
+	if err := b.Delete(context.Background(), "t1"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	worker, network := -1, -1
+	f.mu.Lock()
+	for i, c := range f.calls {
+		switch c {
+		case "DELETE /containers/worker-1":
+			worker = i
+		case "DELETE /networks/artex-task-t1":
+			network = i
+		}
+	}
+	f.mu.Unlock()
+	if worker < 0 || network < 0 || worker > network {
+		t.Fatalf("worker must be removed before the network: %v", f.calls)
+	}
+}

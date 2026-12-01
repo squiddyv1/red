@@ -831,7 +831,18 @@ func (b *DockerBackend) Delete(ctx context.Context, taskID string) error {
 		return fmt.Errorf("delete task %s: %w", taskID, err)
 	}
 
+	// A successful in-container kill leaves the worker container running (Kill
+	// keeps it so the next exec can reuse it). Delete must remove it too, before
+	// the network: Docker refuses to remove a network that still has an endpoint,
+	// so skipping this left the worker running and every delete failing.
 	var errs []error
+	if workerID := tc.workerID; workerID != "" {
+		if err := b.removeContainer(cctx, workerID); err != nil {
+			errs = append(errs, err)
+		} else {
+			b.clearWorkerID(tc, workerID)
+		}
+	}
 	if err := b.removeContainer(cctx, tc.proxyID); err != nil {
 		errs = append(errs, err)
 	} else {
