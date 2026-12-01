@@ -21,15 +21,16 @@ type mcpClient interface {
 }
 
 // connectMCP dials one MCP server per its transport. Callers must Close the client.
-// env carries the agent environment policy: a stdio command is started through the
-// environment shim, so the server's secrets do not reach it.
-func connectMCP(ctx context.Context, m *db.MCPServer, env agentEnvPolicy) (mcpClient, error) {
+// env carries the agent environment policy and priv the executor identity: a stdio
+// command is started through the environment shim and, when the drop is on, as the
+// executor, so the server's secrets and its root identity do not reach it.
+func connectMCP(ctx context.Context, m *db.MCPServer, env agentEnvPolicy, priv ExecPrivilege) (mcpClient, error) {
 	switch m.Transport {
 	case "stdio":
 		if m.Command == "" {
 			return nil, fmt.Errorf("stdio transport is missing a command")
 		}
-		command, args, err := agentEnvCommand(env, m.Command, jsonStrSlice(m.Args))
+		command, args, err := agentClientCommand(env, priv, m.Command, jsonStrSlice(m.Args))
 		if err != nil {
 			return nil, err
 		}
@@ -53,7 +54,7 @@ func connectMCP(ctx context.Context, m *db.MCPServer, env agentEnvPolicy) (mcpCl
 // discoverAndCacheMCP connects to one MCP, lists its tools, and persists the tool
 // names to mcp_tools_cache so the UI shows them without a live connection.
 func (s *Server) discoverAndCacheMCP(ctx context.Context, m *db.MCPServer) error {
-	cl, err := connectMCP(ctx, m, s.agentEnv)
+	cl, err := connectMCP(ctx, m, s.agentEnv, s.execPriv)
 	if err != nil {
 		_ = s.m.pg.UpdateMCPHealth(m.ID, false, err.Error())
 		return err

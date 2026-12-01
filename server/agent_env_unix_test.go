@@ -32,7 +32,7 @@ func installShimForTest(t *testing.T) {
 	t.Helper()
 	t.Setenv("PATH", os.Getenv("PATH"))
 	t.Setenv(envExecBash, os.Getenv(envExecBash))
-	if err := InstallAgentEnvShim(); err != nil {
+	if err := InstallAgentEnvShim(ExecPrivilege{}); err != nil {
 		t.Fatalf("install the agent environment shim: %v", err)
 	}
 	shimDir := strings.Split(os.Getenv("PATH"), string(os.PathListSeparator))[0]
@@ -135,7 +135,7 @@ func TestCustomToolGetsAllowlistedEnv(t *testing.T) {
 
 	out, err := execPython(context.Background(), py, "probe", execPythonEnvProbe,
 		map[string]any{"x": "1"}, t.TempDir(),
-		[]string{"HTTP_PROXY=http://127.0.0.1:9"}, 30*time.Second, agentEnvPolicy{Enabled: true})
+		[]string{"HTTP_PROXY=http://127.0.0.1:9"}, 30*time.Second, agentEnvPolicy{Enabled: true}, ExecPrivilege{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestCustomToolGetsAllowlistedEnv(t *testing.T) {
 
 	// The policy is the gate: disabled, the child inherits the server environment.
 	out, err = execPython(context.Background(), py, "probe", execPythonEnvProbe,
-		nil, t.TempDir(), nil, 30*time.Second, agentEnvPolicy{})
+		nil, t.TempDir(), nil, 30*time.Second, agentEnvPolicy{}, ExecPrivilege{})
 	if err != nil {
 		t.Fatal(err)
 	}

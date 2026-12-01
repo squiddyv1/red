@@ -3,7 +3,6 @@ package server
 import (
 	"database/sql"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/Autumn-27/artex/db"
@@ -18,13 +17,11 @@ const sealHelperEnv = "ARTEX_SEAL_TEST_HELPER"
 // server test suite so cross-package DELETE cleanup races with db/agent
 // packages are avoided when running `go test ./...`.
 func TestMain(m *testing.M) {
-	// The Bash PATH shim and the MCP stdio command shim re-execute this binary as
-	// the agent-process entry point (agent_env_unix_test.go). Intercept before any
-	// test setup or flag parsing: the shim execs the real program and never returns.
-	if (filepath.Base(os.Args[0]) == "bash" && os.Getenv(envExecBash) != "") ||
-		(len(os.Args) > 1 && os.Args[1] == agentEnvShimArg) {
-		RunAgentEnvShimIfRequested(os.Args)
-	}
+	// The Bash PATH shim, the MCP stdio command/drop shim, and the isolation
+	// self-test probe re-execute this binary as the agent-process entry point.
+	// Intercept before any test setup or flag parsing: the shim execs the real
+	// program or exits, and never returns.
+	RunAgentEnvShimIfRequested(os.Args)
 	// The sealed-environment helper (env_seal_test.go) re-executes this binary to
 	// check the kernel environment block. It needs no database, and it must not wait
 	// on the advisory lock the parent suite holds.

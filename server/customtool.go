@@ -562,18 +562,23 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 		}
 		sessionEnv = tc.Env
 	}
-	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000), s.agentEnv)
+	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000), s.agentEnv, s.execPriv)
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
 	return actool.Text(actool.Capture(tc, body)), nil
 }
 
-// execPython writes the code to a temp .py under workDir/.tools, runs it via interp
-// with the params JSON on stdin + scalar params mirrored to TOOL_<NAME> env, and
-// returns combined stdout+stderr (with a timeout/exit note). Standalone + testable.
-func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration, env agentEnvPolicy) (string, error) {
+// execPython writes the code to a temp .py — in the executor's script directory when
+// the privilege drop is on, so the executor cannot swap the directory for a symlink
+// root then writes through — runs it via interp with the params JSON on stdin +
+// scalar params mirrored to TOOL_<NAME> env, and returns combined stdout+stderr
+// (with a timeout/exit note). Standalone + testable.
+func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration, env agentEnvPolicy, priv ExecPrivilege) (string, error) {
 	toolsDir := filepath.Join(workDir, ".tools")
+	if priv.Enabled && priv.ScriptDir != "" {
+		toolsDir = priv.ScriptDir
+	}
 	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
 		return "", err
 	}
@@ -588,6 +593,9 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 		return "", err
 	}
 	f.Close()
+	if err := prepareExecScript(priv, tmp); err != nil {
+		return "", fmt.Errorf("prepare the custom tool script: %w", err)
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -601,6 +609,7 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 			c.Env = append(c.Env, "TOOL_"+strings.ToUpper(k)+"="+sv)
 		}
 	}
+	applyExecCredential(c, priv) // after c.Env: it sets the executor's HOME there
 	pj, _ := json.Marshal(params)
 	c.Stdin = bytes.NewReader(pj) // parameter JSON goes via stdin
 	out, err := c.CombinedOutput()

@@ -40,6 +40,11 @@ const (
 	// the allowlist: the configured environment of an MCP stdio server. It is not
 	// kept itself, so it does not reach the MCP process.
 	envExecKeep = "ARTEX_EXEC_KEEP"
+	// envExecUID and envExecGID name the executor identity the Bash PATH shim
+	// drops to; envExecHome is the executor's home (execpriv_unix.go).
+	envExecUID  = "ARTEX_EXEC_UID"
+	envExecGID  = "ARTEX_EXEC_GID"
+	envExecHome = "ARTEX_EXEC_HOME"
 )
 
 // agentEnvShimArg is the argv marker of the command shim:
@@ -58,7 +63,7 @@ var agentEnvNames = nameSet(
 	"ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY",
 	"SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO", "NODE_EXTRA_CA_CERTS",
 	"PLAYWRIGHT_BROWSERS_PATH",
-	envExecBash, envExecSealed,
+	envExecBash, envExecSealed, envExecUID, envExecGID, envExecHome,
 )
 
 // agentEnvPrefixes are kept by prefix: the locale categories.
@@ -124,6 +129,16 @@ func agentEnvCommand(p agentEnvPolicy, command string, args []string) (string, [
 	}
 	out := []string{agentEnvShimArg, "--", command}
 	return self, append(out, args...), nil
+}
+
+// agentClientCommand returns the command line for a stdio MCP server: the plain
+// command, the environment shim when the policy is enabled, or the drop shim when
+// the executor identity is on (which rebuilds the environment too).
+func agentClientCommand(env agentEnvPolicy, p ExecPrivilege, command string, args []string) (string, []string, error) {
+	if p.Enabled {
+		return execDropCommand(p, command, args)
+	}
+	return agentEnvCommand(env, command, args)
 }
 
 // withAgentEnvKeep names the configured variables of an MCP server in the command

@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -55,11 +56,28 @@ func main() {
 	os.Exit(run())
 }
 
+// flagWasSet reports whether the operator passed the named flag.
+func flagWasSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
+}
+
 func run() int {
 	var (
 		addr    = flag.String("addr", "127.0.0.1:8787", "HTTP listen address")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
+		// Identity of every agent process (Bash, the shell, custom tools, MCP stdio).
+		// A negative uid turns the drop off; 0 (root) is refused.
+		execUID = flag.Int("exec-uid", server.DefaultExecUID, "uid that agent processes run as (Bash, shell, custom tools, MCP stdio); -1 turns the drop off")
+		execGID = flag.Int("exec-gid", server.DefaultExecGID, "gid that agent processes run as")
+		// Development escape of the isolation self-test, off by default (prefer ARTEX_ALLOW_UNISOLATED=1).
+		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: start even when the agent isolation self-test fails (legacy alias for ARTEX_ALLOW_UNISOLATED=1); agent processes and file tools may then read the server's keys, config and database credentials")
 		// Offline/atomic secret rotation helper invoked by scripts/rotate-secrets.sh.
 		rotateSecrets       = flag.Bool("rotate-secrets", false, "re-encrypt database secrets from -rotate-old-secret-file to -rotate-new-secret-file, invalidate active JWT sessions, and exit")
 		rotateOldSecretFile = flag.String("rotate-old-secret-file", "", "path to the current secret.key (used with -rotate-secrets)")
@@ -123,10 +141,44 @@ func run() int {
 		log.Printf("[config] %v", err)
 		return 1
 	}
-	// Agent processes get a fixed allowlisted environment (agent_env.go). The PATH
-	// shim must be in place before anything can start a shell or a stdio MCP server.
-	if err := server.InstallAgentEnvShim(); err != nil {
+	// Agent processes run as the executor identity, never as the server's root (see
+	// server/execpriv.go). An explicit option that cannot be applied stops the start.
+	priv, err := server.ResolveExecPrivilege(*execUID, *execGID, flagWasSet("exec-uid") || flagWasSet("exec-gid"))
+	if err != nil {
+		log.Printf("[config] %v", err)
+		return 1
+	}
+	if err := server.PrepareExecPrivilege(&priv, *dataDir, keyDir, cfgPath); err != nil {
+		log.Printf("[config] prepare agent isolation failed: %v", err)
+		return 1
+	}
+	// Agent processes get a fixed allowlisted environment (agent_env.go) and, when
+	// the drop is on, the executor identity. The PATH shim must be in place before
+	// anything can start a shell or a stdio MCP server.
+	if err := server.InstallAgentEnvShim(priv); err != nil {
 		log.Printf("[exec] %v", err)
+		return 1
+	}
+	// Tighten an existing key directory before running the isolation self-test: a
+	// host bind mount (typically 0755) masks the image's 0700.
+	keyLockErr := server.LockDownKeyDir(keyDir)
+	// Before the listener opens and any agent runs: check that the isolation above
+	// holds (server/isolation.go). Where the host can isolate agents the start is
+	// fail-closed unless ARTEX_ALLOW_UNISOLATED=1; elsewhere it degrades and says so.
+	dsn, _, dsnErr := config.PostgresDSN()
+	if dsnErr != nil {
+		dsn = ""
+	}
+	selfTest := server.IsolationSelfTest(priv, server.IsolationTargets{
+		DataDir: *dataDir, KeyDir: keyDir, ConfigPath: cfgPath, SkillDir: skillDir, DSN: dsn,
+	})
+	if keyLockErr != nil {
+		selfTest = errors.Join(keyLockErr, selfTest)
+	}
+	allowUnisolated := server.AllowUnisolatedFromEnv() || *devNoIsolation
+	isolation, err := server.EnforceIsolation(runtime.GOOS, priv, selfTest, allowUnisolated)
+	if err != nil {
+		log.Printf("[config] %v", err)
 		return 1
 	}
 	// Proxies whose X-Forwarded-For the login rate limit reads; empty trusts none.
@@ -138,7 +190,7 @@ func run() int {
 	if len(trusted) > 0 {
 		log.Printf("[config] trusted proxies: %v", trusted)
 	}
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithAgentEnv(), server.WithTrustedProxies(trusted))
+	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithAgentEnv(), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithTrustedProxies(trusted))
 	// ReadTimeout bounds how long the request headers and body may take to
 	// arrive. It does not limit how long a handler runs, so the event streams
 	// stay open. WriteTimeout is left unset: a write deadline would cut them.

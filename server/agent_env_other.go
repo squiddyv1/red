@@ -7,7 +7,7 @@ package server
 // and stdio MCP servers, started by Norma, keep the server's environment.
 
 // InstallAgentEnvShim does nothing on this platform.
-func InstallAgentEnvShim() error { return nil }
+func InstallAgentEnvShim(p ExecPrivilege) error { return nil }
 
 // RunAgentEnvShimIfRequested does nothing: no shim is ever installed here.
 func RunAgentEnvShimIfRequested(argv []string) {}
