@@ -358,115 +358,122 @@ function TaskDetailInner() {
   );
 
   const taskTitle = task.name || task.description;
+  // The shell's main area is a scroll container that never scrolls on its own, so
+  // `position: sticky` inside it never latches. Giving the task page its own scroll
+  // port lets the tab row stick while the title scrolls away.
   return (
-    <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
-      <div className="bg-background px-4 pt-4 lg:px-6">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <SidebarTrigger className="-ml-1 text-muted-foreground" />
-          <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
-            <Link href="/function/tasks" className="shrink-0 transition-colors hover:text-foreground">
-              Tasks
-            </Link>
-            <span className="shrink-0">/</span>
-            <span className="truncate">{taskTitle}</span>
-          </nav>
-        </div>
-        <PageHeader
-          className="mt-3"
-          title={taskTitle}
-          titleClassName="break-words"
-          subtitle={task.goal}
-          actions={
-            <>
-              <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
-              <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
-              {canArchive ? (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Archive task #{task.id}?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        The task graph, related records, exclusive assets and traffic, working files, and LLM history
-                        will be compressed into cold storage. Once archiving completes, restore it from the "Archived"
-                        tab of the task list.
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => void archiveTask()}>Confirm archive</AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              ) : (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <span className="inline-flex">{archiveTrigger}</span>
-                  </TooltipTrigger>
-                  <TooltipContent>{archiveDisabledReason}</TooltipContent>
-                </Tooltip>
-              )}
-              <Button variant={controlVariant} onClick={togglePause} disabled={terminal}>
-                {controlIcon}
-                {controlLabel}
-              </Button>
-            </>
-          }
-        />
-        {/* Tabs */}
-        <div className="no-scrollbar mt-4 min-w-0 overflow-x-auto">
-          <TabsList variant="line" className="h-9 min-w-max">
-            {TABS.map((t) => (
-              <TabsTrigger key={t.value} value={t.value} className="px-3 text-[13px]">
-                {t.label}
-                {t.value === "intercept" && interceptPendingCount > 0 && (
-                  <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground leading-none tabular-nums">
-                    {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
-                  </span>
+    <div className="h-dvh overflow-y-auto">
+      <Tabs value={tab} onValueChange={setTab} className="flex flex-1 flex-col gap-0">
+        <div className="bg-background px-4 pt-4 lg:px-6">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <SidebarTrigger className="-ml-1 text-muted-foreground" />
+            <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+              <Link href="/function/tasks" className="shrink-0 transition-colors hover:text-foreground">
+                Tasks
+              </Link>
+              <span className="shrink-0">/</span>
+              <span className="truncate">{taskTitle}</span>
+            </nav>
+          </div>
+          <PageHeader
+            className="mt-3"
+            title={taskTitle}
+            titleClassName="break-words"
+            subtitle={task.goal}
+            actions={
+              <>
+                <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
+                <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+                {canArchive ? (
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Archive task #{task.id}?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          The task graph, related records, exclusive assets and traffic, working files, and LLM history
+                          will be compressed into cold storage. Once archiving completes, restore it from the "Archived"
+                          tab of the task list.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => void archiveTask()}>Confirm archive</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                ) : (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span className="inline-flex">{archiveTrigger}</span>
+                    </TooltipTrigger>
+                    <TooltipContent>{archiveDisabledReason}</TooltipContent>
+                  </Tooltip>
                 )}
-              </TabsTrigger>
-            ))}
-          </TabsList>
+                <Button variant={controlVariant} onClick={togglePause} disabled={terminal}>
+                  {controlIcon}
+                  {controlLabel}
+                </Button>
+              </>
+            }
+          />
         </div>
-      </div>
+        {/* Tabs: sticky so they stay reachable while a long tab body scrolls. */}
+        <div className="sticky top-0 z-20 bg-background px-4 pt-3 pb-2 lg:px-6">
+          <div className="no-scrollbar min-w-0 overflow-x-auto">
+            <TabsList variant="line" className="h-9 min-w-max">
+              {TABS.map((t) => (
+                <TabsTrigger key={t.value} value={t.value} className="px-3 text-[13px]">
+                  {t.label}
+                  {t.value === "intercept" && interceptPendingCount > 0 && (
+                    <span className="ml-1.5 inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-primary px-1 text-[10px] font-semibold text-primary-foreground leading-none tabular-nums">
+                      {interceptPendingCount > 99 ? "99+" : interceptPendingCount}
+                    </span>
+                  )}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+        </div>
 
-      {/* Tab content */}
-      <div className="flex flex-1 flex-col gap-5 p-4 lg:p-6">
-        <TabsContent value="sessions" className="mt-0">
-          <SessionsTab taskId={id} taskPaused={task?.status === "paused"} />
-        </TabsContent>
-        <TabsContent value="overview" className="mt-0">
-          <OverviewTab taskId={id} />
-        </TabsContent>
-        <TabsContent value="graph" className="mt-0">
-          <GraphTab taskId={id} />
-        </TabsContent>
-        <TabsContent value="broadcast" className="mt-0">
-          <BroadcastTab taskId={id} />
-        </TabsContent>
-        <TabsContent value="findings" className="mt-0">
-          <FindingsTab taskId={id} />
-        </TabsContent>
-        <TabsContent value="retests" className="mt-0">
-          <RetestsTab key={id} taskId={id} />
-        </TabsContent>
-        <TabsContent value="assets" className="mt-0">
-          <AssetsTab taskId={id} />
-        </TabsContent>
-        <TabsContent value="credentials" className="mt-0">
-          <CredentialsTab taskId={id} />
-        </TabsContent>
-        <TabsContent value="coverage" className="mt-0">
-          <CoverageGraphTab taskId={id} coverageEnabled={task?.coverage_enabled !== false} />
-        </TabsContent>
-        <TabsContent value="intercept" className="mt-0">
-          <InterceptTab taskId={id} />
-        </TabsContent>
-        <TabsContent value="report" className="mt-0">
-          <ReportTab taskId={id} />
-        </TabsContent>
-      </div>
-    </Tabs>
+        {/* Tab content */}
+        <div className="flex flex-1 flex-col gap-5 p-4 lg:p-6">
+          <TabsContent value="sessions" className="mt-0">
+            <SessionsTab taskId={id} taskPaused={task?.status === "paused"} />
+          </TabsContent>
+          <TabsContent value="overview" className="mt-0">
+            <OverviewTab taskId={id} />
+          </TabsContent>
+          <TabsContent value="graph" className="mt-0">
+            <GraphTab taskId={id} />
+          </TabsContent>
+          <TabsContent value="broadcast" className="mt-0">
+            <BroadcastTab taskId={id} />
+          </TabsContent>
+          <TabsContent value="findings" className="mt-0">
+            <FindingsTab taskId={id} />
+          </TabsContent>
+          <TabsContent value="retests" className="mt-0">
+            <RetestsTab key={id} taskId={id} />
+          </TabsContent>
+          <TabsContent value="assets" className="mt-0">
+            <AssetsTab taskId={id} />
+          </TabsContent>
+          <TabsContent value="credentials" className="mt-0">
+            <CredentialsTab taskId={id} />
+          </TabsContent>
+          <TabsContent value="coverage" className="mt-0">
+            <CoverageGraphTab taskId={id} coverageEnabled={task?.coverage_enabled !== false} />
+          </TabsContent>
+          <TabsContent value="intercept" className="mt-0">
+            <InterceptTab taskId={id} />
+          </TabsContent>
+          <TabsContent value="report" className="mt-0">
+            <ReportTab taskId={id} />
+          </TabsContent>
+        </div>
+      </Tabs>
+    </div>
   );
 }
 

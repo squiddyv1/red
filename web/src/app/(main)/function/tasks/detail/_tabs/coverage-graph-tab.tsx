@@ -11,10 +11,9 @@ import { Card, CardContent } from "@/components/ui/card";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { api } from "@/lib/api";
+import { readThemeColors, type ThemeColors, useThemeColors, withAlpha } from "@/lib/theme-colors";
 import type { CoverageAssetRef, CoverageAssetRefs, CoverageGraphEdge, CoverageGraphNode } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-import { readThemeColors, type ThemeColors, useThemeColors, withAlpha } from "./theme-colors";
 
 // Default number of children shown per kind under each parent; the rest fold away, and "Show more" pulls in this many each time.
 const FOLD_LIMIT = 20;

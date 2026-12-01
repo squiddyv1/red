@@ -26,18 +26,25 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/component
 import { api } from "@/lib/api";
 import type { Activity, InterceptPending } from "@/lib/types";
 
-// ---- per-agent lane color (planner + work#1/#2/#3 …) ---------------------------
-const workerColors = ["bg-sky-600", "bg-violet-600", "bg-teal-600", "bg-pink-600", "bg-orange-600"];
+// ---- per-agent lane tone (planner + work#1/#2/#3 …) ---------------------------
+// Tonal token pairs rather than raw palette classes: the lane chip stays readable in
+// both themes and never competes with the single signal red.
+const workerColors = [
+  "bg-steel text-steel-strong",
+  "bg-sage text-sage-strong",
+  "bg-ochre text-ochre-strong",
+  "bg-sev-high text-sev-high-strong",
+  "bg-muted text-muted-foreground",
+];
 function workerColor(name: string): string {
-  if (name === "planner") return "bg-amber-600"; // the intent generator, distinct
-  if (name === "mainagent") return "bg-primary";
+  if (name === "planner") return "bg-ochre text-ochre-strong"; // the intent generator, distinct
+  if (name === "mainagent") return "bg-primary text-primary-foreground";
   const m = /#(\d+)/.exec(name);
   const i = m ? (parseInt(m[1], 10) - 1) % workerColors.length : 0;
   return workerColors[Math.max(0, i)];
 }
 
-const chip = (worker: string) =>
-  "mt-0.5 shrink-0 rounded px-1 text-[9px] font-medium text-white " + workerColor(worker);
+const chip = (worker: string) => "mt-0.5 shrink-0 rounded-full px-1.5 text-[10px] font-medium " + workerColor(worker);
 
 // useInView latches true when the ref'd element first comes within `rootMargin` of
 // the enclosing scroll viewport. Blocks that always show their full body (user
@@ -260,16 +267,14 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
     : null;
 
   return (
-    <div className="my-2 rounded-lg border border-amber-400/50 bg-amber-50/40 dark:bg-amber-950/15 p-3 text-xs">
+    <div className="my-2 rounded-xl bg-ochre/50 p-3 text-xs">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex items-start gap-2 min-w-0">
-          <ShieldAlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />
+          <ShieldAlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ochre-strong" />
           <div className="min-w-0 space-y-0.5">
             <div className="flex items-center gap-1.5 font-medium">
-              <span className="text-amber-700 dark:text-amber-400">Approval request</span>
-              <code className="rounded bg-amber-100 dark:bg-amber-900/50 px-1 font-mono text-amber-800 dark:text-amber-300">
-                {toolName}
-              </code>
+              <span className="text-ochre-strong">Approval request</span>
+              <code className="rounded-full bg-ochre px-1.5 py-0.5 font-mono text-ochre-strong">{toolName}</code>
               {pendingId && <span className="text-muted-foreground">#{pendingId}</span>}
             </div>
             {inputStr && <p className="font-mono text-muted-foreground truncate">{inputStr}</p>}
@@ -283,10 +288,10 @@ function InterceptCard({ step, getDetail }: { step: Activity; getDetail: (seq: n
             className={
               "shrink-0 rounded px-2 py-0.5 text-[11px] font-medium " +
               (decided === "allowed"
-                ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-400"
+                ? "bg-sage text-sage-strong"
                 : decided === "timeout"
-                  ? "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400"
-                  : "bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400")
+                  ? "bg-muted text-muted-foreground"
+                  : "bg-accent text-accent-foreground")
             }
           >
             {decided === "allowed" ? "Allowed" : decided === "timeout" ? "Timed out" : "Denied"}
@@ -381,11 +386,7 @@ function ToolBlock({
   const ToolIcon = toolName === "Bash" ? Terminal : Wrench;
   const running = !result;
   const ok = !!result && !result.is_error;
-  const statusTone = running
-    ? "text-muted-foreground"
-    : ok
-      ? "text-emerald-600 dark:text-emerald-400"
-      : "text-red-600 dark:text-red-400";
+  const statusTone = running ? "text-muted-foreground" : ok ? "text-sage-strong" : "text-accent-foreground";
   const rawCmd =
     use && use.summary.startsWith(toolName) ? use.summary.slice(toolName.length).trimStart() : (use?.summary ?? "");
   const cmd = toolInputText(toolName, rawCmd);
@@ -471,9 +472,9 @@ function ToolBlock({
         <span className="mt-0.5 text-muted-foreground">
           {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
         </span>
-        <ToolIcon className={"mt-0.5 size-3.5 shrink-0 " + (running ? "text-sky-600 dark:text-sky-400" : statusTone)} />
+        <ToolIcon className={"mt-0.5 size-3.5 shrink-0 " + (running ? "text-steel-strong" : statusTone)} />
         {showWorker && <span className={chip(group.worker)}>{group.worker}</span>}
-        <span className="shrink-0 font-medium text-sky-600 dark:text-sky-400">{toolName}</span>
+        <span className="shrink-0 font-medium text-steel-strong">{toolName}</span>
         {cmd && <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{cmd}</span>}
         <span className={"ml-auto shrink-0 font-medium " + statusTone}>{statusText}</span>
       </button>
@@ -507,7 +508,7 @@ function MessageBlock({
   const isError = group.steps.some((s) => s.is_error);
   const body = (speak.length ? speak : group.steps).map((s) => s.summary).join("  ") || "…";
   const Icon = isError ? Flag : MessageSquare;
-  const tone = isError ? "text-red-600 dark:text-red-400" : "text-foreground";
+  const tone = isError ? "text-accent-foreground" : "text-foreground";
 
   const detailKey = group.steps.map((s) => s.seq).join(",");
   React.useEffect(() => {
@@ -635,7 +636,7 @@ function UserRow({
           </div>
         )}
         {text && (
-          <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-lg rounded-tr-sm bg-primary px-3 py-1.5 text-sm text-primary-foreground [overflow-wrap:anywhere]">
+          <div className="min-w-0 max-w-full whitespace-pre-wrap rounded-xl rounded-tr-sm bg-accent px-3 py-1.5 text-sm text-accent-foreground [overflow-wrap:anywhere]">
             {text}
           </div>
         )}
@@ -673,7 +674,7 @@ function AnswerBlock({ step, getDetail }: { step: Activity; getDetail: (seq: num
       <div
         className={
           "min-w-0 flex-1 break-words rounded-lg bg-muted px-3 py-2 " +
-          (step.is_error ? "text-sm text-red-600 dark:text-red-400" : "")
+          (step.is_error ? "text-sm text-accent-foreground" : "")
         }
       >
         {step.is_error ? (
@@ -785,9 +786,9 @@ export function Transcript({
       {live && (
         <div className="flex items-center gap-2 pl-2 pt-1 text-xs text-muted-foreground">
           <span className="flex gap-1">
-            <span className="size-1.5 animate-bounce rounded-full bg-blue-500 [animation-delay:-0.3s]" />
-            <span className="size-1.5 animate-bounce rounded-full bg-blue-500 [animation-delay:-0.15s]" />
-            <span className="size-1.5 animate-bounce rounded-full bg-blue-500" />
+            <span className="size-1.5 animate-bounce rounded-full bg-steel-strong [animation-delay:-0.3s]" />
+            <span className="size-1.5 animate-bounce rounded-full bg-steel-strong [animation-delay:-0.15s]" />
+            <span className="size-1.5 animate-bounce rounded-full bg-steel-strong" />
           </span>
           Live streaming…
         </div>

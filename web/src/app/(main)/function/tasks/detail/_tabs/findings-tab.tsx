@@ -77,6 +77,14 @@ function Row({
           <div className="flex min-w-0 flex-1 flex-col gap-0.5">
             <div className="flex min-w-0 items-center gap-2">
               <span className="truncate text-[13px] font-medium">{findingLabel(f)}</span>
+              {(f.traffic_count ?? 0) > 0 && (
+                <span
+                  className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums"
+                  title="Linked traffic evidence"
+                >
+                  {f.traffic_count} evidence
+                </span>
+              )}
               {f.inherited && f.source_task_id && (
                 <Badge variant="outline" className="shrink-0">
                   Source #{f.source_task_id} · read-only

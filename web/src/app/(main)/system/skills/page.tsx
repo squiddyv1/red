@@ -1043,7 +1043,7 @@ export default function SkillsPage() {
 
   return (
     <div data-content-padding="false" className="flex flex-1 flex-col overflow-hidden">
-      <div className="border-border border-b px-4 py-4 lg:px-6">
+      <div className="px-4 py-4 lg:px-6">
         <PageHeader
           title="Skills"
           subtitle="Skill library · agentskills.io spec · visibility granted per agent"

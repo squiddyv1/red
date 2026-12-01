@@ -2753,7 +2753,7 @@ function route(m: string, path: string, seg: string[], q: URLSearchParams, b: Re
     return {
       kinds: mockNotifyKinds,
       enabled: mockNotifyEnabled,
-      public_base_url: "https://artex.example.com",
+      public_base_url: "https://red.example.com",
       digest_interval_min: "30",
       defaults: { digest_interval_min: 30 },
       stats: {

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
+import { PageHeader } from "@/components/page-header";
 import { TablePagination } from "@/components/table-pagination";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -370,7 +371,7 @@ export function ApprovalDetail({
 
   return (
     <div className="flex min-w-0 flex-col gap-4 p-3 sm:p-5">
-      <div className="grid min-w-0 gap-5 rounded-xl border bg-muted/20 p-4 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-5 rounded-[20px] bg-muted/40 p-4 lg:grid-cols-2">
         <div className="flex min-w-0 flex-col gap-3">
           <CodeBlock
             label={`${current.agent_name || current.conv_agent_key || "Agent"} · tool request`}
@@ -612,7 +613,7 @@ function ApprovalTable({
           <TableHead className="hidden md:table-cell">Source</TableHead>
           <TableHead className="hidden lg:table-cell">Matched rule</TableHead>
           <TableHead className="hidden xl:table-cell">Arguments</TableHead>
-          <TableHead className="w-24">Status</TableHead>
+          <TableHead className="w-32">Status</TableHead>
           <TableHead className="hidden w-36 lg:table-cell">Requested at</TableHead>
           <TableHead className="hidden w-36 xl:table-cell">Decided at</TableHead>
         </TableRow>
@@ -663,13 +664,13 @@ function ApprovalTable({
                 <TableCell className="hidden xl:table-cell">
                   <code className="block truncate text-muted-foreground text-xs">{JSON.stringify(row.tool_input)}</code>
                 </TableCell>
-                <TableCell>
+                <TableCell className="whitespace-nowrap">
                   <StatusBadge status={row.status} />
                 </TableCell>
-                <TableCell className="hidden text-muted-foreground text-xs lg:table-cell">
+                <TableCell className="hidden font-mono text-muted-foreground text-xs tabular-nums lg:table-cell">
                   {fmtTime(row.created_at)}
                 </TableCell>
-                <TableCell className="hidden text-muted-foreground text-xs xl:table-cell">
+                <TableCell className="hidden font-mono text-muted-foreground text-xs tabular-nums xl:table-cell">
                   {fmtTime(row.decided_at)}
                 </TableCell>
               </TableRow>
@@ -823,21 +824,19 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
   const title = taskId ? "Interception approval" : "Approval records";
   return (
     <div className="flex min-w-0 flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2">
-          <ClipboardListIcon className="size-5 text-muted-foreground" />
-          <h1 className="font-semibold text-xl">{title}</h1>
-          {pending.length ? <Badge variant="secondary">{pending.length} pending</Badge> : null}
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={loading || refreshing}>
-          <RefreshCwIcon data-icon="inline-start" className={cn(refreshing && "animate-spin")} />
-          Refresh
-        </Button>
-      </div>
-      <p className="text-muted-foreground text-sm">
-        Expand a record to view the tool request and approval decision, along with the context and execution result at
-        the time.
-      </p>
+      <PageHeader
+        title={title}
+        subtitle="Expand a record to view the tool request and approval decision, along with the context and execution result at the time."
+        actions={
+          <>
+            {pending.length ? <Badge variant="secondary">{pending.length} pending</Badge> : null}
+            <Button variant="outline" size="sm" onClick={() => void load(true)} disabled={loading || refreshing}>
+              <RefreshCwIcon data-icon="inline-start" className={cn(refreshing && "animate-spin")} />
+              Refresh
+            </Button>
+          </>
+        }
+      />
       <FieldGroup className="flex-row flex-wrap items-end gap-3" aria-label="Approval record filters">
         <Field className="w-full sm:w-40">
           <FieldLabel htmlFor={`${filterID}-status`}>Approval status</FieldLabel>
@@ -905,16 +904,16 @@ export function ApprovalRecords({ taskId }: { taskId?: string }) {
         </Alert>
       ) : null}
       {pending.length ? (
-        <section className="overflow-hidden rounded-xl border">
-          <div className="flex items-center gap-2 border-b bg-muted/40 px-4 py-3 font-medium text-sm">
+        <section className="overflow-hidden rounded-[20px] bg-card">
+          <div className="flex items-center gap-2 bg-muted/40 px-4 py-3 font-medium text-sm">
             <ShieldAlertIcon className="size-4" />
             Pending ({pending.length})<span className="text-muted-foreground text-xs">expand to allow or deny</span>
           </div>
           <ApprovalTable rows={pending} busy={deciding} decide={decide} revision={revision} label="Pending approvals" />
         </section>
       ) : null}
-      <section className="overflow-hidden rounded-xl border">
-        <div className="border-b px-4 py-3 font-medium text-sm">
+      <section className="overflow-hidden rounded-[20px] bg-card">
+        <div className="bg-muted/40 px-4 py-3 font-medium text-sm">
           {filtered ? "Filtered results" : "All records"} ({total})
         </div>
         {loading ? (

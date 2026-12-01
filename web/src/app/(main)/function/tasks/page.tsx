@@ -945,7 +945,7 @@ export default function TasksPage() {
                 </EmptyHeader>
               </Empty>
             ) : (
-              <Table>
+              <Table className="table-fixed min-w-[1100px] [&_td]:px-2 [&_th]:px-2">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-10">
@@ -960,16 +960,17 @@ export default function TasksPage() {
                       label="ID"
                       activeField={sortField}
                       direction={sortDirection}
-                      className="font-mono"
+                      className="w-[88px] font-mono"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="min-w-[160px]">Name</TableHead>
-                    <TableHead className="min-w-[120px]">Goal</TableHead>
+                    <TableHead>Name</TableHead>
+                    <TableHead className="w-[96px]">Goal</TableHead>
                     <SortableTaskHead
                       field="status"
                       label="Status"
                       activeField={sortField}
                       direction={sortDirection}
+                      className="w-[92px]"
                       onSort={sortTasksBy}
                     />
                     <SortableTaskHead
@@ -978,25 +979,30 @@ export default function TasksPage() {
                       activeField={sortField}
                       direction={sortDirection}
                       align="right"
-                      className="min-w-[104px]"
+                      className="w-[72px]"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="text-right">Goal progress</TableHead>
+                    <TableHead className="w-[64px] text-right">Goals</TableHead>
                     {/* The C/H/M/L order lives in the tooltip so the column clears the pinned Actions column. */}
-                    <TableHead className="min-w-[96px] text-right" title="Critical / High / Medium / Low">
+                    <TableHead className="w-[72px] text-right" title="Critical / High / Medium / Low">
                       Findings
                     </TableHead>
-                    <TableHead className="text-right">Running workers</TableHead>
+                    <TableHead className="w-[70px] text-right" title="Running workers">
+                      Workers
+                    </TableHead>
                     <SortableTaskHead
                       field="created"
-                      label="Created at"
+                      label="Created"
                       activeField={sortField}
                       direction={sortDirection}
                       align="right"
+                      className="w-[90px]"
                       onSort={sortTasksBy}
                     />
-                    <TableHead className="text-right">Token</TableHead>
-                    <TableHead className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] before:pointer-events-none before:absolute before:inset-y-0 before:-left-3 before:w-3 before:bg-inherit before:content-['']">
+                    <TableHead className="w-[104px] text-right" title="Input · Cache · Output tokens">
+                      Tokens
+                    </TableHead>
+                    <TableHead className="sticky right-0 z-10 w-[164px] bg-card text-right shadow-[-1px_0_0_0_var(--border)]">
                       Actions
                     </TableHead>
                   </TableRow>
@@ -1219,17 +1225,22 @@ const TaskRow = React.memo(function TaskRow({
           aria-label={`Select task ${task.id}`}
         />
       </TableCell>
-      <TableCell>
-        <code className="bg-muted rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums">{task.id}</code>
+      <TableCell className="overflow-hidden">
+        <code
+          className="bg-muted block truncate rounded-md px-1.5 py-0.5 font-mono text-xs tabular-nums"
+          title={task.id}
+        >
+          {task.id}
+        </code>
       </TableCell>
-      <TableCell className="font-medium">
-        <div className="flex max-w-[184px] min-w-0 items-center gap-2" title={task.description || undefined}>
+      <TableCell className="overflow-hidden font-medium">
+        <div className="flex max-w-full min-w-0 items-center gap-2" title={task.description || undefined}>
           <TaskNameEditor task={task} onRename={onRename} />
           {task.active && <StarIcon className="size-4 shrink-0 fill-ochre text-ochre" />}
           {taskIsPinned(task) && <PinIcon className="text-primary size-4 shrink-0" aria-label="Pinned" />}
         </div>
       </TableCell>
-      <TableCell className="text-muted-foreground max-w-[128px] truncate" title={task.goal}>
+      <TableCell className="text-muted-foreground max-w-[128px] truncate overflow-hidden" title={task.goal}>
         {task.goal}
       </TableCell>
       <TableCell>
@@ -1283,7 +1294,7 @@ const TaskRow = React.memo(function TaskRow({
         {fmtDateTime(task.created_unix)}
       </TableCell>
       <TableCell
-        className="text-right text-xs whitespace-nowrap tabular-nums"
+        className="text-right text-[11px] whitespace-nowrap tabular-nums"
         title={
           task.tokens
             ? `Input ${task.tokens.input_tokens} · Cache ${task.tokens.cache_read_tokens} · Output ${task.tokens.output_tokens}`
@@ -1292,19 +1303,26 @@ const TaskRow = React.memo(function TaskRow({
       >
         {task.tokens ? (
           <span className="text-muted-foreground">
-            In <span className="text-foreground">{fmtTokens(task.tokens.input_tokens)}</span>
-            {" · Cache "}
-            <span className="text-foreground">{fmtTokens(task.tokens.cache_read_tokens)}</span>
-            {" · Out "}
-            <span className="text-foreground">{fmtTokens(task.tokens.output_tokens)}</span>
+            {fmtTokens(task.tokens.input_tokens)}
+            <span className="mx-0.5">·</span>
+            {fmtTokens(task.tokens.cache_read_tokens)}
+            <span className="mx-0.5">·</span>
+            {fmtTokens(task.tokens.output_tokens)}
           </span>
         ) : (
           "—"
         )}
       </TableCell>
-      <TableCell className="sticky right-0 z-10 bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-muted/40 before:pointer-events-none before:absolute before:inset-y-0 before:-left-3 before:w-3 before:bg-inherit before:content-['']">
+      <TableCell className="sticky right-0 z-10 w-[164px] bg-card text-right shadow-[-1px_0_0_0_var(--border)] group-hover:bg-muted/40">
         <div className="flex items-center justify-end gap-0.5">
-          <Button size="icon" variant="ghost" asChild aria-label="View task details" title="View task details">
+          <Button
+            size="icon-sm"
+            variant="ghost"
+            className="size-7"
+            asChild
+            aria-label="View task details"
+            title="View task details"
+          >
             <Link href={`/function/tasks/detail?id=${encodeURIComponent(task.id)}`}>
               <EyeIcon />
             </Link>
@@ -1429,7 +1447,8 @@ function TaskPinAction({ task, onTogglePinned }: { task: Task; onTogglePinned: (
     <Button
       type="button"
       variant="ghost"
-      size="icon"
+      size="icon-sm"
+      className="size-7"
       disabled={pinning}
       aria-label={pinned ? `Unpin task #${task.id}` : `Pin task #${task.id}`}
       title={pinned ? "Unpin" : "Pin"}
@@ -1468,7 +1487,8 @@ function TaskControlButton({
   const label = action === "resume" ? "Resume task" : "Pause task";
   return (
     <Button
-      size="icon"
+      size="icon-sm"
+      className="size-7"
       variant="ghost"
       aria-label={label}
       title={action ? label : "Cannot pause or resume in this state"}
@@ -1546,7 +1566,13 @@ function ArchiveConfirmDialog({
 function TaskArchiveAction({ task, onArchive }: { task: Task; onArchive: (task: Task) => Promise<void> }) {
   const reason = archiveBlockReason(task);
   const trigger = (
-    <Button size="icon" variant="ghost" disabled={Boolean(reason)} aria-label={`Archive task #${task.id}`}>
+    <Button
+      size="icon-sm"
+      className="size-7"
+      variant="ghost"
+      disabled={Boolean(reason)}
+      aria-label={`Archive task #${task.id}`}
+    >
       <ArchiveIcon />
     </Button>
   );
@@ -2211,7 +2237,7 @@ function DeleteTaskDialog({
   return (
     <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogTrigger asChild>
-        <Button size="icon" variant="outline" aria-label="Delete task">
+        <Button size="icon-sm" className="size-7" variant="outline" aria-label="Delete task">
           <Trash2Icon className="text-destructive" />
         </Button>
       </AlertDialogTrigger>
