@@ -7,8 +7,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { sseUrl } from "@/lib/api";
+import { auth } from "@/lib/auth";
 import { MOCK } from "@/lib/mock/enabled";
+import { openSSE } from "@/lib/sse";
 import { toneClasses } from "@/lib/status";
 import type { LogLine } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -106,7 +107,7 @@ export default function LogsPage() {
       setLines(MOCK_LOGS);
       return;
     }
-    const es = new EventSource(sseUrl("/api/logs/stream?since=0"));
+    const es = openSSE("/api/logs/stream?since=0");
     es.onmessage = (e) => {
       if (pausedRef.current) return;
       try {
@@ -129,7 +130,10 @@ export default function LogsPage() {
     setLoadingHistory(true);
     try {
       const params = minDbId > 0 ? `?before=${minDbId}&limit=200` : `?limit=200`;
-      const res = await fetch(`/api/logs/history${params}`);
+      const token = auth.getToken();
+      const res = await fetch(`/api/logs/history${params}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
       if (!res.ok) return;
       const data = (await res.json()) as { items: LogLine[]; has_more: boolean };
       if (data.items?.length) {
