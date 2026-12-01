@@ -354,7 +354,9 @@ SET source=EXCLUDED.source,
     source_node_id=NULL`, taskID, companyIDs, taskCompanyAssetSource); err != nil {
 		return err
 	}
-	return nil
+	// Freeze the company inventory this operator decision covers: the sandbox
+	// proxy reads the snapshot, not live company_scope/assets.
+	return snapshotCompanyEgress(tx, taskID, companyIDs)
 }
 
 func insertTaskRelations(tx *sql.Tx, taskID int64, sourceIDs []int64) error {
