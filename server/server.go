@@ -399,6 +399,7 @@ func (s *Server) Handler() http.Handler {
 		consoleHeaders(w.Header())
 		webui.ServeHTTP(w, r)
 	})
-	// securityHeaders wraps the whole tree so no route can forget them.
-	return s.securityHeaders(root)
+	// limitRequestBody caps every body before a handler reads it, and
+	// securityHeaders wraps the whole tree so no route can forget the headers.
+	return s.securityHeaders(limitRequestBody(root))
 }

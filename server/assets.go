@@ -447,11 +447,6 @@ func (s *Server) deleteAssets(w http.ResponseWriter, r *http.Request) {
 // =====================================================================
 
 func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
-	as := s.assetStore()
-	if as == nil {
-		writeErr(w, 503, "database unavailable")
-		return
-	}
 	var req struct {
 		TaskID int64 `json:"task_id"`
 		Assets []struct {
@@ -488,8 +483,22 @@ func (s *Server) insertAssets(w http.ResponseWriter, r *http.Request) {
 			Params []map[string]any `json:"params"`
 		} `json:"assets"`
 	}
+	// Apply the shared JSON cap directly: a request labelled `multipart/` gets
+	// only the upload-sized middleware cap, so this handler must not read an
+	// unbounded body. Oversize is rejected before the database is touched.
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONRequestBytes)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "Request body too large")
+			return
+		}
 		writeErr(w, 400, "invalid JSON: "+err.Error())
+		return
+	}
+	as := s.assetStore()
+	if as == nil {
+		writeErr(w, 503, "database unavailable")
 		return
 	}
 
