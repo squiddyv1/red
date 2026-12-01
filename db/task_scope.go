@@ -332,6 +332,10 @@ type Coverage struct {
 	Tested      int              `json:"tested"`      // tested (approximate)
 	Pct         *float64         `json:"pct"`         // coverage; null when the denominator is 0
 	ByType      []CoverageByType `json:"by_type"`     // total/tested per asset type
+	// Risk coverage ledger (entries, gaps, unexamined, findings_by_class,
+	// completeness), flattened into the same document; nil when the feature is off.
+	// A different feature from the asset coverage above: risk classes per surface.
+	*RiskCoverageLedger
 }
 
 // CoverageEnabled reports whether a task has the asset-coverage feature turned on

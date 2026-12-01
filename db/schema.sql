@@ -534,6 +534,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     plan_heartbeat_seconds INTEGER NOT NULL DEFAULT 300,
     plan_quiet_mode BOOLEAN NOT NULL DEFAULT true,
     coverage_enabled BOOLEAN NOT NULL DEFAULT true,
+    -- Why the current run ended ('' = normal, 'budget' = run-budget wrap-up). Per
+    -- run: written with the guarded terminal status, cleared when the task moves
+    -- back to a non-terminal state (revive), so an earlier run's reason never
+    -- marks a later one. Read by the risk coverage ledger's completeness.
+    end_reason     TEXT NOT NULL DEFAULT '',
     pinned_at      TIMESTAMPTZ,
     first_run_at   TIMESTAMPTZ,
     deadline_at    TIMESTAMPTZ,
@@ -592,6 +597,8 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS category_id BIGINT REFERENCES task_categories(id) ON DELETE SET NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+-- Per-run end reason for the risk coverage ledger's completeness (see risk_coverage.go).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS end_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS active_llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS llm_chain_revision BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
@@ -1633,3 +1640,39 @@ WHERE t.target_gate = FALSE
     EXISTS (SELECT 1 FROM task_scope ts WHERE ts.task_id = t.id)
     OR EXISTS (SELECT 1 FROM task_intercept_rules tir WHERE tir.task_id = t.id)
   );
+
+-- =====================================================================
+-- Risk coverage ledger (agent_reported layer, see risk_coverage.go)
+-- What a worker examined, ruled out or left open, per (task, surface,
+-- risk_area). One current row per key; every write is also appended to
+-- risk_coverage_history. A risk class with no row is unexamined, never
+-- clean. Rows exist only for tasks with coverage_enabled. This is a
+-- different feature from the asset coverage graph (task_scope.go).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS risk_coverage (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    surface     TEXT NOT NULL,
+    risk_area   TEXT NOT NULL,  -- stored lower-case, matched against goal vulnclass
+    outcome     TEXT NOT NULL
+                CHECK (outcome IN ('reported','no_issue_found','ruled_out','not_applicable','needs_follow_up')),
+    evidence    TEXT NOT NULL DEFAULT '',
+    reason      TEXT NOT NULL DEFAULT '',
+    worker      TEXT NOT NULL DEFAULT '',
+    intent_id   BIGINT,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, surface, risk_area)
+);
+CREATE TABLE IF NOT EXISTS risk_coverage_history (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    surface     TEXT NOT NULL,
+    risk_area   TEXT NOT NULL,
+    outcome     TEXT NOT NULL,
+    evidence    TEXT NOT NULL DEFAULT '',
+    reason      TEXT NOT NULL DEFAULT '',
+    worker      TEXT NOT NULL DEFAULT '',
+    intent_id   BIGINT,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_risk_coverage_history_task ON risk_coverage_history(task_id, id);
