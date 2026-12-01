@@ -227,6 +227,18 @@ Configure the trusted-proxy CIDRs documented in `.env.example` before relying on
 
 Manual retest conclusions are `Still reproducible`, `Fixed`, or `Cannot confirm`. Original reports and evidence remain available.
 
+## Multi-provider workers
+
+In **System > LLM Profiles**, configure every provider you want to use. In the system settings, set the concurrent worker count to at least 2 before starting a task; the count applies to subsequently started tasks. In **System > Agents > Worker**, leave the model set to follow the task; a fixed Worker model takes precedence over rotation.
+
+When creating a task, select at least two profiles in **LLM config chain**, arrange their order, and enable **Enable multi-LLM worker rotation**. For an existing task, open its LLM config control, change the switch or the profile order, and save.
+
+Rotation assigns successive worker intents A, B, A, B, regardless of completion order. Separate intents can run concurrently on different providers; each intent keeps its selected provider unless it fails over. Planner and other unbound roles continue using the task's current profile. Turning rotation off restores ordered task-level failover.
+
+An excluded provider is skipped, so an intent pinned to an exhausted profile falls back to the task's current profile instead of retrying it; rotation keeps cycling the whole list and does not rebalance around a dead provider. Saving the chain resets exhausted profiles. Changes do not interrupt in-flight calls. The rotation cursor starts again after a server restart and saving the chain does not reset it; the profile order and switch remain persisted.
+
+Task creation and `PUT /api/tasks/{id}/llm` accept `llm_rotate: true` alongside the ordered `llm_profile_ids`. Omitting `llm_rotate` on an update preserves its value.
+
 ## Browser traffic capture
 
 The extension in `extension/` records requests and responses from authenticated browsing and sends them to the local traffic store.
