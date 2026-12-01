@@ -10,7 +10,11 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -35,6 +39,7 @@ type Guard struct {
 	reg         *hook.Registry
 	interceptor *intercept.Interceptor // optional; nil disables user-configured rules
 	targetOnly  bool                   // planner / main agent: built-in deny rules and target gate only, no user rules, no judge, no allow audit
+	gate        targetGate             // the target gate; nil without an interceptor
 }
 
 // NewWithInterceptor creates a Guard with user-configured intercept rules.
@@ -47,16 +52,26 @@ func NewWithInterceptor(ic *intercept.Interceptor) *Guard { return newGuard(ic) 
 // worker history of the task's main Guard).
 func NewTargetOnly(ic *intercept.Interceptor) *Guard {
 	g := &Guard{attrib: map[string]int{}, interceptor: ic, targetOnly: true}
+	g.setGate(ic)
 	g.reg = hook.NewRegistry().On(hook.PreToolUse, g.preToolUse)
 	return g
 }
 
 func newGuard(ic *intercept.Interceptor) *Guard {
 	g := &Guard{attrib: map[string]int{}, interceptor: ic}
+	g.setGate(ic)
 	g.reg = hook.NewRegistry().
 		On(hook.PreToolUse, g.preToolUse).
 		On(hook.PostToolUse, g.postToolUse)
 	return g
+}
+
+// setGate wires the interceptor in as the target gate. A nil interceptor leaves
+// the gate unset rather than set to an interface that holds a nil pointer.
+func (g *Guard) setGate(ic *intercept.Interceptor) {
+	if ic != nil {
+		g.gate = ic
+	}
 }
 
 // Hooks returns the hook registry to attach to an agent session.
@@ -100,30 +115,50 @@ func toolAuditCommand(ev hook.Event) string {
 	return ""
 }
 
-// targetGate is the seam of the approval gate for asset targets. The gate is not
-// wired in yet: every call is allowed, and nothing is extracted, resolved, read
-// or written.
-func (g *Guard) targetGate(_ context.Context, _ hook.Event) hook.Result {
-	return hook.Result{}
+// targetGate is the approval gate for asset targets, as the guard uses it.
+// *intercept.Interceptor implements it.
+type targetGate interface {
+	CheckTargets(ctx context.Context, scope intercept.TargetScope, toolName string, input []byte) ([]intercept.TargetRequest, intercept.TargetResult)
+	RequestTargets(ctx context.Context, scope intercept.TargetScope, toolName string, input []byte, targets []intercept.TargetRequest, ask *intercept.Decision) intercept.TargetResult
 }
 
-// applyIntercept evaluates user-configured intercept rules against the tool call.
-// Both rules and the fallback judge receive the complete tool input.
+// targetPasses bounds the request-and-recheck loop of one call: a request that
+// was decided in between, or addresses that changed again after an approval,
+// send the call back to the pin lookup at most this many times.
+const targetPasses = 3
+
+// gateScope returns the target-gate scope of the session, and whether its gate
+// is on. With the gate off (the default) no call reaches the gate.
+func (g *Guard) gateScope(ctx context.Context) (intercept.TargetScope, bool) {
+	scope, ok := intercept.TargetScopeFromContext(ctx)
+	return scope, ok && g.gate != nil && scope.Enabled != nil && scope.Enabled()
+}
+
+// applyIntercept evaluates user-configured intercept rules against the tool call,
+// then the target gate. Both rules and the fallback judge receive the complete
+// tool input.
 //
 // An ExecuteExtraTool call is decided on the tool it dispatches as well: the
 // hook never sees that tool's name, so the rules are evaluated on the inner
 // name and input, and the stricter of the wrapper and inner decisions applies.
+//
+// The target gate applies to every tool call of a session whose gate is on: a
+// deny blocks first, before any target request exists; an allow by a rule or by
+// the judge does not satisfy the gate; an ask and an unpinned target share one
+// approval request.
 func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) hook.Result {
-	if g.targetOnly && g.interceptor == nil {
-		return g.targetGate(ctx, ev)
-	}
-	if g.interceptor == nil {
-		return hook.Result{}
-	}
+	scope, gated := g.gateScope(ctx)
 	if g.targetOnly {
-		// The planner and the main agent run Bash too (#124, F11): the platform's
-		// built-in deny rules apply to them. User rules and the judge stay with the
-		// full guard.
+		return g.applyTargetOnly(ctx, ev, cmd, scope, gated)
+	}
+	return g.applyRules(ctx, ev, cmd, scope, gated)
+}
+
+// applyTargetOnly is the guard of the planner and the main agent: the platform's
+// built-in deny rules (they run Bash too, #124/F11), then the target gate. User
+// rules, the fallback judge and allow audit entries stay with the full guard.
+func (g *Guard) applyTargetOnly(ctx context.Context, ev hook.Event, cmd string, scope intercept.TargetScope, gated bool) hook.Result {
+	if g.interceptor != nil {
 		innerTool, innerInput, wrapped := intercept.UnwrapExtraTool(ev.ToolName, ev.Input)
 		if dec, ok := g.interceptor.MatchBuiltin(innerTool, innerInput); ok && wrapped {
 			ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
@@ -135,67 +170,161 @@ func (g *Guard) applyIntercept(ctx context.Context, ev hook.Event, cmd string) h
 			g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, ev.ToolName, ev.Input, "denied")
 			return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
 		}
-		return g.targetGate(ctx, ev)
 	}
-	// The hook sees ExecuteExtraTool for every deferred custom tool and every MCP
-	// tool; the inner name is what actually runs. The rules must decide on that
-	// real call. The wrapper's entry in the tool scope covers everything it
-	// dispatches, so a rule keyed on the inner name applies even when the inner
-	// name is not listed separately.
-	innerTool, innerInput, wrapped := intercept.UnwrapExtraTool(ev.ToolName, ev.Input)
-	rules := g.interceptor.IsToolEnabled(ev.ToolName)
-	innerRules := wrapped && (rules || g.interceptor.IsToolEnabled(innerTool))
-	if !rules && !innerRules {
+	if !gated {
+		// Not recorded: the audit ring is for the gated worker and chat calls.
 		return hook.Result{}
 	}
 	ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
-	// The inner call is considered first; the wrapper's own rules follow. The
-	// stricter decision of the two wins, so a wrapper rule can never relax the
-	// decision on the tool it runs.
-	var d ruleDecision
-	if innerRules {
-		if dec, ok := g.interceptor.Match(innerTool, innerInput); ok {
-			d.consider(dec, innerTool, innerInput, true)
-		}
+	unpinned, res := g.gate.CheckTargets(ctx, scope, ev.ToolName, ev.Input)
+	if res.Code != "" {
+		return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
 	}
-	if rules {
-		if dec, ok := g.interceptor.Match(ev.ToolName, ev.Input); ok {
-			d.consider(dec, ev.ToolName, ev.Input, true)
-		} else if !d.ok {
-			// No wrapper rule matched. Ask the LLM fallback judge (if enabled); when
-			// it is off or unwired, keep current behavior and allow.
-			if dec, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input); judged {
-				d.consider(dec, ev.ToolName, ev.Input, true)
+	if len(unpinned) == 0 {
+		return hook.Result{}
+	}
+	if res, _ := g.requestTargets(ctx, scope, ev, unpinned, nil); res.Code != "" {
+		return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
+	}
+	return hook.Result{}
+}
+
+// applyRules is the full guard: user rules and the fallback judge over the
+// enabled tools, then the target gate for a gated session.
+func (g *Guard) applyRules(ctx context.Context, ev hook.Event, cmd string, scope intercept.TargetScope, gated bool) hook.Result {
+	var d ruleDecision
+	if g.interceptor != nil {
+		// The hook sees ExecuteExtraTool for every deferred custom tool and every MCP
+		// tool; the inner name is what actually runs. The rules must decide on that
+		// real call. The wrapper's entry in the tool scope covers everything it
+		// dispatches, so a rule keyed on the inner name applies even when the inner
+		// name is not listed separately.
+		innerTool, innerInput, wrapped := intercept.UnwrapExtraTool(ev.ToolName, ev.Input)
+		rules := g.interceptor.IsToolEnabled(ev.ToolName)
+		innerRules := wrapped && (rules || g.interceptor.IsToolEnabled(innerTool))
+		if rules || innerRules {
+			ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
+			// The inner call is considered first; the wrapper's own rules follow. The
+			// stricter decision of the two wins, so a wrapper rule can never relax the
+			// decision on the tool it runs.
+			if innerRules {
+				if dec, ok := g.interceptor.Match(innerTool, innerInput); ok {
+					d.consider(dec, innerTool, innerInput, true)
+				}
+			}
+			if rules {
+				if dec, ok := g.interceptor.Match(ev.ToolName, ev.Input); ok {
+					d.consider(dec, ev.ToolName, ev.Input, true)
+				} else if !d.ok {
+					// No wrapper rule matched. Ask the LLM fallback judge (if enabled); when
+					// it is off or unwired, keep current behavior and allow.
+					if dec, judged := g.interceptor.Judge(ctx, ev.ToolName, ev.Input); judged {
+						d.consider(dec, ev.ToolName, ev.Input, true)
+					}
+				}
 			}
 		}
 	}
-	if !d.ok {
-		return hook.Result{}
-	}
-	dec := d.dec
-	switch dec.Action {
-	case "deny":
+	if d.ok && d.dec.Action == "deny" {
 		// Note: a deny hit does not block for approval; it directly logs a denied entry (visible on the history / task interception pages).
-		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "denied")
-		return g.block(ev.ToolName, systemBlockMessage(dec.Message), cmd)
-	case "allow":
-		// Record explicit rule and model approvals so review details remain auditable.
-		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), dec, d.tool, d.input, "allowed")
-		return hook.Result{}
-	case "ask":
+		g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), d.dec, d.tool, d.input, "denied")
+		return g.block(ev.ToolName, systemBlockMessage(d.dec.Message), cmd)
+	}
+
+	var unpinned []intercept.TargetRequest
+	if gated {
+		ctx = intercept.WithCall(ctx, ev.ToolName, ev.Input)
+		var res intercept.TargetResult
+		if unpinned, res = g.gate.CheckTargets(ctx, scope, ev.ToolName, ev.Input); res.Code != "" {
+			return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
+		}
+	}
+
+	var ask *intercept.Decision
+	if d.ok {
+		switch d.dec.Action {
+		case "allow":
+			// Record explicit rule and model approvals so review details remain auditable.
+			g.interceptor.Log(ctx, intercept.ConvIDFromContext(ctx), d.dec, d.tool, d.input, "allowed")
+		case "ask":
+			ask = &d.dec
+		}
+	}
+	if len(unpinned) > 0 {
+		res, merged := g.requestTargets(ctx, scope, ev, unpinned, ask)
+		if res.Code != "" {
+			return g.block(ev.ToolName, TargetBlockMessage(res), cmd)
+		}
+		if merged {
+			// The approval of the target request answered the ask as well.
+			ask = nil
+		}
+	}
+	if ask != nil {
 		// If the worker context is already cancelled (task stopped / killed), block
 		// immediately without creating a pending record — avoids orphaned DB entries
 		// and makes execOne complete fast, reducing the race against drainSynthetic.
 		if ctx.Err() != nil {
 			return g.block(ev.ToolName, systemBlockMessage("work cancelled; platform safety controls blocked execution"), cmd)
 		}
-		convID := intercept.ConvIDFromContext(ctx)
-		if !g.interceptor.HandleAsk(ctx, convID, dec, d.tool, d.input) {
+		if !g.interceptor.HandleAsk(ctx, intercept.ConvIDFromContext(ctx), *ask, d.tool, d.input) {
 			return g.block(ev.ToolName, systemBlockMessage("manual approval not granted (user rejected or approval timed out)"), cmd)
 		}
-		return hook.Result{}
 	}
 	return hook.Result{}
+}
+
+// requestTargets asks for the approval of the targets no pin covers, waits for
+// the decisions, and checks the call again: it runs only if every target is
+// covered then. A code in the result blocks the call. merged reports that the
+// ask was carried by a request this call created, so it needs no prompt of its
+// own.
+func (g *Guard) requestTargets(ctx context.Context, scope intercept.TargetScope, ev hook.Event, unpinned []intercept.TargetRequest, ask *intercept.Decision) (res intercept.TargetResult, merged bool) {
+	for pass := 0; pass < targetPasses; pass++ {
+		if res = g.gate.RequestTargets(ctx, scope, ev.ToolName, ev.Input, unpinned, ask); res.Code != "" {
+			return res, merged
+		}
+		if res.AskMerged {
+			merged, ask = true, nil
+		}
+		if unpinned, res = g.gate.CheckTargets(ctx, scope, ev.ToolName, ev.Input); res.Code != "" || len(unpinned) == 0 {
+			return res, merged
+		}
+	}
+	t := unpinned[0]
+	return intercept.TargetResult{Code: intercept.TargetApprovalPending, Host: t.Host, Port: t.Port,
+		Reason: fmt.Sprintf("the target is still not covered by a pin after %d approval rounds; its addresses changed again", targetPasses)}, merged
+}
+
+// targetGuidance tells the model what a target block means for its next step.
+var targetGuidance = map[string]string{
+	intercept.TargetApprovalPending: "The call was not executed. An approval by the operator is needed and may still arrive: retry the same call later. " +
+		"Do not rewrite the command, switch tools or substitute an IP address.",
+	intercept.TargetDenied: "The call was not executed. The operator did not approve this target: do not retry it and do not reach it another way.",
+	intercept.TargetResolveFailed: "The call was not executed and no approval was requested. " +
+		"This is a resolver failure on the platform side, not a block by the target. " +
+		"Do not rewrite the command, switch tools or substitute an IP address. Retry the same call later, or report the failure.",
+	intercept.TargetRuleBlocked: "The call was not executed and no approval was requested. " +
+		"The operator's rules exclude this target: do not reach it another way.",
+	intercept.TargetTooMany: "The call was not executed and no approval was requested. Name fewer new targets per call.",
+	intercept.TargetGateUnavailable: "The call was not executed. This is a failure on the platform side, not a block by the target. " +
+		"Retry the same call later, or report the failure.",
+}
+
+// TargetBlockMessage is systemBlockMessage for the target gate: the block code,
+// the reason and the target, then what to do about it. A target block is not
+// always final (an approval can still arrive, a lookup can succeed later), so
+// it does not end with "This operation is forbidden."
+func TargetBlockMessage(res intercept.TargetResult) string {
+	reason := res.Reason
+	if res.Host != "" && !strings.Contains(reason, res.Host) {
+		target := res.Host
+		if res.Port != 0 {
+			target = net.JoinHostPort(res.Host, strconv.Itoa(res.Port))
+		}
+		reason = "target " + target + ": " + reason
+	}
+	return "[Red platform control, not target defense] " + res.Code + ": " + reason + ". " + targetGuidance[res.Code]
 }
 
 // actionRank orders a rule action by how restrictive it is.
