@@ -12,7 +12,6 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -90,13 +89,10 @@ type Client struct {
 }
 
 // newHTTPClient builds the transport client. timeout == 0 leaves requests
-// unbounded, which only the legacy SSE stream GET needs.
+// unbounded, which only the legacy SSE stream GET needs. The transport carries
+// the shared dial guard (see mcpTransport).
 func newHTTPClient(insecure bool, timeout time.Duration) *http.Client {
-	hc := &http.Client{Timeout: timeout}
-	if insecure {
-		hc.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
-	}
-	return hc
+	return &http.Client{Timeout: timeout, Transport: mcpTransport(insecure)}
 }
 
 // requestTimeout resolves a server's timeout_seconds: 0 means the 120s default.

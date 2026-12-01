@@ -9,11 +9,13 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
-	"os"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Autumn-27/artex/internal/netguard"
 )
 
 // allowLocalTargets decides whether delivering messages to loopback / link-local
@@ -38,61 +40,38 @@ import (
 // many test cases in this package and the server package use httptest fake
 // receivers on 127.0.0.1, and without turning it on they would all be stopped by
 // the guard.
-const AllowLocalTargetsEnv = "ARTEX_NOTIFY_ALLOW_LOCAL"
+const AllowLocalTargetsEnv = netguard.NotifyAllowLocalEnv
 
 func allowLocalTargets() bool {
-	v := strings.TrimSpace(os.Getenv(AllowLocalTargetsEnv))
-	return v == "1" || strings.EqualFold(v, "true")
+	return netguard.EnvTrue(AllowLocalTargetsEnv)
 }
 
 // isBlockedDialIP reports whether the target IP belongs to the ranges "not
 // allowed for delivery by default".
 //
 // Only loopback, link-local (including the cloud metadata 169.254.169.254),
-// unspecified, and multicast are rejected. RFC1918 private networks are **not**
-// rejected: self-hosted Mattermost / SMTP relays on an intranet are very common
-// legitimate uses, and blocking them too would make the feature flat-out
-// unusable in real environments. This trade-off is deliberate — the protection
-// must stop the truly sensitive targets without killing normal deployments along
-// the way.
+// unspecified, multicast and metadata addresses are rejected. RFC1918 private
+// networks are **not** rejected: self-hosted Mattermost / SMTP relays on an
+// intranet are very common legitimate uses, and blocking them too would make the
+// feature flat-out unusable in real environments. The classifier itself is
+// shared with the LLM and MCP guards (internal/netguard).
 func isBlockedDialIP(ip net.IP) bool {
-	if ip == nil {
-		return true
-	}
-	// IPv4-mapped IPv6 (::ffff:127.0.0.1) must be converted back to IPv4 before
-	// the check, otherwise it bypasses it.
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
-		ip.IsInterfaceLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+	return netguard.IsSensitiveIP(ip)
 }
 
-// blockInternalDial is the Control hook of the http.Transport dialer, checking
-// the target address **when the connection is established**.
-//
-// Why at dial time instead of only validating when the configuration is saved:
-// this is the final point of enforcement. It covers both ways of bypassing
-// configuration-time validation — DNS rebinding (resolving to a public IP at
-// validation time but to an intranet IP at connection time) and redirects
-// (cross-host redirects are already refused, but a same-host redirect can still
-// point the path elsewhere).
-func blockInternalDial(_, address string, _ syscall.RawConn) error {
-	if allowLocalTargets() {
-		return nil
-	}
-	host, _, err := net.SplitHostPort(address)
-	if err != nil {
-		return err
-	}
-	ip := net.ParseIP(host)
-	if ip == nil {
-		return fmt.Errorf("cannot parse target address %q", host)
-	}
-	if isBlockedDialIP(ip) {
-		return fmt.Errorf("refusing to deliver to loopback/link-local address %s (if you really need to deliver to a local service, set %s=1)", ip, AllowLocalTargetsEnv)
-	}
-	return nil
+// notifyDialControl is the shared dial-time check: the final enforcement point,
+// covering DNS rebinding and redirects that a save-time check cannot see.
+var notifyDialControl = netguard.DialControl(
+	func(addr netip.Addr) bool { return !allowLocalTargets() && netguard.IsSensitive(addr) },
+	func(addr netip.Addr) error {
+		return fmt.Errorf("refusing to deliver to loopback/link-local address %s (if you really need to deliver to a local service, set %s=1)", addr, AllowLocalTargetsEnv)
+	},
+)
+
+// blockInternalDial is the Control hook of the http.Transport dialer (and the
+// SMTP dialer). See notifyDialControl.
+func blockInternalDial(network, address string, c syscall.RawConn) error {
+	return notifyDialControl(network, address, c)
 }
 
 // notifyTransport adds only a dial guard on top of the default Transport. Clone
@@ -104,6 +83,10 @@ var notifyTransport = func() *http.Transport {
 		return &http.Transport{}
 	}
 	clone := t.Clone()
+	// Clone keeps ProxyFromEnvironment. The dial would then be to the proxy, so
+	// blockInternalDial would see the proxy address and a link-local target
+	// could still be reached through it. Notifications go direct.
+	clone.Proxy = nil
 	clone.DialContext = (&net.Dialer{Timeout: 10 * time.Second, Control: blockInternalDial}).DialContext
 	return clone
 }()
