@@ -106,9 +106,11 @@ docker compose up -d
 The images are built from the local checkout. Application data, skills, keys, and the PostgreSQL volume persist across container rebuilds.
 
 Agent commands run in disposable per-task worker containers created by
-`artex-runner`. The sandbox is required by default: if the runner is unhealthy,
-the console refuses to start a task and pauses a running one rather than
-falling back to executing in the panel. The runner is the only service with the
+`artex-runner`. The worker image is built from the same `tools` stage as the
+panel, so it has the same recon toolset. The sandbox is required by default: if
+the runner is unhealthy, the console refuses to start a task and pauses a
+running one rather than falling back to executing in the panel. The runner is
+the only service with the
 Docker socket; the panel reaches it over an internal network. See
 [docs/SANDBOX.md](docs/SANDBOX.md) for the components, the egress allowlist and
 the explicit degraded mode (`ARTEX_SANDBOX=off`).

@@ -548,7 +548,16 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			"WorkingDir": "/workspace",
 			"Env": []string{
 				"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+				// The rootfs is read-only; HOME and the XDG directories live on
+				// the /home/exec tmpfs so the tools that keep caches or config
+				// there (nuclei, httpx/katana, subfinder, bbot, sqlmap, npm) can
+				// start. Nuclei's template set and the Playwright browsers are
+				// image paths and stay read-only.
 				"HOME=/home/exec",
+				"XDG_CONFIG_HOME=/home/exec/.config",
+				"XDG_CACHE_HOME=/home/exec/.cache",
+				"XDG_DATA_HOME=/home/exec/.local/share",
+				"XDG_STATE_HOME=/home/exec/.local/state",
 				"LANG=C.UTF-8",
 				"TERM=xterm",
 				"HTTP_PROXY=" + proxyURL,
@@ -573,8 +582,12 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 				"Memory":         int64(2 << 30),
 				"NanoCpus":       int64(2_000_000_000),
 				"Tmpfs": map[string]string{
-					"/tmp":       "rw,noexec,nosuid,size=512m",
-					"/home/exec": fmt.Sprintf("rw,nosuid,size=128m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
+					"/tmp": "rw,noexec,nosuid,size=512m",
+					// 128 MiB was enough for the slim worker; the panel toolset
+					// writes bbot scan state, sqlmap output and npm caches under
+					// HOME. tmpfs pages are only allocated when used and stay
+					// inside the worker's 2 GiB memory limit.
+					"/home/exec": fmt.Sprintf("rw,nosuid,size=512m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
 				},
 				"Binds":       []string{b.hostTaskDir(ctx, taskID) + ":/workspace:rw"},
 				"NetworkMode": netName,

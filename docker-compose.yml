@@ -130,10 +130,13 @@ services:
 
   # Per-task images. The runner creates containers from them, so they only need
   # to be built locally: `docker compose --profile build-only build`.
+  # The worker is the `worker` target of the main Dockerfile: it shares the
+  # panel's `tools` stage, so it carries the same recon toolset instead of a
+  # slimmer second image.
   artex-worker:
     build:
       context: .
-      dockerfile: Dockerfile.worker
+      target: worker
     image: artex-worker:local
     profiles: ["build-only"]
 

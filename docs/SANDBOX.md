@@ -20,7 +20,10 @@ It is part of `docker-compose.yml` and is required by default.
    tmpfs `/tmp` and `/home/exec`, and exactly one bind mount: the task workspace
    at `/workspace`. It joins only the task's internal network
    `artex-task-<id>`. `/usr/local/bin/artex-exec-wrap --init` is PID 1 and reaps
-   orphans.
+   orphans. The image is the `worker` target of the main `Dockerfile` and is
+   built `FROM tools`, the same stage as the panel: agent commands get the same
+   recon toolset in the sandbox as they would on the panel, instead of a slimmer
+   second image.
 4. **`artex-egress-<id>`** (`artex-egress-proxy:local`) is attached to
    `artex-task-<id>` and `egress-net`, and is the worker's only route out. It
    serves HTTP/HTTPS CONNECT (`:3128`) and SOCKS5 (`:1080`) over the same
@@ -29,6 +32,25 @@ It is part of `docker-compose.yml` and is required by default.
    refused unless explicitly approved. Every decision is one JSON line in
    `data/egress-audit/<id>/egress.jsonl` on a proxy-only mount the worker cannot
    see or write.
+
+## Toolset and writable paths
+
+The worker's rootfs is read-only. The tools that keep state under `$HOME` or the
+XDG directories write to the `/home/exec` tmpfs (512 MiB, uid 10001): nuclei's
+config, httpx/katana/subfinder config, bbot's `~/.bbot` scan state, sqlmap's
+`~/.sqlmap` output and the npm cache. `/tmp` is a separate 512 MiB tmpfs, and
+the task workspace is the only persistent write target.
+
+Two caches stay in the image and are read-only at runtime:
+
+- The pinned nuclei templates at `/opt/nuclei-templates`, selected with
+  `NUCLEI_TEMPLATES_DIR` and with the public download disabled. Without a baked
+  set, nuclei tries to clone the templates into `$HOME` on first use; behind the
+  per-task egress allowlist that clone fails and a scan silently runs with no
+  templates.
+- Playwright's chromium under `/root/.cache/ms-playwright`, reached through
+  `PLAYWRIGHT_BROWSERS_PATH` and `/root` mode `0711`. Browser profile data goes
+  to `/tmp`.
 
 ## Configuration
 
