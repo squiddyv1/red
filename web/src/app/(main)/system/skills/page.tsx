@@ -458,27 +458,37 @@ export default function SkillsPage() {
     api
       .agents()
       .then(setAgents)
-      .catch(() => {});
+      .catch(() => {
+        /* keep the previous agent list when the refresh fails */
+      });
     api
       .mcpServers()
       .then(setMcpOptions)
-      .catch(() => {});
+      .catch(() => {
+        /* keep the previous MCP options when the refresh fails */
+      });
     api
       .missingSkills()
       .then(setMissing)
-      .catch(() => {});
+      .catch(() => {
+        /* keep the previous missing-skill list when the refresh fails */
+      });
     api
       .skills()
       .then((ss) => {
         setSkills(ss);
-        ss.forEach((s) =>
-          api
+        ss.forEach((s) => {
+          void api
             .skillVisibility(s.name)
             .then((ids) => setVisibility((v) => ({ ...v, [s.name]: ids })))
-            .catch(() => {}),
-        );
+            .catch(() => {
+              /* defaults to nothing visible when the visibility read fails */
+            });
+        });
       })
-      .catch(() => {});
+      .catch(() => {
+        /* keep the previous skill list when the refresh fails */
+      });
   }, []);
 
   React.useEffect(() => {
@@ -510,7 +520,7 @@ export default function SkillsPage() {
   function onUploadPick(e: React.ChangeEvent<HTMLInputElement>) {
     const f = e.target.files?.[0];
     e.target.value = ""; // reset so picking the same file again re-fires
-    if (f) uploadZip(f);
+    if (f) void uploadZip(f);
   }
 
   // ── Import a skill (.md / .markdown / .zip) ───────────────────────────────

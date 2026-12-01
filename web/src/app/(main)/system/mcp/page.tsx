@@ -58,19 +58,25 @@ export default function MCPPage() {
     api
       .agents()
       .then(setAgents)
-      .catch(() => {});
+      .catch(() => {
+        /* keep the previous agent list when the refresh fails */
+      });
     api
       .mcpServers()
       .then((ss) => {
         setServers(ss);
-        ss.forEach((s) =>
-          api
+        ss.forEach((s) => {
+          void api
             .resourceVisibility("mcp", s.id)
             .then((ids) => setVisibility((v) => ({ ...v, [s.id]: ids })))
-            .catch(() => {}),
-        );
+            .catch(() => {
+              /* defaults to nothing visible when the visibility read fails */
+            });
+        });
       })
-      .catch(() => {});
+      .catch(() => {
+        /* keep the previous server list when the refresh fails */
+      });
   }, []);
   React.useEffect(() => {
     load();
@@ -121,7 +127,7 @@ export default function MCPPage() {
     });
     setTab("config");
     setOpen(true);
-    loadTools(s.id);
+    void loadTools(s.id);
   }
 
   async function loadTools(id: number) {

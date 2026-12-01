@@ -164,7 +164,9 @@ export default function LLMRecordsPage() {
       .then((s) => {
         if (alive) setRecEnabled(!!s.llm_record);
       })
-      .catch(() => {});
+      .catch(() => {
+        /* settings are optional: leave recording off when the read fails */
+      });
     return () => {
       alive = false;
     };
@@ -213,14 +215,18 @@ export default function LLMRecordsPage() {
         setRecords(r.records ?? []);
         setTotal(r.total ?? 0);
       })
-      .catch(() => {})
+      .catch(() => {
+        /* keep the current page visible on a transient list failure */
+      })
       .finally(() => alive && setLoading(false));
     api
       .llmTasks()
       .then((r) => {
         if (alive) setTasks(r.tasks ?? []);
       })
-      .catch(() => {});
+      .catch(() => {
+        /* the task filter is optional: keep the previous options */
+      });
     return () => {
       alive = false;
     };
@@ -239,7 +245,9 @@ export default function LLMRecordsPage() {
         setPage(0);
         setReloadTick((t) => t + 1);
       })
-      .catch(() => {})
+      .catch(() => {
+        /* best-effort delete: leave the current list in place when it fails */
+      })
       .finally(() => setDeleting(false));
   };
 
@@ -257,7 +265,9 @@ export default function LLMRecordsPage() {
       .then((d) => {
         if (alive) setDetail(d);
       })
-      .catch(() => {})
+      .catch(() => {
+        /* the detail pane is best-effort: leave it empty when the read fails */
+      })
       .finally(() => {
         if (alive) setDetailLoading(false);
       });

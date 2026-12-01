@@ -359,11 +359,15 @@ export default function ToolsPage() {
     api
       .agents()
       .then(setAgents)
-      .catch(() => {});
+      .catch(() => {
+        /* keep the previous agent list when the refresh fails */
+      });
     api
       .settings()
       .then((s) => setCaptureOn(!!s.traffic_capture))
-      .catch(() => {});
+      .catch(() => {
+        /* the traffic-capture gate stays off when settings cannot be read */
+      });
   }, [reload]);
 
   const [query, setQuery] = React.useState("");
