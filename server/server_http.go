@@ -24,14 +24,30 @@ func pathInt(r *http.Request, name string) (int64, bool) {
 
 func decode(r *http.Request, v any) error { return json.NewDecoder(r.Body).Decode(v) }
 
+// cors answers browser preflight only for the console's own origin, plus the
+// loopback console that `next dev` serves on another port. It used to send
+// Access-Control-Allow-Origin: * on every response, which advertised
+// cross-origin access on an authenticated API. The loopback exception only
+// reflects a loopback Origin against a loopback target, so a remote page cannot
+// read the API through it. Requests from a foreign origin still reach the API
+// handler, which answers 401 without the bearer token.
 func cors(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(204)
-			return
+		origin := r.Header.Get("Origin")
+		allowed := origin != "" && (originMatchesRequest(r) || loopbackOrigin(r))
+		if origin != "" {
+			w.Header().Add("Vary", "Origin")
+		}
+		if allowed {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE,OPTIONS")
+			// Authorization and Last-Event-ID are what the fetch-based SSE reader
+			// sends; a preflight that omits them blocks every live stream.
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization, Last-Event-ID")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(204)
+				return
+			}
 		}
 		next.ServeHTTP(w, r)
 	})
