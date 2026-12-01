@@ -390,6 +390,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 		tsx.SetAssetStore(as, as.Companies())
 	}
 	tsx.SetOwnerNode(intent.ID)         // assets this worker discovers anchor to its intent → visible to the task
+	tsx.SetWorkBase(w.workDir)          // ingesters open their input inside this run's working directory
 	tsx.SetEnrich(enr)                  // async DNS/HTTP auto-completion for assets this worker writes
 	tsx.SetNotifyFinding(notifyFinding) // when report_finding lands, wake the planner on the spot with "which intent + finding"
 	// base = built-in worker tools ∪ host tools (traffic) ∪ default tools (incl. Bash);

@@ -28,6 +28,8 @@ var taskContextTools = map[string]bool{
 	"get_worker_trace":            true,
 	"goal_met":                    true,
 	"graph_overview":              true,
+	"ingest_bbot":                 true,
+	"ingest_scan_output":          true,
 	"kill_work":                   true,
 	"list_facts":                  true,
 	"list_findings":               true,

@@ -15,6 +15,14 @@ import (
 // This is the home for observations and — importantly — negative results
 // ("port closed", "param not injectable", "no login found"). Such conclusions
 // must NOT be stuffed into the asset graph via upsert_asset.
+// Fact provenance written by the deterministic ingesters. record_fact does not
+// expose a source to the model; these two values tag what an ingester observed
+// directly (a scanner's own verdict) versus what a third party published.
+const (
+	factSourceToolOutput      = "tool_output"
+	factSourceThirdPartyIntel = "third_party_intel"
+)
+
 // factItem is one fact of a record_fact batch/single call.
 type factItem struct {
 	Outcome          string            `json:"outcome"`
@@ -27,6 +35,10 @@ type factItem struct {
 	Confidence       string            `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
 	IntentID         json.RawMessage   `json:"intent_id"`
 	AssetIDs         []json.RawMessage `json:"asset_ids"`
+	// Source is set only by the deterministic ingesters (tools_ingest_*.go); it is
+	// not part of the model-facing record_fact contract, so json:"-" keeps it out
+	// of decoded tool input.
+	Source string `json:"-"`
 }
 
 // recordOneFact writes one fact node and links it to the intent (intent→yields→fact).
@@ -53,6 +65,9 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	}
 	if c := strings.TrimSpace(it.Confidence); c != "" {
 		payload["confidence"] = c
+	}
+	if s := strings.TrimSpace(it.Source); s != "" {
+		payload["source"] = s
 	}
 	intent := pid(it.IntentID)
 	if intent <= 0 {

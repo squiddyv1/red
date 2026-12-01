@@ -32,9 +32,15 @@ type ToolSet struct {
 	// touches get anchored to it as lineage/provenance (NOT visibility — the asset
 	// graph is global and shared). Worker = its claimed intent; planner = begin root.
 	ownerNode int64
-	GoalMet   bool
-	Reason    string
-	writes    WriteCounts
+	// workBase is the data directory the run directories live in. The ingesters
+	// open their input file through the run's working directory below it, so a
+	// path outside it (a symlink or hard link included) is refused. Empty = the
+	// worker ingester refuses every path; the scanner ingester falls back to the
+	// working directory alone.
+	workBase string
+	GoalMet  bool
+	Reason   string
+	writes   WriteCounts
 	// killWork, if set, terminates a running work by intent id (engine callback,
 	// wired by the planner). nil = the kill_work tool reports unavailable.
 	killWork func(intentID int64) error
@@ -189,6 +195,10 @@ func (t *ToolSet) SetEnrich(e EnrichTrigger) { t.enrich = e }
 // intent node; planner/main: the begin root). Assets created/referenced while
 // ownerNode is set are anchored to it as lineage (not visibility).
 func (t *ToolSet) SetOwnerNode(id int64) { t.ownerNode = id }
+
+// SetWorkBase records the data directory the run directories live in, so the
+// ingesters can confine the file they open to the run's working directory.
+func (t *ToolSet) SetWorkBase(base string) { t.workBase = base }
 
 // anchorOwner records a lineage edge from this run's owner node to an asset
 // (no-op if unset). Provenance only — the asset graph is global and shared, so
