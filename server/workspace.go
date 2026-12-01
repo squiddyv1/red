@@ -146,8 +146,10 @@ func (s *Server) wsResolveConfined(rel string) (confinedPath, bool) {
 // workspaceDeniedPrefixes are platform-internal subtrees under the data dir
 // that the workspace file manager must not expose. traffic/_ca holds the
 // capture proxy CA private key; traffic/_index holds the SQLite exchange index;
-// traffic/_blobs holds the captured bodies the index refers to by hash.
-var workspaceDeniedPrefixes = []string{"traffic/_ca", "traffic/_index", "traffic/_blobs"}
+// traffic/_blobs holds the captured bodies the index refers to by hash;
+// archives holds the task archive packages and their staging/restore journals,
+// whose paths the archive worker trusts.
+var workspaceDeniedPrefixes = []string{"traffic/_ca", "traffic/_index", "traffic/_blobs", "archives"}
 
 // workspacePathDenied reports whether realPath lands in a platform-internal
 // subtree. It compares the canonicalized path relative to the real root, so a
