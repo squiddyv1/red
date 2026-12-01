@@ -16,8 +16,6 @@ import type {
   Asset,
   AssetInterceptRule,
   AssetInterceptRuleInput,
-  TaskCredential,
-  TaskCredentialInput,
   Audit,
   BatchCategoryItem,
   BatchControlItem,
@@ -40,6 +38,8 @@ import type {
   Finding,
   FindingAssetTree,
   FindingDeepenResponse,
+  FindingDuplicateResolveResult,
+  FindingDuplicateReview,
   FindingGroupsPage,
   FindingQuery,
   FindingRetest,
@@ -88,6 +88,8 @@ import type {
   TaskAssetScopeMutation,
   TaskCategory,
   TaskConstraint,
+  TaskCredential,
+  TaskCredentialInput,
   TaskGoal,
   TaskLLMResolutions,
   TaskNode,
@@ -547,6 +549,16 @@ export const api = {
   // ---- exploration (per task) ----
   frontier: (task?: string) => get<TaskNode[]>(`/exploration/frontier${tq(task)}`).then(arr),
   findings: (task?: string) => get<Finding[]>(`/exploration/findings${tq(task)}`).then(arr),
+  // Pending possible-duplicate reviews for the task's Findings tab.
+  findingDuplicates: (task: string) =>
+    get<{ items: FindingDuplicateReview[] }>(`/exploration/findings/duplicates?task=${encodeURIComponent(task)}`).then(
+      (r) => arr(r.items),
+    ),
+  // Resolve a pending review: consolidate the duplicate into the primary, or keep both.
+  resolveFindingDuplicate: (id: string, action: "consolidate" | "keep") =>
+    post<FindingDuplicateResolveResult>(`/exploration/findings/duplicates/${encodeURIComponent(id)}/resolve`, {
+      action,
+    }),
   findingsPage: (q: FindingQuery) => {
     const p = findingFilterParams(q);
     p.set("page", String(q.page));
@@ -833,8 +845,7 @@ export const api = {
   // Channels are multi-instance resources (several bots of the same kind, each with its own
   // filter rules), so they form their own group instead of the flat settings key/value store.
   notifyMeta: () => get<NotificationMeta>(`/notify/meta`),
-  notifyChannels: () =>
-    get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
+  notifyChannels: () => get<{ channels: NotificationChannel[] }>(`/notify/channels`).then((r) => arr(r.channels)),
   notifyCreateChannel: (payload: {
     name: string;
     kind: string;

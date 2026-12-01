@@ -1137,6 +1137,27 @@ CREATE INDEX IF NOT EXISTS idx_findings_status ON findings(status, created_at DE
 -- The "by asset" view looks findings up via asset_ids @> '[<id>]'; without this GIN index that is a full table scan.
 CREATE INDEX IF NOT EXISTS idx_findings_asset_ids ON findings USING GIN(asset_ids jsonb_path_ops);
 
+-- Possible-duplicate finding review: a deterministic similarity check at finding
+-- creation queues a review row; the operator either consolidates the newer
+-- finding into the older one (the duplicate becomes status='duplicate' and points
+-- at its primary via findings.duplicate_of — nothing is deleted) or keeps both.
+CREATE TABLE IF NOT EXISTS finding_duplicate_reviews (
+    id BIGSERIAL PRIMARY KEY,
+    task_id BIGINT REFERENCES tasks(id) ON DELETE CASCADE,
+    primary_finding_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    duplicate_finding_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
+    score DOUBLE PRECISION NOT NULL DEFAULT 0,
+    reason TEXT NOT NULL DEFAULT '',
+    -- pending / consolidated / kept_separate (validated in Go, no CHECK)
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    resolved_at TIMESTAMPTZ,
+    UNIQUE(duplicate_finding_id)
+);
+CREATE INDEX IF NOT EXISTS idx_finding_duplicate_reviews_pending
+    ON finding_duplicate_reviews(task_id, status, created_at DESC);
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS duplicate_of BIGINT REFERENCES findings(id) ON DELETE SET NULL;
+
 -- Manual retests are independent sessions; the verdict is stored separately from the original finding's disposition status.
 CREATE TABLE IF NOT EXISTS finding_retests (
     id BIGSERIAL PRIMARY KEY,

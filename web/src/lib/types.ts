@@ -509,6 +509,7 @@ export interface Finding {
   source_task_id?: string;
   inherited?: boolean;
   assets?: FindingAsset[];
+  duplicate_of?: string; // id of the primary finding this one was consolidated into
   ts: string;
 }
 
@@ -546,6 +547,35 @@ export interface FindingDeepenResponse {
   intent_id: string;
   state: IntentState;
   queued: boolean;
+}
+
+// FindingDuplicateSummary is the compact finding projection carried by a possible-duplicate review.
+export interface FindingDuplicateSummary {
+  id: string;
+  name: string;
+  vulnclass: string;
+  severity: Severity;
+  summary: string;
+  created_at: string;
+  status: FindingStatus;
+}
+
+// FindingDuplicateReview is a pending possible-duplicate pair queued for human review in the task Findings tab.
+export interface FindingDuplicateReview {
+  id: string;
+  task_id: string;
+  score: number; // 0..1 similarity
+  reason: string;
+  created_at: string;
+  primary: FindingDuplicateSummary; // the older finding, the consolidation target
+  duplicate: FindingDuplicateSummary; // the newer finding that may be consolidated
+}
+
+// Review outcome, not a finding status: "keep" returns no primary_finding_id.
+export interface FindingDuplicateResolveResult {
+  id: string;
+  status: "consolidated" | "kept_separate";
+  primary_finding_id?: string;
 }
 
 // FindingStats is the whole-table findings aggregate (stat cards + vulnerability type dropdown), computed server-side, unaffected by pagination.
@@ -1323,7 +1353,6 @@ export type TaskCredential = TaskCredentialInput & {
   created_at: string;
   updated_at: string;
 };
-
 
 export interface AssetInterceptRule {
   id: number;

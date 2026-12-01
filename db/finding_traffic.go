@@ -335,6 +335,9 @@ type RecordedFinding struct {
 	FindingID int64           `json:"finding_id,string"`
 	NodeID    int64           `json:"finding_node_id,string"`
 	Traffic   *FindingTraffic `json:"traffic"`
+	// DuplicateReview tells the agent that this finding was flagged as a
+	// possible duplicate and queued for human review.
+	DuplicateReview *DuplicateReviewNotice `json:"duplicate_review,omitempty"`
 }
 
 // ctx is passed in by the caller for this transaction (rather than taking
@@ -388,6 +391,11 @@ VALUES($1,'finding',$2,9,'confirmed',$3) RETURNING id`, in.ExplorationID, string
 VALUES(NULLIF($1,0),$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`, in.TaskID, out.NodeID, in.VulnClass, in.Name, in.Severity, in.Summary, in.Evidence, in.Worker, string(raw)).Scan(&out.FindingID); err != nil {
 		return nil, err
 	}
+	// Possible-duplicate detection runs after the findings INSERT under its own
+	// savepoint: a detection failure is logged and rolled back to that savepoint,
+	// so it can never abort the finding write (same rationale as the notification
+	// event below).
+	out.DuplicateReview = recordFindingDuplicateTx(ctx, tx, in, out.FindingID)
 	// Register a push event in the **same transaction**: committing guarantees
 	// "finding persisted" and "push task exists" are atomic — there is no window
 	// where the commit succeeded but the event was never enqueued and the
