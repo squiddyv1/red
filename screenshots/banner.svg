@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="320" viewBox="0 0 1280 320" role="img" aria-label="Red — LLM-driven autonomous penetration testing">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#191c19"/>
+      <stop offset="0.55" stop-color="#141614"/>
+      <stop offset="1" stop-color="#0f1110"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#b4433a" stop-opacity="0.28"/>
+      <stop offset="0.55" stop-color="#b4433a" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#b4433a" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rule" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#b4433a" stop-opacity="0.95"/>
+      <stop offset="1" stop-color="#b4433a" stop-opacity="0.15"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#f7f5f1" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+    <clipPath id="frame">
+      <rect x="0" y="0" width="1280" height="320" rx="0"/>
+    </clipPath>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1280" height="320" fill="url(#bg)"/>
+    <rect width="1280" height="320" fill="url(#grid)"/>
+    <ellipse cx="1075" cy="165" rx="430" ry="300" fill="url(#glow)"/>
+
+    <!-- faint concentric rings: the Red mark abstracted -->
+    <circle cx="1075" cy="165" r="185" fill="none" stroke="#b4433a" stroke-opacity="0.07" stroke-width="1"/>
+    <circle cx="1075" cy="165" r="128" fill="none" stroke="#b4433a" stroke-opacity="0.1" stroke-width="1"/>
+    <circle cx="1075" cy="165" r="72" fill="none" stroke="#b4433a" stroke-opacity="0.14" stroke-width="1"/>
+
+    <!-- graph-node motif -->
+    <g fill="none" stroke="#b4433a" stroke-opacity="0.34" stroke-width="1">
+      <path d="M 900 62 L 1008 128 L 1136 84"/>
+      <path d="M 1008 128 L 1078 218 L 1196 248"/>
+      <path d="M 1136 84 L 1222 148 L 1196 248"/>
+      <path d="M 1078 218 L 986 276"/>
+      <path d="M 1008 128 L 986 276"/>
+    </g>
+    <g fill="#141614" stroke="#b4433a" stroke-opacity="0.75" stroke-width="1.5">
+      <circle cx="900" cy="62" r="4.5"/>
+      <circle cx="1136" cy="84" r="4.5"/>
+      <circle cx="1222" cy="148" r="4.5"/>
+      <circle cx="1078" cy="218" r="4.5"/>
+      <circle cx="1196" cy="248" r="4.5"/>
+      <circle cx="986" cy="276" r="4.5"/>
+    </g>
+    <circle cx="1008" cy="128" r="14" fill="none" stroke="#b4433a" stroke-opacity="0.5" stroke-width="1.5"/>
+    <circle cx="1008" cy="128" r="6" fill="#b4433a"/>
+
+    <!-- brand mark (from web/public/logo.svg) -->
+    <g transform="translate(56 94) scale(1.375)">
+      <circle cx="32" cy="32" r="26" fill="none" stroke="#b4433a" stroke-width="7.5" stroke-linecap="round" stroke-dasharray="123.4 40.2" transform="rotate(-90 32 32)"/>
+      <circle cx="32" cy="32" r="9" fill="#b4433a"/>
+    </g>
+
+    <!-- wordmark -->
+    <g font-family="Inter, 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif">
+      <text x="168" y="111" fill="#b4433a" font-size="12.5" font-weight="600" letter-spacing="5.4">AI SECURITY AGENT</text>
+      <text x="164" y="192" fill="#f7f5f1" font-size="92" font-weight="700" letter-spacing="-3.5">Red</text>
+      <text x="168" y="228" fill="#b5aea3" font-size="22" font-weight="400" letter-spacing="0.1">LLM-driven autonomous penetration testing</text>
+    </g>
+
+    <!-- accent rule -->
+    <rect x="168" y="250" width="104" height="2" fill="url(#rule)"/>
+    <rect x="0" y="319" width="1280" height="1" fill="#b4433a" fill-opacity="0.18"/>
+  </g>
+</svg>
