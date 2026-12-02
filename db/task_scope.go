@@ -121,6 +121,52 @@ func (s *AssetStore) upsertTaskScope(ts TaskScope) error {
 	return err
 }
 
+// scopeRowQuerier is the single-row half of the executor addScope reads back
+// from: *sql.Tx when the caller owns a transaction, else *sql.DB.
+type scopeRowQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// readTaskScope returns the stored row for one scope entry, keyed by the same
+// columns as uq_task_scope_v2. addScope returns it so a caller sees the real id
+// (and stored source/reason/approval) whether the upsert inserted, promoted or
+// skipped the row. Net is compared through cidr so text that differs from the
+// column's canonical form still matches.
+func (s *AssetStore) readTaskScope(ts TaskScope) (TaskScope, error) {
+	var q scopeRowQuerier = s.db
+	if s.tx != nil {
+		q = s.tx
+	}
+	var netVal any
+	if ts.Net != "" {
+		netVal = ts.Net
+	}
+	var companyID int64
+	if ts.CompanyID != nil && *ts.CompanyID > 0 {
+		companyID = *ts.CompanyID
+	}
+	got := TaskScope{TaskID: ts.TaskID}
+	var cid int64
+	err := q.QueryRow(`
+SELECT id, kind, COALESCE(company_id,0), COALESCE(domain,''), COALESCE(net::text,''),
+       COALESCE(value,''), source, COALESCE(reason,''), COALESCE(approved_by_operator,false)
+FROM task_scope
+WHERE task_id=$1 AND kind=$2
+  AND COALESCE(domain,'')=$3
+  AND COALESCE(net::text,'')=COALESCE($4::cidr::text,'')
+  AND COALESCE(company_id,0)=$5
+  AND COALESCE(value,'')=$6`,
+		ts.TaskID, ts.Kind, ts.Domain, netVal, companyID, ts.Value).
+		Scan(&got.ID, &got.Kind, &cid, &got.Domain, &got.Net, &got.Value, &got.Source, &got.Reason, &got.ApprovedByOperator)
+	if err != nil {
+		return ts, err
+	}
+	if cid > 0 {
+		got.CompanyID = &cid
+	}
+	return got, nil
+}
+
 // AddAutoScope records the conservative task scope implied by ONE explicitly-inserted
 // asset item (source='auto'). MUST be called only from insertAssets' top-level loop —
 // never from a db-layer side effect (linkHostAssets), so derived assets do not blindly expand the scope.
@@ -251,6 +297,11 @@ func (s *AssetStore) addScope(taskID int64, kind, value, reason, source string, 
 	if err := s.upsertTaskScope(ts); err != nil {
 		return ts, err
 	}
+	stored, err := s.readTaskScope(ts)
+	if err != nil {
+		return ts, err
+	}
+	ts = stored
 	if approvedByOperator && ts.Kind == "company" && ts.CompanyID != nil {
 		// Freeze the inventory this approval covers. The sandbox proxy reads the
 		// snapshot, so a later agent write to company_scope cannot widen it.
