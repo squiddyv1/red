@@ -3,11 +3,12 @@ package db
 import "strconv"
 
 // RelatedIntentRuns returns this exploration's OTHER intent runs that are in one
-// of the given states and produced at least one Fact anchored to one of assetIDs,
-// newest first (id DESC), capped at limit. It answers "who already worked the
+// of the given states and either target one of assetIDs themselves (intent
+// anchors) or produced a Fact anchored to one of them, newest first (id DESC),
+// capped at limit. It answers "who already worked the
 // assets my Intent targets?" so a worker can read the earlier Run Artifacts
-// instead of re-probing them. Facts are matched through their exploration
-// anchors; intents with no Facts never match.
+// instead of re-probing them. Both intents and Facts are matched through their
+// exploration anchors, so a run whose Facts omitted asset_ids still counts.
 func (s *ExplorationStore) RelatedIntentRuns(excludeIntentID int64, assetIDs []int64, states []string, limit int) ([]*Node, error) {
 	if excludeIntentID <= 0 || len(assetIDs) == 0 || len(states) == 0 {
 		return nil, nil
@@ -30,6 +31,9 @@ func (s *ExplorationStore) RelatedIntentRuns(excludeIntentID int64, assetIDs []i
 WHERE exploration_id=$1 AND kind='intent' AND id<>$2
   AND state IN (`+stateMarks+`)
   AND id IN (
+    SELECT ia.node_id FROM exploration_anchors ia
+    WHERE ia.asset_id IN (`+assetMarks+`)
+    UNION
     SELECT i.id
     FROM exploration_nodes i
     JOIN exploration_edges e

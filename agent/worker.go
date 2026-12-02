@@ -341,7 +341,7 @@ func renderWorkerGraphOverview(data map[string]any, env dataEnvelope) string {
 	}
 	return env.intro() + "\n\n[Global exploration overview (read-only, helps you place your assigned intent in the bigger picture)]:\n" +
 		"Below is the task's current exploration overview. Two purposes: first, know what others have already found — don't repeat; second, let you relate this intent to the global picture while exploring it.\n" +
-		"Associate freely, but act only on your Intent; clues go into a Fact. Before any recon, check your lineage's Run Artifacts and the related Intent Runs listed here — read their files instead of re-probing." +
+		"Associate freely, but act only on your Intent; clues go into a Fact. Before any recon, check your lineage's Run Artifacts and the related Intent Runs listed in your system prompt — read their files instead of re-probing." +
 		sections
 }
 

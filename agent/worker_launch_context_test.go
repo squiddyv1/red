@@ -219,12 +219,14 @@ func TestWorkerLaunchContextRelatedRunsFilters(t *testing.T) {
 		t.Fatal("expected a related-runs block")
 	}
 	content, _ := launchFrameContent(t, out, "related_intent_runs")
-	for _, id := range []int64{doneID, blockedID, exhaustedID} {
+	// noFactID targets the shared asset itself (intent anchor), so it counts even
+	// without Facts.
+	for _, id := range []int64{doneID, blockedID, exhaustedID, noFactID} {
 		if !strings.Contains(content, fmt.Sprintf("- intent %d ", id)) {
 			t.Errorf("related run %d missing: %q", id, content)
 		}
 	}
-	for _, id := range []int64{intentID, runningID, otherAssetID, noFactID} {
+	for _, id := range []int64{intentID, runningID, otherAssetID} {
 		if strings.Contains(content, fmt.Sprintf("- intent %d ", id)) {
 			t.Errorf("excluded run %d listed: %q", id, content)
 		}
@@ -332,7 +334,7 @@ func TestWorkerPromptLaunchGuidance(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Associate freely, but act only on your Intent; clues go into a Fact.",
-		"Before any recon, check your lineage's Run Artifacts and the related Intent Runs listed here — read their files instead of re-probing.",
+		"Before any recon, check your lineage's Run Artifacts and the related Intent Runs listed in your system prompt — read their files instead of re-probing.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("overview missing %q", want)
