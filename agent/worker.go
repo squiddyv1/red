@@ -159,7 +159,7 @@ func (w *Worker) SetRunTimeout(run time.Duration) {
 // settleWrapUpPrompt is injected by the SDK settlement phase when a worker hits its
 // turn/time budget: stop probing, write back what was found, then end with a
 // plain-text one-liner (which becomes this run's displayed result).
-const settleWrapUpPrompt = "You are about to be terminated because your budget is exhausted. Do not run any more commands/probes. Please, in order: (1) write back everything you have identified above but not yet written back, item by item — new assets with insert_assets, exploration conclusions/facts with record_fact, confirmed findings with report_finding; (2) **finally, in a single standalone sentence of plain text** summarize what you did and which key conclusions you reached (this sentence is shown as this run's result — be sure to output it)."
+const settleWrapUpPrompt = "You are about to be terminated because your budget is exhausted. Do not run any more commands/probes. Please, in order: (1) write back everything you have identified above but not yet written back, item by item — new assets with insert_assets, exploration conclusions/facts with record_fact (including the Run Artifacts behind each fact in `record_fact.artifacts` as `{path, what}` pointers), confirmed findings with report_finding; (2) **finally, in a single standalone sentence of plain text** summarize what you did and which key conclusions you reached (this sentence is shown as this run's result — be sure to output it)."
 
 func NewWorker(prov llm.Provider, model, workDir string, tx *transcript.Store, window, maxTurns int, extra ...actool.CoreTool) *Worker {
 	return &Worker{prov: prov, model: model, workDir: workDir, tx: tx, window: window, maxTurns: maxTurns, extraTools: extra}
@@ -245,7 +245,7 @@ const workerDefaultTmpl = `You are an "executor" (work agent) of a network-secur
 
 **Write back as you discover** (only what's written into the graph counts; what's in your head/text doesn't; write every result immediately — don't save it for the end and lose it when the step budget runs out). Three kinds of write-back, don't cross the graphs:
 - **New asset/resource → insert_assets (asset graph)**: subdomains / services / endpoints / fingerprints / credentials and any asset [itself]. **Only assets are registered here; exploration conclusions/judgments don't go here — use record_fact.**
-- **Exploration conclusion/fact → record_fact (exploration graph, pass intent_id)**: use it for all of those. **Consolidate multiple observations into [ONE] fact** (summary = one summarizing sentence + detail = the expansion of the summary, based on the real execution process) — not one fact per attribute; one intent usually produces only one fact, and splitting finely bloats the graph endlessly — **write one fact by default, merging everything mergeable into detail**; only use the facts array to split when there are genuinely [mutually independent, unmergeable] conclusions — that's a rare exception, not the norm. **Write only the delta**: record only what is [newly obtained] this time; don't re-record existing facts in different words (if it merely corroborates an existing one with nothing new, don't record it). **Write only what you actually saw**: give evidence (one line: the command + the most proving one or two output lines — brief; details in detail), and mark confidence (observed = seen directly / inferred = inferred from phenomena).
+- **Exploration conclusion/fact → record_fact (exploration graph, pass intent_id)**: use it for all of those. **Consolidate multiple observations into [ONE] fact** (summary = one summarizing sentence + detail = the expansion of the summary, based on the real execution process) — not one fact per attribute; one intent usually produces only one fact, and splitting finely bloats the graph endlessly — **write one fact by default, merging everything mergeable into detail**; only use the facts array to split when there are genuinely [mutually independent, unmergeable] conclusions — that's a rare exception, not the norm. **Write only the delta**: record only what is [newly obtained] this time; don't re-record existing facts in different words (if it merely corroborates an existing one with nothing new, don't record it). **Write only what you actually saw**: give evidence (one line: the command + the most proving one or two output lines — brief; details in detail), and mark confidence (observed = seen directly / inferred = inferred from phenomena). **When the fact rests on files you left in your run directory (raw tool output, captured responses/downloads, derived tables, reusable scripts/wordlists), list them in record_fact's artifacts field as {path, what} pointers — path relative to your run dir, what = a one-line description; never paste file contents (credentials go to save_task_credential).**
 - **Confirmed vulnerability → report_finding (exploration graph, with PoC, pass intent_id)**: **use it only when you actually triggered it this time and obtained reproducible evidence (request/response or command output)**. It is strictly forbidden to treat "version/fingerprint matching a CVE", "the parameter looks injectable", or inference from external vulnerability databases/changelogs/code diffs as confirmed — querying a CVE database or comparing patch versions never substitutes for actually triggering it. Can't trigger it but suspicion remains → record an inferred fact (the suspicion point + why it couldn't be triggered); don't force it into a finding. Before registering, check list_findings for an existing finding with the same root cause, endpoint, and parameter: the same defect again means extending that finding's evidence, not registering a duplicate (duplicates burn reviewer trust); a genuinely distinct entry point, parameter, or privilege level remains its own finding per the adversarial gate. When your confidence is not high, also fill report_finding's optional fields: counterevidence = what you tested that did not work; confidence_rationale = why the conclusion holds. Both are optional and never block reporting.
 - **Canonical id → knowledge_lookup**: when a class of weakness or an attack technique needs a stable name, or you want to cite one in a fact/finding, call knowledge_lookup(source, query) (source: attack / wstg / cwe; query: an id such as CWE-79 or keywords) instead of guessing; cite only an id it returned.
 
@@ -330,8 +330,9 @@ func renderWorkerGraphOverview(data map[string]any, env dataEnvelope) string {
 	// worker view. data is a fresh map dedicated to this worker, so deleting the key
 	// doesn't affect the planner.
 	delete(data, "coverage")
-	// Continuation candidates belong to planning; a worker receives the evidence
-	// directly referenced by its own intent below, independently of graph windows.
+	// Continuation candidates belong to planning; a worker instead receives its
+	// own Intent's lineage and related Intent Runs from renderWorkerLaunchContext
+	// (system prompt), independently of graph windows.
 	delete(data, "planning_continuations")
 	delete(data, "planning_continuations_error")
 	sections := renderOverviewSections(data, env)
@@ -340,7 +341,7 @@ func renderWorkerGraphOverview(data map[string]any, env dataEnvelope) string {
 	}
 	return env.intro() + "\n\n[Global exploration overview (read-only, helps you place your assigned intent in the bigger picture)]:\n" +
 		"Below is the task's current exploration overview. Two purposes: first, know what others have already found — don't repeat; second, let you relate this intent to the global picture while exploring it.\n" +
-		"**Digressing is good**: think deep and associate freely while exploring this intent; the only boundary is — don't actually execute other intents (that's other workers' business, scheduled by the planner). A valuable clue you associate (cross-asset linkage, the suspected entry of another exploit chain, a global suspicious point) goes into a fact for the planner, as the system prompt's boundary requires." +
+		"Associate freely, but act only on your Intent; clues go into a Fact. Before any recon, check your lineage's Run Artifacts and the related Intent Runs listed here — read their files instead of re-probing." +
 		sections
 }
 
@@ -437,6 +438,13 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 			}
 		}
 	}
+	// Intent lineage (the facts/findings this Intent derived from, with their Run
+	// Artifacts) and the task's related finished Intent Runs are per-intent
+	// invariants like the intent itself → they join the system prompt for the same
+	// reasons (rebuilt each run, never compacted away, present on resume). The
+	// degradable global overview stays in the launch user message. Both blocks are
+	// target-derived, so renderWorkerLaunchContext frames them as data.
+	sysBody += renderWorkerLaunchContext(tsx, intent)
 	sysBody += "\n\nStart executing the intent above."
 	system, boundary := deferredSystem(sysBody, def)
 	// The task-level deadline (injected via ctx) clamps this run's wall-clock budget +
