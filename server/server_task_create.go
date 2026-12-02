@@ -1,18 +1,22 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 type createTaskReq struct {
@@ -142,7 +146,8 @@ func (s *Server) createTask(w http.ResponseWriter, r *http.Request) {
 	}
 	// Shared post-create flow (seed + seed intent + background goal decomposition + engine.Run), reusing the same launchTask as spawn_task.
 	// launchTask is async internally and never blocks the UI — goal decomposition visibly proceeds in the background.
-	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent)
+	// The operator wrote this goal, so launchTask may auto-approve its target in Task Scope.
+	s.launchTask(t, req.Description+" "+req.Goal, req.SeedFirstIntent != nil && *req.SeedFirstIntent, true, nil)
 	writeJSON(w, 201, taskDTO(t, s.resolvedTaskStatus(t)))
 }
 
@@ -280,7 +285,7 @@ func (s *Server) llmHost() string {
 	return ""
 }
 
-func (s *Server) seed(t *Task, text string) {
+func (s *Server) seed(t *Task, text string, callerEgress *sandbox.EgressPolicy) {
 	scheme, host, port, ok := parseTarget(text)
 	if !ok {
 		log.Printf("[seed] task %s: could not parse a target host/IP from %q; no site created (configure scope manually)", t.ID, text)
@@ -299,6 +304,10 @@ func (s *Server) seed(t *Task, text string) {
 	var rootID int64
 	if as := s.m.Assets(); as != nil {
 		taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+		// The operator's stated target needs no approval. An agent-written goal does
+		// not: it inherits only what the spawning run's live egress policy already
+		// permits; everything else is recorded coverage-only for Task Scope review.
+		s.recordGoalTargetScope(as, taskID, host, t.goalFromOperator, callerEgress)
 		if net.ParseIP(host) != nil {
 			rootID, _ = as.UpsertIP(db.UpsertIPReq{IP: host, TaskID: taskID})
 		} else if scheme == "https" || scheme == "http" {
@@ -321,6 +330,114 @@ func (s *Server) seed(t *Task, text string) {
 	// No Notify here: whether the first round fires is decided solely by engine.Run's HasActiveIntent (seed-intent tasks
 	// skip the first round). seed runs before Run; a Notify here would buffer into the channel and be consumed when plannerLoop
 	// starts, bypassing Run's gate → seed tasks would wrongly fire a first round.
+}
+
+// seedGoalScopeReason is the audit reason for the target's own approved row.
+const seedGoalScopeReason = "target named in the operator's task goal"
+
+// seedAgentGoalScopeReason is the audit reason for the target of an agent-spawned
+// goal, which only an operator can approve.
+const seedAgentGoalScopeReason = "target named in an agent-spawned task goal"
+
+// recordGoalTargetScope records the goal's stated target as task scope,
+// deterministically, at task creation. A literal IP becomes an ip row; a domain
+// becomes an exact subdomain row (suffix matching already covers its subdomains,
+// so the registrable root is not widened) plus an ip row for each resolved IPv4
+// address, so a lab host that only resolves to private addresses and a worker
+// hitting its IP directly both stay reachable.
+//
+// operatorGoal is true only when the operator wrote the goal. For an
+// agent-spawned goal, a row is operator-approved only if callerEgress (the
+// spawning run's live policy) already permits it — a domain by suffix, an IP by
+// CIDR; a nil policy permits nothing. Everything else is coverage-only.
+func (s *Server) recordGoalTargetScope(as *db.AssetStore, taskID int64, host string, operatorGoal bool, callerEgress *sandbox.EgressPolicy) {
+	if taskID <= 0 {
+		return
+	}
+	approve := func(value string) bool {
+		return operatorGoal || callerEgress.Permits(value)
+	}
+	reason := seedGoalScopeReason
+	if !operatorGoal {
+		reason = seedAgentGoalScopeReason
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		addr, ok := netip.AddrFromSlice(ip)
+		if !ok || !seedScopeAddrAllowed(addr) {
+			return
+		}
+		v := addr.Unmap().String()
+		s.addSeedScope(as, taskID, "ip", v, reason, approve(v))
+		return
+	}
+	s.addSeedScope(as, taskID, "subdomain", host, reason, approve(host))
+	s.recordResolvedGoalTargetScope(as, taskID, host, !operatorGoal, approve)
+}
+
+// recordResolvedGoalTargetScope resolves a domain target once at creation and
+// records each address. Resolution failure is not an error: the domain row
+// still authorizes the host. Loopback, link-local, metadata, unspecified and
+// IPv6 addresses are never recorded; RFC1918/CGNAT are, because the operator
+// named the host (or, for an agent goal, approve decides per address).
+func (s *Server) recordResolvedGoalTargetScope(as *db.AssetStore, taskID int64, host string, agentGoal bool, approve func(string) bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ips, err := s.lookupSeedIPs(ctx, host)
+	if err != nil {
+		log.Printf("[seed] task %d: could not resolve goal target %q: %v (domain scope only)", taskID, host, err)
+		return
+	}
+	reason := "resolved address of the goal target " + host
+	if agentGoal {
+		reason = "resolved address of the agent-spawned goal target " + host
+	}
+	for _, addr := range ips {
+		addr = addr.Unmap()
+		if !seedScopeAddrAllowed(addr) {
+			continue
+		}
+		v := addr.String()
+		s.addSeedScope(as, taskID, "ip", v, reason, approve(v))
+	}
+}
+
+func (s *Server) addSeedScope(as *db.AssetStore, taskID int64, kind, value, reason string, approved bool) {
+	var err error
+	if approved {
+		_, err = as.AddOperatorScope(taskID, kind, value, reason)
+	} else {
+		_, err = as.AddAgentScope(taskID, kind, value, reason, "agent")
+	}
+	if err != nil {
+		log.Printf("[seed] task %d: record %s scope %q: %v", taskID, kind, value, err)
+	}
+}
+
+func (s *Server) lookupSeedIPs(ctx context.Context, host string) ([]netip.Addr, error) {
+	if s != nil && s.seedLookupIP != nil {
+		return s.seedLookupIP(ctx, host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+var seedScopeDeniedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+}
+
+func seedScopeAddrAllowed(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.Is4() || addr.IsUnspecified() || addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+		return false
+	}
+	for _, pfx := range seedScopeDeniedPrefixes {
+		if pfx.Contains(addr) {
+			return false
+		}
+	}
+	return true
 }
 
 // seedFirstIntent writes ONE open intent (summary = description + goal) into the task's

@@ -10,6 +10,7 @@ import (
 
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 type goalSpec struct {
@@ -25,11 +26,18 @@ type goalSpec struct {
 //     then engine.Run once done — the engine starts only after the goal nodes are ready, avoiding a race where the planner runs before the goals exist.
 //
 // Asynchronous (goroutine) so the caller returns immediately; both paths behave the same: the task exists in seconds and goals decompose in the background.
-func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent bool) {
+//
+// operatorGoal records who wrote the goal: true for HTTP task creation by the
+// operator, false for orchestration spawn_task (and unknown/restored tasks).
+// callerEgress is the spawning run's live egress policy (spawn_task) or nil for
+// operator HTTP creation: an agent-spawned goal may only inherit scope rows the
+// caller already permits, while the operator's own goal needs no such check.
+func (s *Server) launchTask(t *Task, seedText string, seedFirstIntent, operatorGoal bool, callerEgress *sandbox.EgressPolicy) {
+	t.goalFromOperator = operatorGoal
 	if !s.engine.beginTaskOperation(t.ID) {
 		return
 	}
-	s.seed(t, seedText)
+	s.seed(t, seedText, callerEgress)
 	if seedFirstIntent {
 		s.seedFirstIntent(t)
 	}
@@ -425,7 +433,7 @@ func (s *Server) createGoals(ctx context.Context, t *Task, emit func(db.Activity
 	taskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	s.engine.BeginLLMCall(t.ID)
 	goalRuntime := s.agentsForTask(t).runtime
-	decomposed := agent.DecomposeGoalsWithProvider(ctx, goalRuntime, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit)
+	decomposed := agent.DecomposeGoalsWithProvider(ctx, goalRuntime, s.m.dir, t.Goal, t.Description, as, t.Store, taskID, goalRuntime.nonStreaming(), goalRuntime.maxTokens(), emit, t.goalFromOperator)
 	s.engine.EndLLMCall(t.ID)
 	for _, g := range decomposed {
 		if strings.TrimSpace(g.Text) != "" {

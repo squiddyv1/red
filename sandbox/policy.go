@@ -246,13 +246,14 @@ func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	return false
 }
 
-// Permits reports whether host is inside the approved scope without any DNS
-// lookup: a literal IP must be in an approved CIDR, anything else must match an
-// approved domain suffix. It answers "would this target still be denied now?",
-// which is what a run waiting on a Task Scope approval needs to know.
+// Permits reports whether host is already inside the policy's approved scope: a
+// literal IP must match an approved CIDR, a domain must match an approved
+// suffix. It deliberately does not resolve DNS. A nil policy permits nothing.
 func (p *EgressPolicy) Permits(host string) bool {
-	h := strings.TrimSpace(host)
-	h = strings.TrimPrefix(strings.TrimSuffix(h, "]"), "[")
+	if p == nil {
+		return false
+	}
+	h := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(host), "]"), "[")
 	if h == "" {
 		return false
 	}

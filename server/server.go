@@ -58,6 +58,8 @@ type Server struct {
 	// addresses).
 	allowLoopbackModels bool
 	modelLookupIP       func(ctx context.Context, host string) ([]netip.Addr, error)
+	// seedLookupIP is the test-only seam for seed's goal-target resolution.
+	seedLookupIP func(ctx context.Context, host string) ([]netip.Addr, error)
 
 	loginLimit     *loginLimiter  // per-IP attempt limit on POST /api/auth/login
 	pwdLimit       *loginLimiter  // attempt limit on POST /api/auth/change-password (IP + session token)
