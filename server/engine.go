@@ -651,6 +651,9 @@ type steerHooks struct {
 	// budget meters this intent's run (nil = no budget). Once exhausted, every tool
 	// but the write-back ones is refused with the wrap-up instruction.
 	budget *agent.IntentMeter
+	// repeat blocks the worker's first Repeat Probe of a recon command already run
+	// by another Intent Run in this Task; an identical re-issue passes.
+	repeat *repeatProbeGate
 }
 
 // Default number of reruns for idle turns (thinking only, neither body text nor tool
@@ -694,6 +697,11 @@ func (h steerHooks) PreToolUse(ctx context.Context, name string, input []byte) (
 	}
 	if h.budget != nil && agent.BudgetWrapupBlocks(name) && h.budget.Exhausted() {
 		return true, agent.WorkerBudgetWrapup, nil
+	}
+	if h.repeat != nil {
+		if block, msg := h.repeat.check(ctx, name, input); block {
+			return true, msg, nil
+		}
 	}
 	if h.inner != nil {
 		return h.inner.PreToolUse(ctx, name, input)
@@ -1297,6 +1305,18 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	workCtx, meter := e.budgetIntent(workCtx, t.ID)
 	// nudges deliberately sits outside the model_error rerun loop: the idle-turn rerun
 	// cap is a per-intent total, and one rerun round must not reset it back to zero.
+	var repeat *repeatProbeGate
+	if t.Store != nil {
+		dataDir := ""
+		if e.m != nil {
+			dataDir = e.m.dir
+		}
+		repeat = newRepeatProbeGate(&dbRepeatProbeStore{
+			store:   t.Store,
+			dataDir: dataDir,
+			taskID:  t.ID,
+		}, taskEmit)
+	}
 	hooks := steerHooks{
 		inner:  t.Guard.Hooks(),
 		drain:  func() (string, bool) { return e.drainSteer(iid) },
@@ -1304,6 +1324,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		limit:  e.emptyTurnNudgeLimit(),
 		label:  label,
 		budget: meter,
+		repeat: repeat,
 	}
 	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)
