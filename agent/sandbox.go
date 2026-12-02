@@ -56,6 +56,22 @@ type SandboxRunInfo struct {
 	TaskDir      string // panel path of the task workspace (data/tasks/<id>)
 	ScopeDomains []string
 	ScopeCIDRs   []string
+	// Scope, when set, returns the CURRENT egress scope and overrides the static
+	// fields above. It lets a run re-read the DB at the moment of use, so an
+	// operator approval or revocation reaches an already-running worker on its
+	// next command/WebFetch instead of only the next run. nil keeps the static
+	// snapshot (tests and callers with no DB).
+	Scope func() (domains, cidrs []string)
+}
+
+// CurrentScope returns the run's live egress scope when Scope is set, otherwise
+// the static snapshot. A failed live read must yield an empty/partial scope, and
+// callers still treat an empty scope as deny-all (never widen).
+func (i SandboxRunInfo) CurrentScope() (domains, cidrs []string) {
+	if i.Scope != nil {
+		return i.Scope()
+	}
+	return i.ScopeDomains, i.ScopeCIDRs
 }
 
 type sandboxCtxKey struct{}
@@ -81,7 +97,8 @@ func EgressPolicyForRun(ctx context.Context) *sandbox.EgressPolicy {
 	if !ok {
 		return nil
 	}
-	pol, err := sandbox.NewEgressPolicy(info.TaskID, info.ScopeDomains, info.ScopeCIDRs, nil)
+	domains, cidrs := info.CurrentScope()
+	pol, err := sandbox.NewEgressPolicy(info.TaskID, domains, cidrs, nil)
 	if err != nil {
 		// A malformed scope must deny everything rather than widen: an empty
 		// policy allows no destination at all.
@@ -130,13 +147,14 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		}
 		return sandbox.ExecResponse{}, err
 	}
+	domains, cidrs := info.CurrentScope()
 	req := sandbox.ExecRequest{
 		Argv:         argv,
 		Workdir:      containerWorkdir(info.TaskDir, workingDir),
 		TimeoutMS:    timeoutMS,
 		Env:          sandbox.FilterPanelEnv(env),
-		ScopeDomains: info.ScopeDomains,
-		ScopeCIDRs:   info.ScopeCIDRs,
+		ScopeDomains: domains,
+		ScopeCIDRs:   cidrs,
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	if err != nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
@@ -215,9 +233,17 @@ func formatSandboxExecResult(resp sandbox.ExecResponse, tc *actool.ToolContext) 
 // sandboxScopeDialContext wraps baseDial so every TCP connection made by panel
 // WebFetch in required mode validates and pins the target address through the
 // task's egress policy: non-scope IPs, IMDS, loopback, RFC1918 and IPv6 are
-// refused on every hop and redirect.
-func sandboxScopeDialContext(policy *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+// refused on every hop and redirect. policy is re-evaluated per dial so an
+// operator approval/revocation applies to an already-running run, not only to
+// new ones.
+func sandboxScopeDialContext(policy func() *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		pol := policy()
+		if pol == nil {
+			// Required mode with no policy must deny, never fall through to an
+			// unscoped dial.
+			return nil, fmt.Errorf("sandbox WebFetch blocked: no egress policy for this run")
+		}
 		host, portStr, err := net.SplitHostPort(addr)
 		if err != nil {
 			return nil, fmt.Errorf("sandbox WebFetch blocked invalid target %q: %w", addr, err)
@@ -226,7 +252,7 @@ func sandboxScopeDialContext(policy *sandbox.EgressPolicy, baseDial func(ctx con
 		if err != nil || port <= 0 || port > 65535 {
 			return nil, fmt.Errorf("sandbox WebFetch blocked invalid port %q", portStr)
 		}
-		pinnedIP, err := policy.ResolveAndCheck(ctx, host)
+		pinnedIP, err := pol.ResolveAndCheck(ctx, host)
 		if err != nil {
 			return nil, fmt.Errorf("sandbox WebFetch blocked: %w", err)
 		}

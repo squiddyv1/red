@@ -518,7 +518,16 @@ func (t *ToolSet) addTaskScope() actool.CoreTool {
 			}
 			_ = json.Unmarshal(in, &a)
 			run := applyBatch(a.Entries, a.scopeEntry, func(e scopeEntry) (map[string]any, error) {
-				ts, err := t.as.AddAgentScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
+				var ts db.TaskScope
+				var err error
+				if t.operatorScope {
+					// Scope copied from the operator's task goal is the operator's own
+					// authorization: record it approved so the target it names is reachable
+					// (egress and target gate) without a second manual approval.
+					ts, err = t.as.AddOperatorScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason)
+				} else {
+					ts, err = t.as.AddAgentScope(t.taskID, strings.TrimSpace(e.Kind), e.Value, a.Reason, "agent")
+				}
 				if err != nil {
 					return nil, err
 				}

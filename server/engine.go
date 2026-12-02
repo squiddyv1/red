@@ -228,7 +228,17 @@ func (e *Engine) withTaskSandbox(ctx context.Context, taskID string) context.Con
 	if e.m != nil {
 		pg = e.m.pg
 	}
-	return agent.WithSandboxRunInfo(ctx, taskSandboxRunInfo(pg, e.sandboxDataDir, taskID))
+	info := taskSandboxRunInfo(pg, e.sandboxDataDir, taskID)
+	// Re-read the allowlist from the DB at every use so an operator approval or
+	// revocation reaches an already-running worker (ExecInSandbox/WebFetch) on
+	// its next command, not only on the next run. taskSandboxRunInfo already
+	// fails closed: a DB error or an unparseable task id yields an empty/partial
+	// allowlist, which denies rather than widens.
+	info.Scope = func() ([]string, []string) {
+		fresh := taskSandboxRunInfo(pg, e.sandboxDataDir, taskID)
+		return fresh.ScopeDomains, fresh.ScopeCIDRs
+	}
+	return agent.WithSandboxRunInfo(ctx, info)
 }
 
 // killLocalTask terminates the task's local process tree from /proc, so a
