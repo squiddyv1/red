@@ -84,8 +84,12 @@ A local `go build` or `dev.sh` has no runner and starts with the sandbox off;
 
 Only `task_scope` rows with `approved_by_operator=true` grant egress: Task Scope
 entries added by the operator, operator-selected companies at task creation,
-scope the goals decomposer copies from the operator's task goal, and operator
-retargets. Planner/worker `add_task_scope` rows and auto-discovered
+scope the goals decomposer copies from an operator-created task's goal, and
+operator retargets. The goal's own target is auto-approved only for tasks the
+operator creates over HTTP; a task an agent spawns (`spawn_task`) inherits
+approval only for targets already in the spawning task's approved scope, and its
+remaining goal target is coverage-only until an operator approves it.
+Planner/worker `add_task_scope` rows and auto-discovered
 (`insert_assets`) rows are coverage-only. An approved company scope expands to
 that company's registered scope and attributed assets. An operator `allow` rule
 in the task's intercept rules also grants its domain or network. A task with no

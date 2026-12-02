@@ -40,10 +40,16 @@ type Task struct {
 	PinnedAt     int64  `json:"pinned_at,omitempty"`
 	Description  string `json:"description"`
 	Goal         string `json:"goal"`
-	CreatedAt    int64  `json:"created_at"`
-	CompletedAt  int64  `json:"completed_at,omitempty"` // unix seconds when a terminal state was reached; 0 = not finished
-	Paused       bool   `json:"paused"`
-	Queued       bool   `json:"queued"` // parked by the concurrency cap, waiting for a free slot to auto-start; true = not started yet
+	// goalFromOperator records who authored the goal: true only for HTTP task
+	// creation by the operator; false for an orchestration spawn_task goal and for
+	// every restored task (the zero value). Only an operator goal may have its
+	// target auto-approved in Task Scope; an agent goal is coverage-only unless
+	// the spawning run's live egress policy already permits the target.
+	goalFromOperator bool
+	CreatedAt        int64 `json:"created_at"`
+	CompletedAt      int64 `json:"completed_at,omitempty"` // unix seconds when a terminal state was reached; 0 = not finished
+	Paused           bool  `json:"paused"`
+	Queued           bool  `json:"queued"` // parked by the concurrency cap, waiting for a free slot to auto-start; true = not started yet
 	// QueuedAt is an internal Unix-nanosecond ordering key. It is deliberately
 	// finer than CreatedAt so several tasks enqueued in the same second retain
 	// their real FIFO order.

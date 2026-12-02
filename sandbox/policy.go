@@ -214,6 +214,23 @@ func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	return false
 }
 
+// Permits reports whether host is already inside the policy's approved scope: a
+// literal IP must match an approved CIDR, a domain must match an approved
+// suffix. It deliberately does not resolve DNS. A nil policy permits nothing.
+func (p *EgressPolicy) Permits(host string) bool {
+	if p == nil {
+		return false
+	}
+	h := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(host), "]"), "[")
+	if h == "" {
+		return false
+	}
+	if addr, err := netip.ParseAddr(h); err == nil {
+		return p.ipInScopeCIDR(addr)
+	}
+	return p.domainAllowed(h)
+}
+
 // isDefaultDeniedAddr reports whether addr is private, loopback, link-local,
 // metadata or IPv6. Every IPv6 address is denied unless it is explicitly in the
 // approved CIDRs.

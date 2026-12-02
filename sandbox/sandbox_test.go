@@ -773,3 +773,29 @@ func TestEnsureTaskRejectsUnsafePanelTasksRoot(t *testing.T) {
 		t.Fatal("ensureTask accepted an unsafe panel tasks root")
 	}
 }
+
+// Permits checks only the approved scope, without resolving DNS: a domain must
+// match a suffix and an IP must be inside an approved CIDR. A nil policy permits
+// nothing, so callers fail closed.
+func TestEgressPolicyPermitsMatchesApprovedScopeOnly(t *testing.T) {
+	policy, err := NewEgressPolicy("1", []string{"dvwa.lab"}, []string{"10.20.30.40"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for value, want := range map[string]bool{
+		"dvwa.lab":     true,
+		"app.dvwa.lab": true,
+		"other.lab":    false,
+		"10.20.30.40":  true,
+		"10.20.30.41":  false,
+		"":             false,
+	} {
+		if got := policy.Permits(value); got != want {
+			t.Fatalf("Permits(%q) = %v, want %v", value, got, want)
+		}
+	}
+	var absent *EgressPolicy
+	if absent.Permits("dvwa.lab") {
+		t.Fatal("a nil policy must permit nothing")
+	}
+}

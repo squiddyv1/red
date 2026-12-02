@@ -64,8 +64,17 @@ Other rules:
 - Only register scope **explicitly written in the goal/description**; never invent or infer unmentioned domains/IPs.
 - In reason, briefly state which sentence the entry is based on, for auditing.
 - If the goal/description contains no explicit asset scope, do **not** call add_task_scope.
-Scope copied from the operator's goal is recorded as operator-approved (it is the operator's own authorization, not an agent widening).
 Register the scope via add_task_scope first (if any), then call set_goals to submit the goals.`
+
+// goalsScopeApprovalOperator / goalsScopeApprovalAgent tell the decomposer how
+// its add_task_scope rows will be recorded. Only an operator-authored goal may
+// have its target approved by code; an agent-spawned goal stays coverage-only.
+const (
+	goalsScopeApprovalOperator = `
+Scope copied from the operator's goal is recorded as operator-approved (it is the operator's own authorization, not an agent widening).`
+	goalsScopeApprovalAgent = `
+This goal was written by an agent, not the operator: scope registered here is coverage-only and needs an operator approval in Task Scope before it grants egress.`
+)
 
 // GoalSpec is one decomposed objective.
 type GoalSpec struct {
@@ -101,14 +110,19 @@ func DecomposeGoals(ctx context.Context, prov llm.Provider, dataDir, goalText, d
 	if prov == nil {
 		return nil
 	}
-	return DecomposeGoalsWithProvider(ctx, prov, dataDir, goalText, desc, as, ts, taskID, false, 0, emit)
+	return DecomposeGoalsWithProvider(ctx, prov, dataDir, goalText, desc, as, ts, taskID, false, 0, emit, true)
 }
 
 // DecomposeGoalsWithProvider is the task-runtime variant used when a task has an
 // ordered provider chain. It preserves the same tools and write behavior while
 // letting the caller own provider selection/failover. maxTokens is the profile's
 // per-reply output cap (0 = send none).
-func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity)) []GoalSpec {
+//
+// operatorScope says whether the goal text was authored by the operator (HTTP
+// task creation) or by an agent (orchestration spawn_task). Only an operator goal
+// may have the scope the decomposer copies out of it recorded operator-approved;
+// an agent goal's add_task_scope rows stay coverage-only.
+func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir, goalText, desc string, as *db.AssetStore, ts *db.ExplorationStore, taskID int64, nonStreaming bool, maxTokens int, emit func(db.Activity), operatorScope bool) []GoalSpec {
 	if prov == nil {
 		return nil
 	}
@@ -127,7 +141,7 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	// worker="goals" tags the goal nodes' provenance; ts/taskID let set_goals link
 	// each goal under the task root. This is the catalog's real set_goals tool, so a
 	// web-edited description/schema on it applies here too.
-	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: "goals", operatorScope: true}
+	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: "goals", operatorScope: operatorScope}
 	// Description rides in the user message (same channel as the goal), NOT via the
 	// {{.EngagementDescription}} template var — else a prompt that references the var
 	// would inject the description twice. System prompt stays pure static instructions.
@@ -142,6 +156,11 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	if as != nil && taskID > 0 {
 		tools = append(tools, tsx.addTaskScope())
 		sys += goalsScopeTail
+		if operatorScope {
+			sys += goalsScopeApprovalOperator
+		} else {
+			sys += goalsScopeApprovalAgent
+		}
 	}
 	userMsg := "Task goal:\n" + goalText
 	if d := strings.TrimSpace(desc); d != "" {
