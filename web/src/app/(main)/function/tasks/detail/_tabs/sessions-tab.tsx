@@ -397,9 +397,7 @@ function SessionItem({
             Source #{s.source_task_id}
           </Badge>
         )}
-        <span
-          className={cn("min-w-0 flex-1", deleted && "text-muted-foreground line-through")}
-        >
+        <span className={cn("min-w-0 flex-1", deleted && "text-muted-foreground line-through")}>
           <span className="block truncate text-sm font-medium">{displayTitle}</span>
           {pausedReason && (
             <span className="block truncate text-[10px] text-muted-foreground" title={pausedReason}>
@@ -1160,7 +1158,10 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
   // For each worker session (intent), derive the display title from the intent
   // payload summary. Also store the full TaskNode for the hover-JSON tooltip.
   const sessionMeta = React.useMemo(() => {
-    const map = new Map<string, { title: string; json: unknown; deleted: boolean; deleteReason: string; pauseReason: string }>();
+    const map = new Map<
+      string,
+      { title: string; json: unknown; deleted: boolean; deleteReason: string; pauseReason: string }
+    >();
     for (const node of allIntents) {
       let title = `Intent ${node.id}`;
       let parsedPayload: unknown = node.payload;
