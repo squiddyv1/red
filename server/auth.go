@@ -181,6 +181,32 @@ type sessionClaims struct {
 	jwt.RegisteredClaims
 }
 
+// jwtSubject returns the subject of tokenStr when it is a valid, non-expired
+// HS256 token, and "" otherwise. Unlike verifyJWT it does not consult the
+// password version: it only names the human a decision is recorded for.
+func jwtSubject(tokenStr string, key []byte) string {
+	if tokenStr == "" {
+		return ""
+	}
+	var claims jwt.RegisteredClaims
+	t, err := jwt.ParseWithClaims(tokenStr, &claims, func(t *jwt.Token) (any, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, fmt.Errorf("unexpected signing method")
+		}
+		return key, nil
+	})
+	if err != nil || !t.Valid {
+		return ""
+	}
+	return claims.Subject
+}
+
+// approver is who a human decision is recorded for: the subject of the
+// request's session token.
+func (s *Server) approver(r *http.Request) string {
+	return jwtSubject(extractToken(r), s.jwtKey)
+}
+
 // signJWT issues a 7-day HS256 token for user Red at password version 0.
 func signJWT(key []byte) (string, error) {
 	return signJWTVersion(key, 0)
@@ -315,13 +341,13 @@ func isLoopbackHost(host string) bool {
 }
 
 // requireAuth wraps h with JWT validation.
-// /api/auth/* and /api/health are exempt. The session is only ever the bearer
-// token (extractToken), so a foreign page cannot act with the operator's cookie
-// that the browser attaches on its own.
+// /api/auth/*, /api/health and /api/ready are exempt. The session is only ever
+// the bearer token (extractToken), so a foreign page cannot act with the
+// operator's cookie that the browser attaches on its own.
 func (s *Server) requireAuth(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" {
+		if strings.HasPrefix(p, "/api/auth/") || p == "/api/health" || p == "/api/ready" {
 			h.ServeHTTP(w, r)
 			return
 		}

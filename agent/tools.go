@@ -15,6 +15,7 @@ import (
 // ToolSet exposes the PG-backed dual graph (asset + exploration) to an LLM agent.
 // One ToolSet is created per planner/worker run; per-run signals live here.
 type ToolSet struct {
+	planningOutcome planningOutcome
 	findingRecorder FindingRecorder
 	as              *db.AssetStore   // asset store (optional; nil = asset tools not available)
 	cs              *db.CompanyStore // company store (optional)
@@ -31,9 +32,15 @@ type ToolSet struct {
 	// touches get anchored to it as lineage/provenance (NOT visibility — the asset
 	// graph is global and shared). Worker = its claimed intent; planner = begin root.
 	ownerNode int64
-	GoalMet   bool
-	Reason    string
-	writes    WriteCounts
+	// workBase is the data directory the run directories live in. The ingesters
+	// open their input file through the run's working directory below it, so a
+	// path outside it (a symlink or hard link included) is refused. Empty = the
+	// worker ingester refuses every path; the scanner ingester falls back to the
+	// working directory alone.
+	workBase string
+	GoalMet  bool
+	Reason   string
+	writes   WriteCounts
 	// killWork, if set, terminates a running work by intent id (engine callback,
 	// wired by the planner). nil = the kill_work tool reports unavailable.
 	killWork func(intentID int64) error
@@ -65,13 +72,14 @@ type ToolSet struct {
 	// agent; nil for the goals decomposer (round-0 has no running planner to inform)
 	// and workers → those fall back to the bare notify.
 	notifyGoal func(texts []string)
-	// notifyHint, if set, wakes the planner AND records ONE "human added N strategic
+	// notifyHint, if set, wakes the planner AND records ONE "<origin> added N strategic
 	// hints: …" trigger for a whole add_hint call (batch-aware — one call, one
 	// trigger) so the next round is told the round was fired by a new hint and spells
 	// the hint out, instead of the planner having to spot it folded into the graph
-	// overview. Wired for the main agent + cross-task orchestration; nil elsewhere →
+	// overview. origin is the ToolSet's worker (human, orchestrator, or an agent name).
+	// Wired for the main agent + cross-task orchestration; nil elsewhere →
 	// falls back to the bare notify.
-	notifyHint func(texts []string)
+	notifyHint func(origin string, texts []string)
 }
 
 // SetNotifyGoal wires the goal-add trigger callback (see ToolSet.notifyGoal). Set only
@@ -81,7 +89,7 @@ func (t *ToolSet) SetNotifyGoal(fn func([]string)) { t.notifyGoal = fn }
 // SetNotifyHint wires the hint-add trigger callback (see ToolSet.notifyHint). Set by
 // the main-agent chat and cross-task orchestration, so a runtime-added hint fires a
 // planner round announced by name instead of a bare wake.
-func (t *ToolSet) SetNotifyHint(fn func([]string)) { t.notifyHint = fn }
+func (t *ToolSet) SetNotifyHint(fn func(string, []string)) { t.notifyHint = fn }
 
 // SetResumeTask wires the task-revive callback (see ToolSet.resumeTask). Set only by
 // the main-agent chat, so runtime-added goals can pull a finished task back to running.
@@ -98,7 +106,9 @@ func (t *ToolSet) SetNotifyFinding(fn func(int64, string)) { t.notifyFinding = f
 // enrich). Kept as an interface here to avoid coupling agent → enrich.
 type EnrichTrigger interface {
 	ResolveDomain(id int64, host string)
-	ProbeSite(id int64, url string)
+	// ProbeSite takes the context of the call that asks for the probe: the
+	// probe connects under that call's target scope (see package enrich).
+	ProbeSite(ctx context.Context, id int64, url string)
 }
 
 // WriteCounts breaks down what a worker persisted this run, by node kind, so the
@@ -147,7 +157,7 @@ func (t *ToolSet) CoverageDisabled() bool { return t.coverageDisabled }
 // (the filter basis for asset queries), not merely a coverage denominator, so the
 // agents that own scope definition keep it either way — in lockstep with
 // insertAssets' auto-scope hook, which also runs regardless of the switch.
-var coverageOnlyTools = map[string]bool{"list_untested_assets": true}
+var coverageOnlyTools = map[string]bool{"list_untested_assets": true, "record_coverage": true}
 
 // DropCoverageTools returns tools with the coverage-only ones removed when this
 // task has the feature disabled; otherwise it returns tools unchanged.
@@ -185,6 +195,10 @@ func (t *ToolSet) SetEnrich(e EnrichTrigger) { t.enrich = e }
 // intent node; planner/main: the begin root). Assets created/referenced while
 // ownerNode is set are anchored to it as lineage (not visibility).
 func (t *ToolSet) SetOwnerNode(id int64) { t.ownerNode = id }
+
+// SetWorkBase records the data directory the run directories live in, so the
+// ingesters can confine the file they open to the run's working directory.
+func (t *ToolSet) SetWorkBase(base string) { t.workBase = base }
 
 // anchorOwner records a lineage edge from this run's owner node to an asset
 // (no-op if unset). Provenance only — the asset graph is global and shared, so
@@ -300,10 +314,10 @@ func jsonResult(v any) (actool.Result, error) {
 // PlannerTools is the read + intent-generation + goal-judgement tool set.
 func (t *ToolSet) PlannerTools() []actool.CoreTool {
 	return []actool.CoreTool{
-		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(),
+		t.graphOverview(), t.listFindings(), t.listFacts(), t.nodeDetail(), t.knowledgeLookup(),
 		// cold-digest §6.1: restore folded cold nodes (digest body → members → detail).
 		t.expandDigest(),
-		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.proveGoal(), t.goalMet(),
+		t.getWorkerOutput(), t.getWorkerTrace(), t.searchAllWorkerTraces(), t.listGoals(), t.addIntent(), t.reportPlanningWait(), t.listPlanningContinuations(), t.proveGoal(), t.goalMet(),
 		t.killWorkTool(), t.steerWorkTool(),
 		// report_finding: if the planner itself has confirmed a finding during
 		// situational assessment, it can register it directly (same tool as the worker's).

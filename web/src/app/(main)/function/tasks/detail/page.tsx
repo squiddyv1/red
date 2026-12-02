@@ -36,6 +36,7 @@ import { SidebarTrigger } from "@/components/ui/sidebar";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
 import type { LLMProfile, Task } from "@/lib/types";
 
@@ -75,6 +76,7 @@ function taskProfileIDs(task: Task): string[] {
 function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: LLMProfile[]; onUpdated: () => void }) {
   const [open, setOpen] = React.useState(false);
   const [profileIDs, setProfileIDs] = React.useState<string[]>(() => taskProfileIDs(task));
+  const [llmRotate, setLLMRotate] = React.useState(task.llm_rotate ?? false);
   const [activeProfileID, setActiveProfileID] = React.useState(
     task.active_llm_profile_id ? String(task.active_llm_profile_id) : (taskProfileIDs(task)[0] ?? ""),
   );
@@ -95,13 +97,16 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
   const activeProfile = profiles.find((profile) => profile.id === activeID);
   const currentLabel = exhausted
     ? "Configuration chain exhausted"
-    : (activeProfile?.name ?? (activeID ? `Config #${activeID}` : "Follow default config"));
+    : task.llm_rotate
+      ? `Worker rotation (${chain.length})`
+      : (activeProfile?.name ?? (activeID ? `Config #${activeID}` : "Follow default config"));
   const activeIndex = chain.indexOf(activeID);
   const backupCount = activeIndex >= 0 ? Math.max(0, chain.length - activeIndex - 1) : 0;
   const currentTitle = [currentLabel, activeProfile?.model, backupCount > 0 ? `${backupCount} backups` : ""]
     .filter(Boolean)
     .join(" · ");
-  let editorDescription = "Changes to the order or the current config take effect from the next LLM call.";
+  let editorDescription =
+    "Rotation changes apply to new worker intents. Profile changes apply to subsequent LLM calls; in-flight calls keep their provider. Saving resets exhausted profiles.";
   if (terminal) editorDescription = "The task has ended; changes only affect subsequent main agent conversations.";
   let saveLabel = "Save";
   if (exhausted) saveLabel = "Save and reset";
@@ -109,6 +114,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
 
   const syncDraft = React.useCallback(() => {
     const next = taskProfileIDs(task);
+    setLLMRotate(task.llm_rotate ?? false);
     setProfileIDs(next);
     setActiveProfileID(task.active_llm_profile_id ? String(task.active_llm_profile_id) : (next[0] ?? ""));
   }, [task]);
@@ -130,6 +136,7 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         task.id,
         profileIDs.map(Number),
         activeProfileID ? Number(activeProfileID) : undefined,
+        llmRotate,
       );
       if (result.switch_event) {
         toast.info(result.switch_event.summary, { id: `task-${task.id}-llm-${result.switch_event.seq}` });
@@ -161,12 +168,14 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         >
           <BrainIcon data-icon="inline-start" />
           <span className="max-w-36 truncate">{currentLabel}</span>
-          {backupCount > 0 && <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>}
+          {!task.llm_rotate && backupCount > 0 && (
+            <span className="hidden text-muted-foreground xl:inline">+{backupCount}</span>
+          )}
         </Button>
       </PopoverTrigger>
       <PopoverContent ref={popoverContentRef} align="start" className="w-[min(28rem,calc(100vw-2rem))] gap-4 p-4">
         <PopoverHeader>
-          <PopoverTitle>Task LLM config chain</PopoverTitle>
+          <PopoverTitle>Task LLM config chain{task.llm_rotate ? " · Worker rotation on" : ""}</PopoverTitle>
           <PopoverDescription>{editorDescription}</PopoverDescription>
         </PopoverHeader>
 
@@ -184,6 +193,8 @@ function TaskLLMControl({ task, profiles, onUpdated }: { task: Task; profiles: L
         <TaskLLMProfileChain
           profiles={profiles}
           value={profileIDs}
+          rotate={llmRotate}
+          onRotateChange={setLLMRotate}
           onValueChange={handleProfileIDsChange}
           activeProfileId={activeProfileID}
           onActiveProfileChange={setActiveProfileID}
@@ -213,10 +224,15 @@ function TaskDetailInner() {
   const [task, setTask] = React.useState<Task | null>(null);
   const [paused, setPaused] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
-  const [tab, setTab] = React.useState("sessions");
+  const [tab, setTab] = useQueryState(
+    "tab",
+    "sessions",
+    TABS.map((t) => t.value),
+  );
   const [interceptPendingCount, setInterceptPendingCount] = React.useState(0);
   const [profiles, setProfiles] = React.useState<LLMProfile[]>([]);
   const [archiving, setArchiving] = React.useState(false);
+  const [resumingPlanning, setResumingPlanning] = React.useState(false);
 
   React.useEffect(() => {
     api
@@ -291,6 +307,22 @@ function TaskDetailInner() {
     }
   }
 
+  // resume_planning clears the planner recovery state of a running task; the
+  // server turns it into the full resume for a paused one.
+  async function resumePlanning() {
+    setResumingPlanning(true);
+    try {
+      await api.controlTask(id, "resume_planning");
+      setPaused(false);
+      toast.success("Exploration resumed");
+      load();
+    } catch (e) {
+      toast.error("Operation failed: " + (e as Error).message);
+    } finally {
+      setResumingPlanning(false);
+    }
+  }
+
   async function archiveTask() {
     if (!task || archiving) return;
     setArchiving(true);
@@ -333,6 +365,11 @@ function TaskDetailInner() {
     archiveDisabledReason = `The task is directly inherited by unarchived task #${task.archive_blocked_by_task_id}; archive the dependent task first`;
   }
   const engineMode = paused ? "paused" : (task.engine_mode ?? "idle");
+  // Planner recovery states worth an operator's eye; a terminal task no longer plans.
+  const planning =
+    !terminal && task.planning && ["stalled", "retrying", "needs_attention"].includes(task.planning.state)
+      ? task.planning
+      : null;
   let controlVariant: "default" | "secondary" | "outline" = "outline";
   let controlIcon = <PauseIcon data-icon="inline-start" />;
   let controlLabel = "Pause";
@@ -383,6 +420,34 @@ function TaskDetailInner() {
               <>
                 <TaskLLMControl task={task} profiles={profiles} onUpdated={load} />
                 <StatusBadge domain={terminal ? "task" : "engine"} value={terminal ? task.status : engineMode} dot />
+                {planning && (
+                  <>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <span className="inline-flex">
+                          <StatusBadge domain="planning" value={planning.state} dot />
+                        </span>
+                      </TooltipTrigger>
+                      <TooltipContent className="max-w-sm break-words">{planning.reason}</TooltipContent>
+                    </Tooltip>
+                    {/* A paused task has the normal resume in the control button. */}
+                    {!paused && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void resumePlanning()}
+                        disabled={resumingPlanning}
+                      >
+                        {resumingPlanning ? (
+                          <Spinner data-icon="inline-start" />
+                        ) : (
+                          <PlayIcon data-icon="inline-start" />
+                        )}
+                        Resume planning
+                      </Button>
+                    )}
+                  </>
+                )}
                 {canArchive ? (
                   <AlertDialog>
                     <AlertDialogTrigger asChild>{archiveTrigger}</AlertDialogTrigger>

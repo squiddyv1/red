@@ -3,9 +3,12 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,10 +20,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
 	"github.com/Autumn-27/artex/notify"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/permission"
 	actool "github.com/Autumn-27/norma/tool"
 )
@@ -205,11 +210,11 @@ func (s *Server) pgTestCustomTool(w http.ResponseWriter, r *http.Request) {
 	var res actool.Result
 	switch req.Kind {
 	case "command":
-		res, _ = s.runCommandTool(ctx, req.Exec, params, tc)
+		res, _ = s.runCommandTool(ctx, "test", req.Exec, params, tc)
 	case "script":
 		res, _ = s.runScriptTool(ctx, "test", req.Exec, params, tc)
 	case "http":
-		res, _ = s.runHTTPTool(ctx, req.Exec, params, tc)
+		res, _ = s.runHTTPTool(ctx, "test", req.Exec, params, tc)
 	case "shell":
 		writeErr(w, 400, "shell-kind tools are bash environment declarations with no executable content")
 		return
@@ -459,11 +464,11 @@ func (s *Server) buildCustomTool(t *db.Tool) actool.CoreTool {
 		}
 		switch kind {
 		case "command":
-			return s.runCommandTool(ctx, execRaw, params, tc)
+			return s.runCommandTool(ctx, key, execRaw, params, tc)
 		case "script":
 			return s.runScriptTool(ctx, key, execRaw, params, tc)
 		case "http":
-			return s.runHTTPTool(ctx, execRaw, params, tc)
+			return s.runHTTPTool(ctx, key, execRaw, params, tc)
 		default:
 			return actool.Errorf("unknown custom tool kind: " + kind), nil
 		}
@@ -512,20 +517,49 @@ func ensureSchema(raw json.RawMessage) map[string]any {
 
 // ---------- command: render the command → reuse the Bash low-level run ----------
 
-func (s *Server) runCommandTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s *Server) runCommandTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec commandExec
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Command) == "" {
 		return actool.Errorf("command is empty"), nil
 	}
 	cmd := renderTemplate(spec.Command, params, shellQuote)
+	// The hook saw the parameters, not the command they render: the target gate
+	// reads the rendered command here, also without the quoting of the parameters.
+	if res := intercept.GateRenderedCommand(ctx, key, cmd, renderTemplate(spec.Command, params, identity)); res.Code != "" {
+		return actool.Errorf(guard.TargetBlockMessage(res)), nil
+	}
 	// Reuse the low-level run Bash also uses (via the Bash CoreTool.Call): it
 	// automatically inherits the safety floor/timeout/proxy env/output overflow. The tool is a peer of Bash sharing that low level, not routed through the Bash tool for the model to call.
 	bashIn, _ := json.Marshal(map[string]any{"command": cmd})
+	timeoutMS := 120000
 	if spec.TimeoutMs > 0 {
+		timeoutMS = spec.TimeoutMs
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, timeoutOr(spec.TimeoutMs, 120000))
 		defer cancel()
+	}
+	// In sandbox mode the command runs in the task's worker container, with the
+	// runner enforcing the timeout and the approved egress scope.
+	if agent.SandboxRequired() {
+		workDir := ""
+		var env []string
+		if tc != nil {
+			workDir = tc.WorkingDir
+			env = tc.Env
+		}
+		sresp, serr := agent.ExecInSandbox(ctx, []string{"bash", "-c", cmd}, workDir, timeoutMS, env)
+		if serr != nil {
+			return actool.Errorf(fmt.Sprintf("sandbox command tool failed (ARTEX_SANDBOX=required, no local fallback): %v", serr)), nil
+		}
+		out := sresp.Stdout
+		if sresp.Stderr != "" {
+			out += "\n" + sresp.Stderr
+		}
+		if sresp.ExitCode != 0 || sresp.TimedOut {
+			return actool.Errorf(fmt.Sprintf("%s\n\n[exit code %d]", actool.Capture(tc, out), sresp.ExitCode)), nil
+		}
+		return actool.Text(actool.Capture(tc, out)), nil
 	}
 	return actool.NewBash().Call(ctx, bashIn, tc)
 }
@@ -537,6 +571,13 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 	_ = json.Unmarshal(execRaw, &spec)
 	if strings.TrimSpace(spec.Code) == "" {
 		return actool.Errorf("script code is empty"), nil
+	}
+	// The script's code can name a target (a URL or an IP literal in it); the hook
+	// read only the call's parameters. The target gate reads the script here, as
+	// the command tool's rendered command is read, and refuses a target the task
+	// has not approved before any of the script runs.
+	if res := intercept.GateRenderedCommand(ctx, key, spec.Code); res.Code != "" {
+		return actool.Errorf(guard.TargetBlockMessage(res)), nil
 	}
 	interp := s.pythonInterpreter()
 	if interp == "" {
@@ -550,18 +591,45 @@ func (s *Server) runScriptTool(ctx context.Context, key string, execRaw json.Raw
 		}
 		sessionEnv = tc.Env
 	}
-	body, err := execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000))
+	pj, err := json.Marshal(params)
+	if err != nil {
+		return actool.Errorf("encode parameters: " + err.Error()), nil
+	}
+	body, err := func() (string, error) {
+		if agent.SandboxRequired() {
+			// Large scripts and parameter blobs are staged as workspace files so
+			// argv stays short (no E2BIG) and the interpreter runs in the worker.
+			sresp, serr := execScriptInSandbox(ctx, key, spec.Code, pj, workDir, spec.TimeoutMs, sessionEnv)
+			if serr != nil {
+				return "", fmt.Errorf("sandbox script tool failed (ARTEX_SANDBOX=required, no local fallback): %w", serr)
+			}
+			out := sresp.Stdout
+			if sresp.Stderr != "" {
+				out += "\n" + sresp.Stderr
+			}
+			if sresp.ExitCode != 0 || sresp.TimedOut {
+				return "", fmt.Errorf("%s\n[exit code %d]", strings.TrimSpace(out), sresp.ExitCode)
+			}
+			return out, nil
+		}
+		return execPython(ctx, interp, key, spec.Code, params, workDir, sessionEnv, timeoutOr(spec.TimeoutMs, 120000), s.agentEnv, s.execPriv)
+	}()
 	if err != nil {
 		return actool.Errorf(err.Error()), nil
 	}
 	return actool.Text(actool.Capture(tc, body)), nil
 }
 
-// execPython writes the code to a temp .py under workDir/.tools, runs it via interp
-// with the params JSON on stdin + scalar params mirrored to TOOL_<NAME> env, and
-// returns combined stdout+stderr (with a timeout/exit note). Standalone + testable.
-func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration) (string, error) {
+// execPython writes the code to a temp .py — in the executor's script directory when
+// the privilege drop is on, so the executor cannot swap the directory for a symlink
+// root then writes through — runs it via interp with the params JSON on stdin +
+// scalar params mirrored to TOOL_<NAME> env, and returns combined stdout+stderr
+// (with a timeout/exit note). Standalone + testable.
+func execPython(ctx context.Context, interp, key, code string, params map[string]any, workDir string, sessionEnv []string, timeout time.Duration, env agentEnvPolicy, priv ExecPrivilege) (string, error) {
 	toolsDir := filepath.Join(workDir, ".tools")
+	if priv.Enabled && priv.ScriptDir != "" {
+		toolsDir = priv.ScriptDir
+	}
 	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
 		return "", err
 	}
@@ -576,17 +644,23 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 		return "", err
 	}
 	f.Close()
+	if err := prepareExecScript(priv, tmp); err != nil {
+		return "", fmt.Errorf("prepare the custom tool script: %w", err)
+	}
 
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	c := exec.CommandContext(runCtx, interp, tmp)
 	c.Dir = workDir
-	c.Env = append(os.Environ(), sessionEnv...) // session proxy env
-	for k, v := range params {                  // scalar params mirrored as TOOL_<NAME>
+	// The allowlist, then the session proxy env: a custom tool never inherits the
+	// server's environment when the policy is on (agent_env.go).
+	c.Env = append(agentProcessEnv(env), sessionEnv...)
+	for k, v := range params { // scalar params mirrored as TOOL_<NAME>
 		if sv, ok := scalarStr(v); ok {
 			c.Env = append(c.Env, "TOOL_"+strings.ToUpper(k)+"="+sv)
 		}
 	}
+	applyExecCredential(c, priv) // after c.Env: it sets the executor's HOME there
 	pj, _ := json.Marshal(params)
 	c.Stdin = bytes.NewReader(pj) // parameter JSON goes via stdin
 	out, err := c.CombinedOutput()
@@ -601,7 +675,7 @@ func execPython(ctx context.Context, interp, key, code string, params map[string
 
 // ---------- http: native request + proxy ----------
 
-func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
+func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMessage, params map[string]any, tc *actool.ToolContext) (actool.Result, error) {
 	var spec httpExec
 	_ = json.Unmarshal(execRaw, &spec)
 	method := strings.ToUpper(strings.TrimSpace(spec.Method))
@@ -611,6 +685,12 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 	rawURL := renderTemplate(spec.URL, params, identity)
 	if strings.TrimSpace(rawURL) == "" {
 		return actool.Errorf("http url is empty"), nil
+	}
+	// The hook saw the parameters, not the URL they render (nor a URL written in
+	// the template): the target gate reads the rendered URL here, before the
+	// tool's own timeout starts, so a wait for an approval does not consume it.
+	if res := intercept.GateRenderedURL(ctx, key, rawURL); res.Code != "" {
+		return actool.Errorf(guard.TargetBlockMessage(res)), nil
 	}
 	var bodyReader io.Reader
 	if spec.Body != "" {
@@ -626,7 +706,9 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 		req.Header.Set(k, renderTemplate(v, params, identity))
 	}
 	client := &http.Client{Timeout: timeoutOr(spec.TimeoutMs, 30000)}
-	if tr := s.httpProxyTransport(spec); tr != nil {
+	// Every redirect hop goes through the target gate, as the rendered URL did.
+	client.CheckRedirect = intercept.RedirectCheck(key)
+	if tr := s.httpToolTransport(ctx, key, spec); tr != nil {
 		client.Transport = tr
 	}
 	resp, err := client.Do(req)
@@ -638,6 +720,26 @@ func (s *Server) runHTTPTool(ctx context.Context, execRaw json.RawMessage, param
 	out := map[string]any{"status": resp.StatusCode, "body": string(respBody)}
 	b, _ := json.Marshal(out)
 	return actool.Text(actool.Capture(tc, string(b))), nil
+}
+
+// httpToolTransport is the transport of one http tool call, or nil
+// (http.DefaultTransport). A call through a proxy keeps httpProxyTransport: it
+// dials the proxy, which makes the connection to the target. A direct call in
+// a gated scope connects through the pinned dialer, to addresses a pin covers.
+func (s *Server) httpToolTransport(ctx context.Context, key string, spec httpExec) *http.Transport {
+	if tr := s.httpProxyTransport(spec); tr != nil {
+		return tr
+	}
+	if !intercept.GateOn(ctx) {
+		return nil
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	// An environment proxy would be dialled instead of the target.
+	tr.Proxy = nil
+	tr.DialContext = intercept.PinnedDialer(key, true)
+	// One request per call: no idle connection outlives the call.
+	tr.DisableKeepAlives = true
+	return tr
 }
 
 // httpProxyTransport builds a Transport for the http tool's proxy config, or nil
@@ -712,4 +814,62 @@ func scalarStr(v any) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// execScriptInSandbox stages a custom Python script and its JSON parameters as
+// temporary files inside the task workspace and runs python3 with a short,
+// fixed-length argv. The worker's /workspace is the only path it mounts, so the
+// files are addressed as /workspace/<name>; the files are removed afterwards.
+func execScriptInSandbox(ctx context.Context, key, code string, rawParams []byte, workDir string, timeoutMS int, sessionEnv []string) (sandbox.ExecResponse, error) {
+	info, ok := agent.SandboxRunInfoFromContext(ctx)
+	baseDir := info.TaskDir
+	if !ok || strings.TrimSpace(baseDir) == "" {
+		baseDir = workDir
+	}
+	if strings.TrimSpace(baseDir) == "" {
+		return sandbox.ExecResponse{}, errors.New("sandbox script tool: missing task workspace directory")
+	}
+	if err := os.MkdirAll(baseDir, 0o775); err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: mkdir workspace: %w", err)
+	}
+	root, err := os.OpenRoot(baseDir)
+	if err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: open workspace root: %w", err)
+	}
+	defer root.Close()
+
+	var nonce [8]byte
+	_, _ = rand.Read(nonce[:])
+	tag := hex.EncodeToString(nonce[:])
+	scriptName := ".artex-tool-" + tag + ".py"
+	paramsName := ".artex-tool-" + tag + ".json"
+
+	writeFile := func(name string, data []byte) error {
+		f, err := root.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		if err != nil {
+			return err
+		}
+		_, werr := f.Write(data)
+		cerr := f.Close()
+		if werr != nil {
+			return werr
+		}
+		return cerr
+	}
+	if err := writeFile(scriptName, []byte(code)); err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: stage script: %w", err)
+	}
+	defer root.Remove(scriptName)
+	if err := writeFile(paramsName, rawParams); err != nil {
+		return sandbox.ExecResponse{}, fmt.Errorf("sandbox script tool: stage params: %w", err)
+	}
+	defer root.Remove(paramsName)
+
+	wrapper := "import sys; p, s = sys.argv[1], sys.argv[2]; sys.stdin = open(p, 'r', encoding='utf-8'); code = open(s, 'r', encoding='utf-8').read(); exec(compile(code, '<custom-tool>', 'exec'), {'__name__': '__main__'})"
+	argv := []string{"python3", "-c", wrapper, "/workspace/" + paramsName, "/workspace/" + scriptName}
+	timeout := timeoutMS
+	if timeout <= 0 {
+		timeout = 120000
+	}
+	return agent.ExecInSandbox(ctx, argv, workDir, timeout, sessionEnv)
 }

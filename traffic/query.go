@@ -25,7 +25,10 @@ type ExchangeMeta struct {
 	ContentType string `json:"content_type"`
 	RespLen     int    `json:"resp_len"`
 	Path        string `json:"path"`
+	Rewritten   bool   `json:"rewritten"`
 }
+
+const rewrittenExistsSQL = `EXISTS(SELECT 1 FROM exchange_rewrites r WHERE r.exchange_id=exchanges.id AND r.outcome='applied')`
 
 // ftsFilter builds the SQL condition restricting rows to those whose indexed
 // text matches term. ok is false when full-text search cannot serve the term —
@@ -51,16 +54,39 @@ func ftsQuote(s string) string {
 // of -1 skip the response-size bounds. An empty Sort/Order defaults to
 // newest-first by timestamp.
 type PageQuery struct {
-	Host    string // host substring
-	Method  string // exact method (case-insensitive)
-	Query   string // broad search box: metadata columns OR captured text
-	Body    string // content box: captured request/response text only (full-text)
-	Path    string // url_template substring — the vulnerability's path
-	Status  string // exact code ("404") or class bucket ("4xx")
-	RespMin int64  // minimum resp_len, or -1 when unset
-	RespMax int64  // maximum resp_len, or -1 when unset
-	Sort    string // ts | status | resp_len (default ts)
-	Order   string // asc | desc (default desc)
+	Host      string   // host substring
+	Hosts     []string // exact host allowlist (company scope); empty = no filter
+	MatchNone bool     // force an empty result (a company that owns no host yet)
+	Method    string   // exact method (case-insensitive)
+	Query     string   // broad search box: metadata columns OR captured text
+	Body      string   // content box: captured request/response text only (full-text)
+	Path      string   // url_template substring — the vulnerability's path
+	Status    string   // exact code ("404") or class bucket ("4xx")
+	Rewritten string   // all (default) | rewritten (or true) | original (or false)
+	RespMin   int64    // minimum resp_len, or -1 when unset
+	RespMax   int64    // maximum resp_len, or -1 when unset
+	Sort      string   // ts | status | resp_len (default ts)
+	Order     string   // asc | desc (default desc)
+}
+
+// Rewrite filter tokens.
+const (
+	RewriteFilterAll       = "all"
+	RewriteFilterRewritten = "rewritten"
+	RewriteFilterOriginal  = "original"
+)
+
+// rewriteFilterSQL turns a rewritten filter token into a SQL condition over
+// exchange_rewrites. Empty, "all", or unrecognized values default to no filter.
+func rewriteFilterSQL(s string) (cond string, ok bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case RewriteFilterRewritten, "true", "1":
+		return rewrittenExistsSQL, true
+	case RewriteFilterOriginal, "false", "0":
+		return "NOT " + rewrittenExistsSQL, true
+	default:
+		return "", false
+	}
 }
 
 // sortColumns whitelists the columns Page may order by, so the caller-supplied
@@ -85,22 +111,10 @@ func statusFilter(s string) (cond string, args []any, ok bool) {
 	return "", nil, false
 }
 
-// Page returns one page of exchange metadata for the traffic list, filtered by
-// the criteria in f (all optional, combined with AND) and ordered by the
-// requested column. Query is the broad search box (metadata columns OR, when the
-// term is long enough for the trigram index, captured request/response text);
-// Body narrows to exchanges whose captured text matches, via that same index.
-// Also returns the total number of rows matching the filter (for the UI's
-// pagination). Bodies are never included in the rows.
-func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total int, err error) {
-	if size <= 0 || size > 500 {
-		size = 100
-	}
-	if page < 0 {
-		page = 0
-	}
-	where := ""
-	var args []any
+// pageWhere builds the SQL WHERE clause and bound arguments for PageQuery.
+// Page and ExportHAR share this so list queries and HAR exports honor the exact
+// same filter semantics.
+func (t *Traffic) pageWhere(f PageQuery) (where string, args []any) {
 	add := func(cond string, vs ...any) {
 		if where == "" {
 			where = " WHERE "
@@ -113,6 +127,18 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	if h := strings.TrimSpace(f.Host); h != "" {
 		add("host LIKE ?", "%"+h+"%")
 	}
+	if f.MatchNone {
+		add("1=0")
+	}
+	if len(f.Hosts) > 0 {
+		placeholders := make([]string, len(f.Hosts))
+		hostArgs := make([]any, len(f.Hosts))
+		for i, h := range f.Hosts {
+			placeholders[i] = "?"
+			hostArgs[i] = h
+		}
+		add("host IN ("+strings.Join(placeholders, ",")+")", hostArgs...)
+	}
 	if m := strings.TrimSpace(f.Method); m != "" {
 		add("method=?", strings.ToUpper(m))
 	}
@@ -121,6 +147,9 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	}
 	if cond, sargs, ok := statusFilter(f.Status); ok {
 		add(cond, sargs...)
+	}
+	if cond, ok := rewriteFilterSQL(f.Rewritten); ok {
+		add(cond)
 	}
 	if f.RespMin >= 0 {
 		add("resp_len>=?", f.RespMin)
@@ -148,6 +177,24 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 			add(cond, arg)
 		}
 	}
+	return where, args
+}
+
+// Page returns one page of exchange metadata for the traffic list, filtered by
+// the criteria in f (all optional, combined with AND) and ordered by the
+// requested column. Query is the broad search box (metadata columns OR, when the
+// term is long enough for the trigram index, captured request/response text);
+// Body narrows to exchanges whose captured text matches, via that same index.
+// Also returns the total number of rows matching the filter (for the UI's
+// pagination). Bodies are never included in the rows.
+func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total int, err error) {
+	if size <= 0 || size > 500 {
+		size = 100
+	}
+	if page < 0 {
+		page = 0
+	}
+	where, args := t.pageWhere(f)
 	if err = t.db.QueryRow(`SELECT COUNT(*) FROM exchanges`+where, args...).Scan(&total); err != nil {
 		return nil, 0, err
 	}
@@ -161,7 +208,7 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	}
 	// id embeds capture timestamp + sequence, so a trailing id DESC makes the order
 	// total and pagination stable even when the sort column has many ties.
-	sel := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges` +
+	sel := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,` + rewrittenExistsSQL + ` FROM exchanges` +
 		where + ` ORDER BY ` + col + ` ` + dir + `, id DESC LIMIT ? OFFSET ?`
 	qargs := append(append([]any{}, args...), size, page*size)
 	rs, err := t.db.Query(sel, qargs...)
@@ -171,7 +218,7 @@ func (t *Traffic) Page(f PageQuery, page, size int) (rows []ExchangeMeta, total 
 	defer rs.Close()
 	for rs.Next() {
 		var m ExchangeMeta
-		if err := rs.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		if err := rs.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.Rewritten); err != nil {
 			return nil, 0, err
 		}
 		rows = append(rows, m)
@@ -292,7 +339,7 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	if page < 0 {
 		page = 0
 	}
-	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path FROM exchanges WHERE 1=1`
+	q := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,` + rewrittenExistsSQL + ` FROM exchanges WHERE 1=1`
 	args := []any{}
 	if host != "" {
 		hostName, port, err := normalizeSearchHost(host)
@@ -339,7 +386,7 @@ func (t *Traffic) query(host, contains, bodyContains string, page, limit int) ([
 	var out []ExchangeMeta
 	for rows.Next() {
 		var m ExchangeMeta
-		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path); err != nil {
+		if err := rows.Scan(&m.ID, &m.TS, &m.Host, &m.Method, &m.URLTemplate, &m.URL, &m.Status, &m.ContentType, &m.RespLen, &m.Path, &m.Rewritten); err != nil {
 			return nil, err
 		}
 		out = append(out, m)

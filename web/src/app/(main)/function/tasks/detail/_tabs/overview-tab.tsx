@@ -79,6 +79,9 @@ const SCOPE_SOURCE_LABELS: Record<TaskScopeRow["source"], string> = {
   manual: "Manual",
 };
 
+// How many open risk-coverage gaps the Overview card lists before counting the rest.
+const RISK_COVERAGE_GAP_PREVIEW = 25;
+
 function StatCard({
   label,
   value,
@@ -115,6 +118,11 @@ export function OverviewTab({ taskId }: { taskId: string }) {
     tested: number;
     pct: number | null;
     by_type: { type: string; total: number; tested: number }[];
+    // Risk coverage ledger (distinct from the asset coverage above): per-surface risk
+    // classes examined / ruled out / left open. Absent when coverage is off.
+    entries?: { surface: string; risk_area: string; outcome: string }[];
+    gaps?: { kind: string; surface?: string; risk_area: string }[];
+    completeness?: { complete: boolean; state: string; caveat: string };
   } | null>(null);
   // Intent ids currently re-running ("__all__" means the batch); used to disable buttons + spinners.
   const [rerunning, setRerunning] = React.useState<Set<string>>(new Set());
@@ -310,6 +318,21 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       await api.deleteTaskScope(taskId, row.id);
     } catch {
       await loadScope(); // delete failed: re-fetch to restore
+    }
+  };
+
+  // Approving is a scope authorization change, not a coverage edit: the backend
+  // marks the row operator-approved so scoped reads and the target gate honour it.
+  const approveScope = async (row: TaskScopeRow) => {
+    setScopeBusy(true);
+    setScopeErr("");
+    try {
+      await api.approveTaskScope(taskId, row.id);
+      await loadScope();
+    } catch (e) {
+      setScopeErr(e instanceof Error ? e.message : "Failed to approve");
+    } finally {
+      setScopeBusy(false);
     }
   };
 
@@ -736,6 +759,55 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           </CardContent>
         </Card>
       )}
+      {/* Risk coverage ledger: per-surface risk classes examined / ruled out / left open.
+          A class with no entry is unexamined, never clean, so open gaps and an incomplete
+          run are shown here. Distinct from the asset coverage card above. */}
+      {coverage &&
+        coverage.enabled &&
+        coverage.completeness &&
+        ((coverage.gaps?.length ?? 0) > 0 || !coverage.completeness.complete) && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <ListChecksIcon className="size-4 text-ochre-strong" /> Risk coverage
+                <span className="text-muted-foreground text-xs font-normal">
+                  (examined / ruled out / left open, per risk class)
+                </span>
+                <span className="bg-muted text-muted-foreground ml-auto rounded-full px-1.5 py-0.5 text-xs font-normal">
+                  {coverage.completeness.state}
+                </span>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2">
+              {!coverage.completeness.complete && (
+                <p className="text-muted-foreground text-xs">{coverage.completeness.caveat}</p>
+              )}
+              <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-sm">
+                <span className="tabular-nums">
+                  <span className="text-muted-foreground">Recorded </span>
+                  <span className="font-medium">{coverage.entries?.length ?? 0}</span>
+                </span>
+                <span className="tabular-nums">
+                  <span className="text-muted-foreground">Open gaps </span>
+                  <span className="font-medium">{coverage.gaps?.length ?? 0}</span>
+                </span>
+              </div>
+              {coverage.gaps && coverage.gaps.length > 0 && (
+                <ul className="text-muted-foreground list-disc pl-4 text-xs">
+                  {coverage.gaps.slice(0, RISK_COVERAGE_GAP_PREVIEW).map((g) => (
+                    <li key={`${g.kind}|${g.surface ?? ""}|${g.risk_area}`}>
+                      <span className="text-foreground font-medium">{g.kind}</span> {g.surface ? g.surface + " " : ""}
+                      {g.risk_area}
+                    </li>
+                  ))}
+                  {(coverage.gaps?.length ?? 0) > RISK_COVERAGE_GAP_PREVIEW && (
+                    <li>and {(coverage.gaps?.length ?? 0) - RISK_COVERAGE_GAP_PREVIEW} more</li>
+                  )}
+                </ul>
+              )}
+            </CardContent>
+          </Card>
+        )}
       {/* LLM token usage: grouped by model, data from llm_records (requires LLM recording enabled). */}
       <Card>
         <CardHeader>
@@ -815,7 +887,8 @@ export function OverviewTab({ taskId }: { taskId: string }) {
           <CardTitle className="flex items-center gap-2 text-base">
             <ShieldCheckIcon className="size-4 text-sage-strong" /> Test scope
             <span className="text-muted-foreground text-xs font-normal">
-              (coverage denominator + authorization boundary, {scope.length} in total)
+              (coverage denominator + authorization boundary, {scope.length} in total; approve a coverage-only row to
+              authorize it)
             </span>
           </CardTitle>
         </CardHeader>
@@ -875,6 +948,31 @@ export function OverviewTab({ taskId }: { taskId: string }) {
                   </span>
                   <span className="min-w-0 flex-1 truncate font-mono text-xs">{scopeValue(row)}</span>
                   <span className="text-muted-foreground shrink-0 text-xs">{SCOPE_SOURCE_LABELS[row.source]}</span>
+                  <span
+                    className={
+                      row.approved_by_operator
+                        ? "shrink-0 rounded-full bg-sage/12 px-1.5 py-0.5 text-[11px] text-sage-strong"
+                        : "shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                    }
+                    title={
+                      row.approved_by_operator
+                        ? "Operator-approved: scoped reads and gated targets may use this entry."
+                        : "Coverage only: the agent or an asset insert added this entry; approve it to authorize scoped reads and gated targets."
+                    }
+                  >
+                    {row.approved_by_operator ? "Approved" : "Coverage only"}
+                  </span>
+                  {row.task_id.toString() === taskId && !row.approved_by_operator ? (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-6 shrink-0 gap-1 px-1.5 text-xs"
+                      disabled={scopeBusy}
+                      onClick={() => void approveScope(row)}
+                    >
+                      <CheckIcon className="size-3.5" /> Approve
+                    </Button>
+                  ) : null}
                   {row.task_id.toString() === taskId ? (
                     <Button
                       size="sm"

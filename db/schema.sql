@@ -534,6 +534,11 @@ CREATE TABLE IF NOT EXISTS tasks (
     plan_heartbeat_seconds INTEGER NOT NULL DEFAULT 300,
     plan_quiet_mode BOOLEAN NOT NULL DEFAULT true,
     coverage_enabled BOOLEAN NOT NULL DEFAULT true,
+    -- Why the current run ended ('' = normal, 'budget' = run-budget wrap-up). Per
+    -- run: written with the guarded terminal status, cleared when the task moves
+    -- back to a non-terminal state (revive), so an earlier run's reason never
+    -- marks a later one. Read by the risk coverage ledger's completeness.
+    end_reason     TEXT NOT NULL DEFAULT '',
     pinned_at      TIMESTAMPTZ,
     first_run_at   TIMESTAMPTZ,
     deadline_at    TIMESTAMPTZ,
@@ -545,12 +550,33 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_alive  ON tasks(created_at DESC) WHERE deleted_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status)          WHERE deleted_at IS NULL;
+-- Round outcomes are independent of task completion. Failed empty planning
+-- retains the unmet goal and survives a restart without an infinite loop.
+-- Only one row per exploration; states: active, waiting, stalled, retrying,
+-- needs_attention. Re-created idempotently on every boot.
+CREATE TABLE IF NOT EXISTS planner_progress (
+    exploration_id BIGINT PRIMARY KEY REFERENCES explorations(id) ON DELETE CASCADE,
+    state TEXT NOT NULL CHECK(state IN ('active','waiting','stalled','needs_attention','retrying')),
+    reason TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    failures INTEGER NOT NULL DEFAULT 0,
+    next_check_at TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+ALTER TABLE planner_progress DROP CONSTRAINT IF EXISTS planner_progress_state_check;
+ALTER TABLE planner_progress ADD CONSTRAINT planner_progress_state_check CHECK(state IN ('active','waiting','stalled','needs_attention','retrying'));
 DROP TRIGGER IF EXISTS trg_tasks_upd ON tasks;
 CREATE TRIGGER trg_tasks_upd BEFORE UPDATE ON tasks
     FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 -- planner heartbeat trigger interval (seconds); backfills old databases. Default 300s (5min). See docs/planner-trigger-impl-plan.md
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_heartbeat_seconds INTEGER NOT NULL DEFAULT 300;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS plan_quiet_mode BOOLEAN NOT NULL DEFAULT true;
+-- Approval gate for asset targets. New scoped tasks (linked companies or task-level intercept rules) default it on;
+-- unscoped tasks keep it off. false (default) = no gate, behaviour unchanged.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS target_gate BOOLEAN NOT NULL DEFAULT false;
+-- Explicit opt-out of the scoped target-gate default, set when an operator turns the gate off (or creates a scoped
+-- task with target_gate=false); the startup backfill never re-enables those tasks.
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS target_gate_opt_out BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS llm_rotate BOOLEAN NOT NULL DEFAULT false;
 -- Concurrency-limit hold state; backfills old databases. true=queued due to the concurrency limit, auto-starts when a slot frees up.
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS queued BOOLEAN NOT NULL DEFAULT false;
@@ -571,6 +597,8 @@ ALTER TABLE tasks ADD COLUMN IF NOT EXISTS paused_at TIMESTAMPTZ;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS name TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS category_id BIGINT REFERENCES task_categories(id) ON DELETE SET NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+-- Per-run end reason for the risk coverage ledger's completeness (see risk_coverage.go).
+ALTER TABLE tasks ADD COLUMN IF NOT EXISTS end_reason TEXT NOT NULL DEFAULT '';
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS active_llm_profile_id BIGINT REFERENCES llm_profiles(id) ON DELETE SET NULL;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS llm_chain_revision BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE tasks ADD COLUMN IF NOT EXISTS archived_at TIMESTAMPTZ;
@@ -751,20 +779,25 @@ WHERE t.active_llm_profile_id IS NULL
 --     side-effect-derived assets do not enter the scope (the hook sits at the handler top level; derivation is internal to the db layer).
 --   Agent-filled (source='agent'): add_task_scope adds company/root_domain/subdomain/ip.
 -- Coverage = among assets matching active rows (denominator), the share anchored by fact nodes (numerator).
+-- approved_by_operator: set only by an operator path (Task Scope UI/API, operator-selected companies at task
+-- creation, operator retarget). Agent/auto rows are coverage-only: they count toward the coverage denominator
+-- but never authorize scoped asset reads or egress.
 CREATE TABLE IF NOT EXISTS task_scope (
-    id          BIGSERIAL PRIMARY KEY,
-    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
-    kind        TEXT NOT NULL CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword')),
-    company_id  BIGINT REFERENCES companies(id) ON DELETE CASCADE,  -- kind='company'
-    domain      TEXT,          -- root_domain / subdomain
-    net         CIDR,          -- ip / cidr
-    value       TEXT,          -- icp / keyword
-    source      TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto','agent','manual')),
-    reason      TEXT,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT now()
+    id                  BIGSERIAL PRIMARY KEY,
+    task_id             BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    kind                TEXT NOT NULL CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword')),
+    company_id          BIGINT REFERENCES companies(id) ON DELETE CASCADE,  -- kind='company'
+    domain              TEXT,          -- root_domain / subdomain
+    net                 CIDR,          -- ip / cidr
+    value               TEXT,          -- icp / keyword
+    source              TEXT NOT NULL DEFAULT 'auto' CHECK (source IN ('auto','agent','manual')),
+    reason              TEXT,
+    approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 -- Old database upgrade: expand task scope to match the company scope's single-textbox recognition capability.
 ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS value TEXT;
+ALTER TABLE task_scope ADD COLUMN IF NOT EXISTS approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE task_scope DROP CONSTRAINT IF EXISTS task_scope_kind_check;
 ALTER TABLE task_scope ADD CONSTRAINT task_scope_kind_check
     CHECK (kind IN ('company','root_domain','subdomain','ip','cidr','icp','keyword'));
@@ -775,6 +808,74 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_task_scope_v2 ON task_scope(
 CREATE INDEX IF NOT EXISTS idx_ts_domain  ON task_scope(domain) WHERE kind IN ('root_domain','subdomain');
 CREATE INDEX IF NOT EXISTS idx_ts_net     ON task_scope USING GIST(net inet_ops) WHERE kind IN ('ip','cidr');
 CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind = 'company';
+
+-- Company egress frozen at operator approval. A task_scope row of kind=company
+-- records the operator's decision; the concrete domains and CIDRs are materialized
+-- here and the sandbox proxy reads only this snapshot. Planner writes to
+-- company_scope (add_company_scope) or newly attributed assets can therefore not
+-- widen an approved task's egress; re-approving the company refreshes the snapshot.
+--
+-- schema.sql runs at every startup, so table creation and the upgrade backfill share
+-- one existence guard: an already-created table is never re-frozen from live
+-- inventory. The backfill gives upgraded tasks what their approval reached before the
+-- change, without opening the door to later widening.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM information_schema.tables
+        WHERE table_schema = current_schema() AND table_name = 'task_scope_egress'
+    ) THEN
+        CREATE TABLE task_scope_egress (
+            task_id    BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+            kind       TEXT NOT NULL CHECK (kind IN ('domain','cidr')),
+            value      TEXT NOT NULL,
+            company_id BIGINT REFERENCES companies(id) ON DELETE CASCADE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (task_id, kind, value)
+        );
+        CREATE INDEX idx_task_scope_egress_company ON task_scope_egress(company_id);
+
+        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
+        SELECT ts.task_id, 'domain', lower(trim(cs.domain)), cs.company_id
+        FROM task_scope ts
+        JOIN company_scope cs ON cs.company_id = ts.company_id
+        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
+          AND cs.kind = 'domain' AND COALESCE(cs.domain, '') <> ''
+        ON CONFLICT DO NOTHING;
+
+        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
+        SELECT ts.task_id, 'cidr', cs.net::text, cs.company_id
+        FROM task_scope ts
+        JOIN company_scope cs ON cs.company_id = ts.company_id
+        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
+          AND cs.kind IN ('ip', 'cidr') AND cs.net IS NOT NULL
+        ON CONFLICT DO NOTHING;
+
+        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
+        SELECT ts.task_id, 'domain', lower(trim(a.root_domain)), a.company_id
+        FROM task_scope ts
+        JOIN assets a ON a.company_id = ts.company_id
+        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
+          AND COALESCE(a.root_domain, '') <> ''
+        ON CONFLICT DO NOTHING;
+
+        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
+        SELECT ts.task_id, 'domain', lower(trim(a.domain)), a.company_id
+        FROM task_scope ts
+        JOIN assets a ON a.company_id = ts.company_id
+        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
+          AND COALESCE(a.domain, '') <> ''
+        ON CONFLICT DO NOTHING;
+
+        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
+        SELECT ts.task_id, 'cidr', trim(a.ip), a.company_id
+        FROM task_scope ts
+        JOIN assets a ON a.company_id = ts.company_id
+        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
+          AND COALESCE(a.ip, '') <> ''
+        ON CONFLICT DO NOTHING;
+    END IF;
+END $$;
 
 -- =====================================================================
 -- E. Agents / prompt templates / variable catalog
@@ -988,6 +1089,8 @@ CREATE TABLE IF NOT EXISTS conversations (
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS pinned_at TIMESTAMPTZ;
+-- Approval gate for asset targets, opt-in per conversation (a chat has no task). false (default) = no gate.
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS target_gate BOOLEAN NOT NULL DEFAULT false;
 CREATE INDEX IF NOT EXISTS idx_conversations_llm_profile ON conversations(llm_profile_id) WHERE llm_profile_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_pinned ON conversations(pinned_at DESC) WHERE pinned_at IS NOT NULL;
 DROP TRIGGER IF EXISTS trg_conversations_upd ON conversations;
@@ -1102,6 +1205,59 @@ ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS audit JSONB;
 ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS decision_source TEXT NOT NULL DEFAULT '';
 UPDATE intercept_pending SET decision_source=CASE WHEN rule_id IS NOT NULL THEN 'rule'
  WHEN reason LIKE '[Model]%' THEN 'model' ELSE 'unknown' END WHERE decision_source='';
+-- Actor that settled the request: '' (pending, or decided before this column
+-- existed) | human | rule | model | system. No backfill: readers fall back to
+-- decision_source for legacy rows instead of rewriting history.
+ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS decided_by TEXT NOT NULL DEFAULT '';
+-- Target approval requests. target_key = '<host>:<port>' of the asset target the row asks for;
+-- NULL = classic ask (and every row that predates the column). At most one open request per
+-- scope (task or conversation) and target: concurrent calls to one host share one row.
+ALTER TABLE intercept_pending ADD COLUMN IF NOT EXISTS target_key TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_intercept_pending_target
+    ON intercept_pending (COALESCE(task_id,''), COALESCE(conversation_id,0), target_key)
+    WHERE status = 'pending' AND target_key IS NOT NULL;
+
+-- Target pins: host + port approved by a human for one task or one conversation, with the
+-- addresses shown at approval time. Written only by the decide endpoint. No foreign keys on
+-- task_id, conversation_id and intercept_id: a pin outlives its task, its conversation and its
+-- request row as history (revoked, never deleted). status and revoked_reason carry no CHECK
+-- (validated in Go, same convention as findings.status).
+CREATE TABLE IF NOT EXISTS target_pins (
+    id              BIGSERIAL PRIMARY KEY,
+    task_id         BIGINT,
+    conversation_id BIGINT,
+    host            TEXT NOT NULL,                  -- normalised name, IP literal or CIDR
+    port            INTEGER NOT NULL DEFAULT 0,     -- 0 = port not declared: covers every port of the host
+    version         INTEGER NOT NULL DEFAULT 1,
+    pinned_ips      TEXT[] NOT NULL DEFAULT '{}',   -- canonical, sorted
+    resolver        TEXT NOT NULL DEFAULT '',
+    resolved_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    status          TEXT NOT NULL DEFAULT 'active', -- active | superseded | revoked
+    intercept_id    BIGINT,                         -- the request row that carried the click
+    decided_by      TEXT NOT NULL DEFAULT '',       -- approver: subject of the session token
+    decided_from    TEXT NOT NULL DEFAULT '',       -- remote address of the click
+    -- Approved while the upstream egress proxy was set: the proxy chooses the address, so the
+    -- pin covers the name only and its addresses are not compared. Stays true if the proxy is
+    -- removed later; enforcing addresses again takes a new approval.
+    name_only_effective BOOLEAN NOT NULL DEFAULT false,
+    revoked_at      TIMESTAMPTZ,
+    revoked_reason  TEXT NOT NULL DEFAULT '',       -- operator | task_deleted | conversation_deleted
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_target_pins_active
+    ON target_pins (COALESCE(task_id,0), COALESCE(conversation_id,0), host, port)
+    WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_target_pins_scope ON target_pins (task_id, conversation_id, status);
+
+-- Append-only history of the target-gate exemption list (settings key target_gate_exempt_hosts).
+CREATE TABLE IF NOT EXISTS target_gate_exemption_log (
+    id          BIGSERIAL PRIMARY KEY,
+    changed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    changed_by  TEXT NOT NULL DEFAULT '',
+    before      JSONB,
+    after       JSONB,
+    digest      TEXT NOT NULL DEFAULT ''
+);
 
 -- =====================================================================
 -- L. Finding persistence
@@ -1192,6 +1348,21 @@ CREATE TRIGGER trg_conversation_retest_delete BEFORE DELETE ON conversations
 
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS evidence_version BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_evidence_version BIGINT NOT NULL DEFAULT 0;
+-- Machine-checked proof state (S1). Separate from status (human disposition). Existing rows stay
+-- unverified / POE 0: history is never auto-verified. Values validated server-side, no CHECK.
+-- verification_status: verified / unverified / blocked / not_assessed / false_positive.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS poe_level SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS verification_status TEXT NOT NULL DEFAULT 'unverified';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS verification_note TEXT NOT NULL DEFAULT '';
+-- Reporter-supplied reasoning, both optional (empty = not given): counterevidence is what was
+-- tested and did not work; confidence_rationale is why the conclusion holds.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS counterevidence TEXT NOT NULL DEFAULT '';
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS confidence_rationale TEXT NOT NULL DEFAULT '';
+-- Report stage after triage (none / submitted / accepted / rejected / duplicate).
+-- Separate from status so a finding can be confirmed and submitted at once; RSI
+-- lessons still read status. Values validated by a server-side whitelist, no CHECK.
+ALTER TABLE findings ADD COLUMN IF NOT EXISTS report_state TEXT NOT NULL DEFAULT 'none';
+CREATE INDEX IF NOT EXISTS idx_findings_report_state ON findings (report_state, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     id TEXT PRIMARY KEY,
@@ -1210,6 +1381,11 @@ CREATE TABLE IF NOT EXISTS traffic_evidence_snapshots (
     unreferenced_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+-- Rewrite provenance: whether the capture proxy applied at least one rewrite
+-- rule to the bound exchange, and which rule IDs. Excluded from the
+-- content-addressed snapshot ID so older binaries and IDs stay compatible.
+ALTER TABLE traffic_evidence_snapshots ADD COLUMN IF NOT EXISTS rewritten boolean NOT NULL DEFAULT false;
+ALTER TABLE traffic_evidence_snapshots ADD COLUMN IF NOT EXISTS rewrite_rule_ids bigint[] NOT NULL DEFAULT '{}'::bigint[];
 CREATE TABLE IF NOT EXISTS finding_traffic_bindings (
     id BIGSERIAL PRIMARY KEY,
     finding_id BIGINT NOT NULL REFERENCES findings(id) ON DELETE CASCADE,
@@ -1222,6 +1398,26 @@ CREATE TABLE IF NOT EXISTS finding_traffic_bindings (
 );
 CREATE INDEX IF NOT EXISTS idx_finding_traffic_order ON finding_traffic_bindings(finding_id, position, id);
 CREATE INDEX IF NOT EXISTS idx_finding_traffic_snapshot ON finding_traffic_bindings(snapshot_id);
+
+-- Capture-proxy rewrite rules. Global configuration, not part of a task
+-- archive. matchers and actions are sealed at rest by db/secrets.go (two JSONB
+-- secret columns). Execution order is priority ascending then id ascending: the
+-- highest priority applies last. A rule is created disabled.
+CREATE TABLE IF NOT EXISTS traffic_rewrite_rules (
+    id         BIGSERIAL PRIMARY KEY,
+    name       TEXT NOT NULL,
+    enabled    BOOLEAN NOT NULL DEFAULT false,
+    phase      TEXT NOT NULL CHECK (phase IN ('request', 'response')),
+    priority   INTEGER NOT NULL DEFAULT 0,
+    matchers   JSONB NOT NULL,
+    actions    JSONB NOT NULL,
+    note       TEXT NOT NULL DEFAULT '',
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+DROP TRIGGER IF EXISTS trg_traffic_rewrite_rules_upd ON traffic_rewrite_rules;
+CREATE TRIGGER trg_traffic_rewrite_rules_upd BEFORE UPDATE ON traffic_rewrite_rules
+    FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
 -- =====================================================================
 -- M. Backend log persistence
@@ -1508,3 +1704,68 @@ CREATE TABLE IF NOT EXISTS rsi_lesson_usage (
     shown_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (lesson_id, task_id, mode)
 );
+
+-- =====================================================================
+-- Target gate defaults and operator-approved task scope (upstream-sync 11d)
+--
+-- Upstream 0022/0023 migrations, re-expressed as idempotent backfills that run
+-- on every start (our schema has no migration ledger). Both predicates are
+-- stable once satisfied, and neither overrides an explicit operator choice:
+--   * task_scope.source='manual' is the operator path (Task Scope UI/API and
+--     operator-selected companies); a legacy manual row becomes approved once.
+--     Agent ('agent') and auto ('auto') rows stay coverage-only forever.
+--   * tasks.target_gate is enabled for active scoped tasks (linked companies,
+--     task-level intercept rules, or any task_scope row) that did not opt out
+--     through tasks.target_gate_opt_out.
+-- =====================================================================
+UPDATE task_scope
+SET approved_by_operator = TRUE
+WHERE source = 'manual'
+  AND approved_by_operator = FALSE;
+
+UPDATE tasks t
+SET target_gate = TRUE
+WHERE t.target_gate = FALSE
+  AND t.target_gate_opt_out = FALSE
+  AND t.deleted_at IS NULL
+  AND t.status NOT IN ('done', 'failed', 'timeout')
+  AND (
+    EXISTS (SELECT 1 FROM task_scope ts WHERE ts.task_id = t.id)
+    OR EXISTS (SELECT 1 FROM task_intercept_rules tir WHERE tir.task_id = t.id)
+  );
+
+-- =====================================================================
+-- Risk coverage ledger (agent_reported layer, see risk_coverage.go)
+-- What a worker examined, ruled out or left open, per (task, surface,
+-- risk_area). One current row per key; every write is also appended to
+-- risk_coverage_history. A risk class with no row is unexamined, never
+-- clean. Rows exist only for tasks with coverage_enabled. This is a
+-- different feature from the asset coverage graph (task_scope.go).
+-- =====================================================================
+CREATE TABLE IF NOT EXISTS risk_coverage (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    surface     TEXT NOT NULL,
+    risk_area   TEXT NOT NULL,  -- stored lower-case, matched against goal vulnclass
+    outcome     TEXT NOT NULL
+                CHECK (outcome IN ('reported','no_issue_found','ruled_out','not_applicable','needs_follow_up')),
+    evidence    TEXT NOT NULL DEFAULT '',
+    reason      TEXT NOT NULL DEFAULT '',
+    worker      TEXT NOT NULL DEFAULT '',
+    intent_id   BIGINT,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (task_id, surface, risk_area)
+);
+CREATE TABLE IF NOT EXISTS risk_coverage_history (
+    id          BIGSERIAL PRIMARY KEY,
+    task_id     BIGINT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    surface     TEXT NOT NULL,
+    risk_area   TEXT NOT NULL,
+    outcome     TEXT NOT NULL,
+    evidence    TEXT NOT NULL DEFAULT '',
+    reason      TEXT NOT NULL DEFAULT '',
+    worker      TEXT NOT NULL DEFAULT '',
+    intent_id   BIGINT,
+    recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_risk_coverage_history_task ON risk_coverage_history(task_id, id);

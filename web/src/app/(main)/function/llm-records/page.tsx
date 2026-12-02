@@ -31,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useRecordHistory } from "@/hooks/use-record-history";
 import { api } from "@/lib/api";
 import type { LLMRecordDetail, LLMRecordItem, LLMTask } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -130,10 +131,13 @@ export default function LLMRecordsPage() {
   // Recording on/off toggle (settings.llm_record; default off). When off the
   // backend records nothing.
   const [recEnabled, setRecEnabled] = React.useState(false);
+  // recKnown flips once the settings call resolves, so the empty state does not
+  // claim "recording is off" while the answer is still in flight.
+  const [recKnown, setRecKnown] = React.useState(false);
   const [recBusy, setRecBusy] = React.useState(false);
 
   // Inline detail panel (Burp-style split, not a dialog)
-  const [selected, setSelected] = React.useState<LLMRecordItem | null>(null);
+  const [selected, setSelected] = useRecordHistory<LLMRecordItem>("record", records);
   const [detail, setDetail] = React.useState<LLMRecordDetail | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
   // Normalized view / raw HTTP view. The raw exchange is the only authoritative source when debugging
@@ -163,7 +167,9 @@ export default function LLMRecordsPage() {
     api
       .settings()
       .then((s) => {
-        if (alive) setRecEnabled(!!s.llm_record);
+        if (!alive) return;
+        setRecEnabled(!!s.llm_record);
+        setRecKnown(true);
       })
       .catch(() => {
         /* settings are optional: leave recording off when the read fails */
@@ -422,7 +428,9 @@ export default function LLMRecordsPage() {
                 ) : records.length === 0 ? (
                   <TableRow>
                     <TableCell colSpan={8} className="py-12 text-center text-sm text-muted-foreground">
-                      No LLM call records yet
+                      {!recKnown || recEnabled
+                        ? "No LLM call records yet"
+                        : "LLM call recording is off. Turn on the Recording toggle above to start capturing calls."}
                     </TableCell>
                   </TableRow>
                 ) : (

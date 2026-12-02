@@ -45,3 +45,23 @@ func RunInfoFrom(ctx context.Context) RunInfo {
 	}
 	return RunInfo{}
 }
+
+// SourceTasksFrom reads the source task ids of a chat run (nil when none were
+// attached). ChatAgent turns carry RunInfo{SessionID} only, so a reporter
+// conversation started by task events carries the originating ids here instead:
+// the run start attaches them, never the model's tool arguments.
+func SourceTasksFrom(ctx context.Context) []int64 {
+	ids, _ := ctx.Value(sourceTasksKey{}).([]int64)
+	return ids
+}
+
+// WithSourceTasks attaches the task ids whose trigger events started this chat
+// run, as a server-owned value the agent cannot set or widen.
+func WithSourceTasks(ctx context.Context, ids []int64) context.Context {
+	if len(ids) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, sourceTasksKey{}, append([]int64(nil), ids...))
+}
+
+type sourceTasksKey struct{}

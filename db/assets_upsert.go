@@ -130,7 +130,12 @@ func marshalStringArray(items []string) string {
 	}
 	escaped := make([]string, len(items))
 	for i, s := range items {
-		escaped[i] = `"` + strings.ReplaceAll(s, `"`, `\"`) + `"`
+		// A backslash escapes the next character inside a text[] element, so a
+		// value ending in \" would close the element and inject another one.
+		// Double backslashes first, matching marshalJSONBArray above.
+		s = strings.ReplaceAll(s, `\`, `\\`)
+		s = strings.ReplaceAll(s, `"`, `\"`)
+		escaped[i] = `"` + s + `"`
 	}
 	return "{" + strings.Join(escaped, ",") + "}"
 }

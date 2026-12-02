@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -20,6 +21,7 @@ import (
 	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/config"
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/server"
 )
 
@@ -46,7 +48,24 @@ func printBanner(addr string) {
 // main maps run's result onto the process exit code. The body lives in a
 // function that can *return* rather than os.Exit, so its own defers still run.
 func main() {
+	// Started as the Bash PATH shim or as an MCP stdio command wrapper: rebuild the
+	// agent environment and exec the real program. It returns only for an ordinary
+	// start.
+	server.RunAgentEnvShimIfRequested(os.Args)
+	// Before any listener or child exists: keep the secrets out of /proc/<pid>/environ.
+	server.SealProcessEnv()
 	os.Exit(run())
+}
+
+// flagWasSet reports whether the operator passed the named flag.
+func flagWasSet(name string) bool {
+	set := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	return set
 }
 
 func run() int {
@@ -54,6 +73,12 @@ func run() int {
 		addr    = flag.String("addr", "127.0.0.1:8787", "HTTP listen address")
 		dataDir = flag.String("data", filepath.Join(config.BaseDir(), "data"), "data directory for SQLite stores (default: data/ next to the executable)")
 		proxy   = flag.String("proxy", "127.0.0.1:8788", "traffic recording proxy address (empty to disable)")
+		// Identity of every agent process (Bash, the shell, custom tools, MCP stdio).
+		// A negative uid turns the drop off; 0 (root) is refused.
+		execUID = flag.Int("exec-uid", server.DefaultExecUID, "uid that agent processes run as (Bash, shell, custom tools, MCP stdio); -1 turns the drop off")
+		execGID = flag.Int("exec-gid", server.DefaultExecGID, "gid that agent processes run as")
+		// Development escape of the isolation self-test, off by default (prefer ARTEX_ALLOW_UNISOLATED=1).
+		devNoIsolation = flag.Bool(server.DevNoIsolationFlag, false, "DEVELOPMENT ONLY: start even when the agent isolation self-test fails (legacy alias for ARTEX_ALLOW_UNISOLATED=1); agent processes and file tools may then read the server's keys, config and database credentials")
 		// Offline/atomic secret rotation helper invoked by scripts/rotate-secrets.sh.
 		rotateSecrets       = flag.Bool("rotate-secrets", false, "re-encrypt database secrets from -rotate-old-secret-file to -rotate-new-secret-file, invalidate active JWT sessions, and exit")
 		rotateOldSecretFile = flag.String("rotate-old-secret-file", "", "path to the current secret.key (used with -rotate-secrets)")
@@ -110,6 +135,53 @@ func run() int {
 	// JWT signing key directory (it also holds secret.key, see db.InitSecrets).
 	keyDir := config.KeyDir()
 	log.Printf("[config] JWT key directory: %s", keyDir)
+	// The key files and the config file (which can carry the database DSN) are
+	// owner-only before anything reads or spawns: an agent process must not be able
+	// to read them, or plant one for the next start (secret_perms.go).
+	if err := server.PrepareSecretPermissions(keyDir, cfgPath); err != nil {
+		log.Printf("[config] %v", err)
+		return 1
+	}
+	// Agent processes run as the executor identity, never as the server's root (see
+	// server/execpriv.go). An explicit option that cannot be applied stops the start.
+	priv, err := server.ResolveExecPrivilege(*execUID, *execGID, flagWasSet("exec-uid") || flagWasSet("exec-gid"))
+	if err != nil {
+		log.Printf("[config] %v", err)
+		return 1
+	}
+	if err := server.PrepareExecPrivilege(&priv, *dataDir, keyDir, cfgPath); err != nil {
+		log.Printf("[config] prepare agent isolation failed: %v", err)
+		return 1
+	}
+	// Agent processes get a fixed allowlisted environment (agent_env.go) and, when
+	// the drop is on, the executor identity. The PATH shim must be in place before
+	// anything can start a shell or a stdio MCP server.
+	if err := server.InstallAgentEnvShim(priv); err != nil {
+		log.Printf("[exec] %v", err)
+		return 1
+	}
+	// Tighten an existing key directory before running the isolation self-test: a
+	// host bind mount (typically 0755) masks the image's 0700.
+	keyLockErr := server.LockDownKeyDir(keyDir)
+	// Before the listener opens and any agent runs: check that the isolation above
+	// holds (server/isolation.go). Where the host can isolate agents the start is
+	// fail-closed unless ARTEX_ALLOW_UNISOLATED=1; elsewhere it degrades and says so.
+	dsn, _, dsnErr := config.PostgresDSN()
+	if dsnErr != nil {
+		dsn = ""
+	}
+	selfTest := server.IsolationSelfTest(priv, server.IsolationTargets{
+		DataDir: *dataDir, KeyDir: keyDir, ConfigPath: cfgPath, SkillDir: skillDir, DSN: dsn,
+	})
+	if keyLockErr != nil {
+		selfTest = errors.Join(keyLockErr, selfTest)
+	}
+	allowUnisolated := server.AllowUnisolatedFromEnv() || *devNoIsolation
+	isolation, err := server.EnforceIsolation(runtime.GOOS, priv, selfTest, allowUnisolated)
+	if err != nil {
+		log.Printf("[config] %v", err)
+		return 1
+	}
 	// Proxies whose X-Forwarded-For the login rate limit reads; empty trusts none.
 	trusted, err := server.ParseTrustedProxies(os.Getenv("ARTEX_TRUSTED_PROXIES"))
 	if err != nil {
@@ -119,11 +191,39 @@ func run() int {
 	if len(trusted) > 0 {
 		log.Printf("[config] trusted proxies: %v", trusted)
 	}
-	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithTrustedProxies(trusted))
+	// Execution sandbox: agent commands, custom tools and stdio MCP servers never
+	// run in the panel container in required mode. The runner is unreachable only
+	// by a deliberate operator choice (off) or a broken deployment: the panel then
+	// refuses to start tasks, with no local fallback.
+	sandboxCfg, err := sandbox.PanelConfigFromEnv()
+	if err != nil {
+		log.Printf("[sandbox] invalid configuration: %v", err)
+		return 1
+	}
+	var sandboxClient server.SandboxClient
+	if sandboxCfg.Mode == sandbox.ModeRequired {
+		sandboxClient = sandbox.NewClient(sandboxCfg.RunnerURL, sandboxCfg.RunnerToken)
+		hctx, hcancel := context.WithTimeout(ctx, 5*time.Second)
+		h, herr := sandboxClient.Health(hctx)
+		hcancel()
+		if herr != nil || !h.OK || !h.Docker {
+			log.Printf("[sandbox] ARTEX_SANDBOX=required: runner is currently unavailable; tasks will be refused until artex-runner is healthy (runner_url=%s err=%v)", sandboxCfg.RunnerURL, herr)
+		} else {
+			log.Printf("[sandbox] ARTEX_SANDBOX=required: connected to artex-runner (runner_url=%s workers=%d version=%s)", sandboxCfg.RunnerURL, h.Workers, h.Version)
+		}
+	} else {
+		server.LogSandboxOffBanner()
+	}
+	srv := server.New(ctx, mgr, skillDir, *dataDir, keyDir, server.WithSecretScrub(), server.WithAgentEnv(), server.WithExecPrivilege(priv), server.WithIsolationStatus(isolation), server.WithTrustedProxies(trusted), server.WithSandbox(sandboxClient, sandboxCfg.Mode))
+	// ReadTimeout bounds how long the request headers and body may take to
+	// arrive. It does not limit how long a handler runs, so the event streams
+	// stay open. WriteTimeout is left unset: a write deadline would cut them.
 	httpSrv := &http.Server{
 		Addr:              *addr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Minute,
+		IdleTimeout:       2 * time.Minute,
 	}
 
 	go func() {
@@ -140,6 +240,10 @@ func run() int {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
+	// The health writer flushes on ctx cancellation. Wait for it before the
+	// deferred manager close, so the last cooling-off window is not written at a
+	// closed database.
+	srv.FlushLLMHealth()
 	return 0
 }
 

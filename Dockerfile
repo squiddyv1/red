@@ -4,7 +4,9 @@
 # the complete image from source. No prebuilt binary in the build context is needed,
 # so a fresh `git clone` builds — dist/ is git-ignored and is no longer required.
 #
-#   frontend (web) -> Go binary with embedded UI (build) -> runtime image
+#   frontend (web) -> Go binary with embedded UI (build) -----> panel (last, default)
+#                                                        \___> worker (sandbox)
+#   tools (python + the agent recon toolset) is shared by both runtime targets.
 #
 # The Go binary is produced by build.sh with the same flags the release workflow's
 # binaries job uses, so the image binary and the published release binary come from
@@ -43,8 +45,25 @@ RUN ARTEX_SKIP_FRONTEND=1 \
     ARTEX_BUILD_VERSION="${ARTEX_VERSION}" \
     bash ./build.sh --target "${TARGETOS:-linux}/${TARGETARCH:-amd64}"
 
-# ---------------------------------------------------------------- runtime ---
-FROM python:3.12-slim-bookworm
+# ------------------------------------------------------------ exec wrapper ---
+# artex-exec-wrap is PID 1 of the sandbox worker (reaps orphans) and runs each
+# exec in its own process group with a hard timeout; it also provides the
+# /proc-based kill of every executor process.
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS wrap-build
+WORKDIR /src
+COPY go.mod go.sum ./
+COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" \
+    -o /out/artex-exec-wrap ./cmd/artex-exec-wrap
+
+# ------------------------------------------------------- agent toolset ---
+# Everything an agent process may run, shared by the panel and the sandbox
+# worker so the worker is not a slimmer, second-class image. It deliberately
+# contains no ARTEX binary or application files: the two runtime targets below
+# add those.
+FROM python:3.12-slim-bookworm AS tools
 ARG TARGETARCH
 # Common tools: ripgrep / curl / vim, plus a set of recon staples (add/remove as needed).
 # Node 22.x comes from NodeSource: bookworm's apt nodejs is 18, Playwright requires >=20,
@@ -89,20 +108,31 @@ RUN set -eux; \
     nuclei -version >/dev/null; httpx -version; subfinder -version; katana -version; \
     ffuf -V >/dev/null; dalfox --version >/dev/null 2>&1 || true; sqlmap --version >/dev/null
 
-# Preinstall Playwright MCP and CLI (globally) so no npx network download is needed at runtime.
-# @playwright/mcp: browser MCP runs directly via `npx @playwright/mcp` (installed globally, no -y/@latest needed).
+# Preinstall Playwright MCP and CLI (globally) so no network download is needed at runtime.
+# @playwright/mcp: the seeded browser MCP runs the playwright-mcp binary directly.
+# `npx @playwright/mcp` is not used: it queries the npm registry on every start even
+# with the package installed globally, which failed offline and ignored the pin.
 # @playwright/cli: provides playwright-cli, verified with --help right after install.
 # Then install playwright (browser management) and preinstall chromium plus its system
 # dependencies via --with-deps, so MCP/CLI work on first start inside the container
 # without downloading browsers over the network.
+# @playwright/mcp and @playwright/cli bundle their own playwright-core, which expects a
+# different Chromium build than playwright itself installs, so run the playwright-core
+# binary npm links for @playwright/mcp to install that build too; without it neither can
+# launch a browser. (playwright-core's exports map hides cli.js from require.resolve.)
 # This must run BEFORE bbot: bbot's gowitness setup downloads an x86_64 Chrome that cannot
 # run in this arm64 image, then falls back to `which chromium`; the symlink below gives it
 # the bundled arm64 Chromium so its dry-run passes.
 RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
     && playwright-cli --help \
     && playwright install --with-deps chromium \
+    && "$(npm root -g)/@playwright/mcp/node_modules/.bin/playwright-core" install chromium \
     && ln -sf /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome /usr/local/bin/chromium \
     && rm -rf /var/lib/apt/lists/*
+# Agent processes run as the executor with HOME and XDG_CACHE_HOME in the data
+# directory (server/execpriv_unix.go); the browsers installed above stay in root's
+# cache, which /root's 0711 lets the executor reach.
+ENV PLAYWRIGHT_BROWSERS_PATH=/root/.cache/ms-playwright
 
 # bbot recursive recon orchestrator (#117): blacklanternsecurity/bbot, AGPL-3.0
 # (same license as ARTEX; standalone CLI dependency, not linked code). Pinned
@@ -120,7 +150,79 @@ RUN set -eux; \
     bbot --dry-run -t example.com -m wafw00f,paramminer_getparams,lightfuzz,sslcert,gowitness --no-color >/tmp/bbot-dry.log 2>&1 || true; \
     ! grep -qE "Installing|ERRR|CRITICAL" /tmp/bbot-dry.log || { cat /tmp/bbot-dry.log; exit 1; }
 
+# ------------------------------------------------------ nuclei templates ---
+# nuclei ships no templates in the binary: without a set it tries to clone
+# projectdiscovery/nuclei-templates into $HOME on first run. In the sandbox the
+# only route out is the per-task egress proxy (approved scope only), so that
+# clone fails softly and a scan runs with an empty template set. Bake a pinned
+# set at a fixed path instead and point nuclei at it, so neither the worker nor
+# the panel depends on HOME or on runtime network access. The directory stays
+# root-owned and world-readable; scans never need to write to it.
+ARG NUCLEI_TEMPLATES_VERSION=v10.5.1
+ARG NUCLEI_TEMPLATES_COMMIT=79fb682760ab3d5b0e22afbb44709353cbebf023
+RUN set -eux; \
+    git clone --quiet --depth 1 --branch "$NUCLEI_TEMPLATES_VERSION" \
+      https://github.com/projectdiscovery/nuclei-templates /opt/nuclei-templates; \
+    commit="$(git -C /opt/nuclei-templates rev-parse HEAD)"; \
+    if [ "$commit" != "$NUCLEI_TEMPLATES_COMMIT" ]; then \
+      echo "nuclei-templates commit mismatch: want $NUCLEI_TEMPLATES_COMMIT got $commit" >&2; exit 1; \
+    fi; \
+    rm -rf /opt/nuclei-templates/.git; \
+    count="$(find /opt/nuclei-templates -name '*.yaml' | wc -l)"; \
+    echo "baked nuclei templates: $count"; \
+    test "$count" -gt 10000
+ENV NUCLEI_TEMPLATES_DIR=/opt/nuclei-templates \
+    DISABLE_NUCLEI_TEMPLATES_PUBLIC_DOWNLOAD=true
+# Keep this a check, not an update: -duc stops the routine update check first.
+RUN set -eux; \
+    templates="$(nuclei -tl -silent -duc | wc -l)"; \
+    echo "nuclei templates visible at build time: $templates"; \
+    test "$templates" -gt 10000
+
+# No setuid or setgid programs (su, passwd, mount, bbot's chrome_sandbox, ...):
+# the panel's executor and the sandbox worker both run as an unprivileged uid
+# and must not regain root through one, even without no-new-privileges.
+# /root's 0711 is what lets uid 10001 traverse to the Playwright browsers under
+# /root/.cache/ms-playwright (PLAYWRIGHT_BROWSERS_PATH).
+RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + && chmod 0711 /root
+
+# ---------------------------------------------------------------- worker ---
+# The disposable per-task container the agent runs in (CONTRACT.md §4): uid/gid
+# 10001, read-only rootfs, cap-drop ALL, no-new-privileges, a pids/memory/cpu
+# limit, tmpfs /tmp and /home/exec, and exactly one bind mount: the task
+# workspace at /workspace. It joins only its task's internal network, so its
+# only route out is the per-task egress proxy. Compose builds this target as
+# artex-worker:local; `docker build .` still produces the panel (last stage).
+FROM tools AS worker
+COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
+RUN set -eux; \
+    chmod 0755 /usr/local/bin/artex-exec-wrap; \
+    groupadd -g 10001 exec; \
+    useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
+    mkdir -p /workspace /home/exec; \
+    chown -R 10001:10001 /workspace /home/exec
+
+USER 10001:10001
+WORKDIR /workspace
+ENV HOME=/home/exec \
+    LANG=C.UTF-8 \
+    TERM=xterm
+CMD ["sleep", "infinity"]
+
+# ----------------------------------------------------------------- panel ---
+# Last stage: `docker build .` and `docker compose build artex` both default to
+# it. It adds the ARTEX binary, its entrypoint and the executor's passwd entry
+# on top of the shared toolset.
+FROM tools AS panel
 WORKDIR /app
+# A passwd and group entry for the agent executor (the default -exec-uid and
+# -exec-gid, 10001). Agent processes and stdio MCP servers run as that uid, and
+# programs that look their own user up refuse to start without an entry: ssh
+# exits with "No user exists for uid 10001". The home is the executor home the
+# server prepares under the data directory. A custom -exec-uid needs its own entry.
+RUN groupadd --gid 10001 artex-exec \
+    && useradd --uid 10001 --gid 10001 --no-create-home --home-dir /app/data/exec-home \
+       --shell /usr/sbin/nologin artex-exec
 # Binary compiled from source in the build stage above.
 COPY --from=build /out/artex /app/artex
 # Daemon startup script: relaunches the process after a crash and forwards SIGTERM
@@ -129,7 +231,7 @@ COPY --from=build /out/artex /app/artex
 COPY start.sh /app/start.sh
 # Secrets-at-rest key rotation (README: "Rotating the keys").
 COPY scripts/rotate-secrets.sh /app/scripts/rotate-secrets.sh
-RUN chmod +x /app/artex /app/start.sh /app/scripts/rotate-secrets.sh && mkdir -p /app/keys
+RUN chmod +x /app/artex /app/start.sh /app/scripts/rotate-secrets.sh && mkdir -p -m 0700 /app/keys
 COPY skills/ /app/skills/
 # persistence points: data/ (SQLite, task files) and keys/ (jwt.key, via ARTEX_JWT_KEY_DIR)
 VOLUME ["/app/data", "/app/keys"]

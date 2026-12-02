@@ -52,7 +52,7 @@ The asset graph records what has been discovered. The exploration graph records 
 
 For the Docker installation:
 
-- Docker Engine with the Compose plugin
+- Docker Engine with the Compose plugin and the buildx plugin. Rootless Podman is not supported: the sandbox runner mounts `/var/run/docker.sock`.
 - An Anthropic or OpenAI API key for agent execution, or a compatible provider such as Ollama
 
 For a local source build:
@@ -93,13 +93,29 @@ cd red
 cp .env.example .env
 ```
 
-Edit `.env` and replace the PostgreSQL password. Add an LLM key now or configure it later in the console, then run:
+Edit `.env`, replace the PostgreSQL password, and set `ARTEX_RUNNER_TOKEN` to a
+random value (for example `openssl rand -hex 24`). Add an LLM key now or
+configure it later in the console, then run:
 
 ```bash
-docker compose up -d --build
+docker compose build artex artex-runner
+docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose up -d
 ```
 
-The image is built from the local checkout. Application data, skills, keys, and the PostgreSQL volume persist across container rebuilds.
+The images are built from the local checkout. Application data, skills, keys, and the PostgreSQL volume persist across container rebuilds.
+
+Agent commands run in disposable per-task worker containers created by
+`artex-runner`. The worker image is built from the same `tools` stage as the
+panel, so it has the same recon toolset. The sandbox is required by default: if
+the runner is unhealthy, the console refuses to start a task and pauses a
+running one rather than falling back to executing in the panel. The runner is
+the only service with the
+Docker socket; the panel reaches it over an internal network. See
+[docs/SANDBOX.md](docs/SANDBOX.md) for the components, the egress allowlist and
+the explicit degraded mode (`ARTEX_SANDBOX=off`).
+
+`POSTGRES_PASSWORD` is passed to the server as its own variable and percent-encoded into the connection URL, so a password may contain `/`, `?`, `%`, `@`, `:` or spaces. In `.env`, quote a value that contains `#`, and write `$$` for a literal `$`. An explicit `ARTEX_PG_DSN` still overrides the assembled URL.
 
 The web console listens on `127.0.0.1:8787` by default. Use an SSH tunnel or a correctly configured reverse proxy for remote access. The Docker publish address and trusted-proxy settings are documented in `.env.example`.
 
@@ -151,6 +167,36 @@ Keep `config.json`, `.env`, signing keys, and runtime data out of version contro
 
 Set `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` before startup, or configure a provider in the console. Supported provider modes include Anthropic, OpenAI, OpenAI Responses, and Ollama. Agent profiles can use different models and tool permissions.
 
+### Run budgets
+
+Run budgets are off by default. Unset or `0` means unlimited, and behavior is unchanged.
+
+| Variable | Caps |
+| --- | --- |
+| `ARTEX_TASK_BUDGET_TOKENS` | Tokens for a whole task: its planner rounds and all its workers |
+| `ARTEX_TASK_BUDGET_TURNS` | Turns for a whole task |
+| `ARTEX_INTENT_BUDGET_TOKENS` | Tokens for one worker run (intent) |
+| `ARTEX_INTENT_BUDGET_TURNS` | Turns for one worker run |
+
+A child level never gets more than its parent has left: an intent's effective budget is the smaller of its own cap and the task's remaining budget above the wrap-up reserve. A worker is not dispatched when the remaining task budget cannot cover its estimated cost: the average of the task's finished workers, else 50,000 tokens and 10 turns, never above the intent cap.
+
+A normal planner round is only started when the remaining budget covers the planner estimate and the next worker. When the remaining budget reaches the wrap-up reserve (the larger of 5% and 20,000 tokens, and 2 turns), the task enters a forced wrap-up: the planner makes the final goal judgment and may not dispatch new intents or goals, and workers may only write back (`record_fact`, `insert_assets`, `report_finding`, `update_finding_report`). The task then ends `done` if its goals are met, otherwise `timeout`. Once lifetime spend passes the task budget plus the reserve, the final planner round is skipped, so an over-budget task cannot spend more.
+
+Spend already in `llm_usage` (planner, worker, judge and compactor calls) is restored when a task's budget ledger is created, including after a restart: a restored task already inside the wrap-up reserve only has that reserve left, so it wraps up instead of starting another worker. Chat, goal decomposition and side questions are not counted. Per-worker and per-planner averages are not restored (usage rows carry no run boundary), so estimates start from the defaults until a run finishes.
+
+Automatic revival from agent tools refuses timed-out, settling and budget-exhausted tasks. An explicit resume from the console or the chat still works while no run budget is exhausted.
+
+Example:
+
+```
+ARTEX_TASK_BUDGET_TOKENS=1000000
+ARTEX_TASK_BUDGET_TURNS=400
+ARTEX_INTENT_BUDGET_TOKENS=200000
+ARTEX_INTENT_BUDGET_TURNS=40
+```
+
+Practical floor: below 50,000 task tokens no worker starts; 50,000–70,000 typically gives one worker and then the wrap-up. Pick well above 70,000 for real exploration.
+
 ### Ports
 
 | Port | Purpose |
@@ -194,6 +240,18 @@ Configure the trusted-proxy CIDRs documented in `.env.example` before relying on
 6. Generate the task report after reviewing the results.
 
 Manual retest conclusions are `Still reproducible`, `Fixed`, or `Cannot confirm`. Original reports and evidence remain available.
+
+## Multi-provider workers
+
+In **System > LLM Profiles**, configure every provider you want to use. In the system settings, set the concurrent worker count to at least 2 before starting a task; the count applies to subsequently started tasks. In **System > Agents > Worker**, leave the model set to follow the task; a fixed Worker model takes precedence over rotation.
+
+When creating a task, select at least two profiles in **LLM config chain**, arrange their order, and enable **Enable multi-LLM worker rotation**. For an existing task, open its LLM config control, change the switch or the profile order, and save.
+
+Rotation assigns successive worker intents A, B, A, B, regardless of completion order. Separate intents can run concurrently on different providers; each intent keeps its selected provider unless it fails over. Planner and other unbound roles continue using the task's current profile. Turning rotation off restores ordered task-level failover.
+
+An excluded provider is skipped, so an intent pinned to an exhausted profile falls back to the task's current profile instead of retrying it; rotation keeps cycling the whole list and does not rebalance around a dead provider. Saving the chain resets exhausted profiles. Changes do not interrupt in-flight calls. The rotation cursor starts again after a server restart and saving the chain does not reset it; the profile order and switch remain persisted.
+
+Task creation and `PUT /api/tasks/{id}/llm` accept `llm_rotate: true` alongside the ordered `llm_profile_ids`. Omitting `llm_rotate` on an update preserves its value.
 
 ## Browser traffic capture
 
@@ -254,7 +312,9 @@ For a Docker installation, the equivalent manual update is:
 
 ```bash
 git pull
-docker compose up -d --build
+docker compose build artex artex-runner
+docker compose --profile build-only build artex-worker artex-egress-proxy
+docker compose up -d
 ```
 
 The backend applies schema changes at startup. Persistent volumes, `data/`, `keys/`, and `skills/` are not replaced by a Git pull.
@@ -268,7 +328,7 @@ Run `scripts/rotate-secrets.sh` when `jwt.key` or `secret.key` may have been exp
 ARTEX_PG_DSN="$ARTEX_PG_DSN" scripts/rotate-secrets.sh --key-dir ./keys
 
 # Docker Compose
-docker compose exec artex sh -c '/app/scripts/rotate-secrets.sh --key-dir /app/keys --dsn "$ARTEX_PG_DSN" --artex-bin /app/artex'
+docker compose exec artex /app/scripts/rotate-secrets.sh --key-dir /app/keys --artex-bin /app/artex
 docker compose restart artex
 ```
 
@@ -303,6 +363,15 @@ Run checks with:
 ```bash
 go test ./...
 cd web && npm run check && npm run build
+```
+
+Scan the Go module for known vulnerabilities (the same check CI runs with
+[govulncheck](https://go.dev/blog/govulncheck); it uses the Go version in `go.mod`
+and reports only vulnerabilities reachable from this module):
+
+```bash
+go install golang.org/x/vuln/cmd/govulncheck@latest
+govulncheck ./...
 ```
 
 The full Go test suite needs a PostgreSQL test database. For a backend-free console preview:

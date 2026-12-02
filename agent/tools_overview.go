@@ -136,8 +136,8 @@ func (t *ToolSet) graphOverview() actool.CoreTool {
 	return t.readExpTool("graph_overview",
 		"(Exploration graph) distilled situational summary: asset counts, sites without endpoints, frontier, findings, hints (strategic hints from the human/main agent — must be incorporated when generating intents). Call it first when planning.",
 		obj(map[string]any{}),
-		func(context.Context, json.RawMessage) (actool.Result, error) {
-			return jsonResult(t.graphOverviewData())
+		func(ctx context.Context, _ json.RawMessage) (actool.Result, error) {
+			return jsonResult(t.graphOverviewDataFor(ctx, true))
 		})
 }
 
@@ -151,15 +151,30 @@ func (t *ToolSet) graphOverview() actool.CoreTool {
 // and worker.execute pass a task-bound store). The catalog's seed-only ToolSet is
 // built with nil stores but only ever reads Name()/Description()/InputSchema().
 func (t *ToolSet) graphOverviewData() map[string]any {
+	return t.graphOverviewDataFor(context.Background(), true)
+}
+
+// graphOverviewDataFor is graphOverviewData with a query context and a planning
+// flag: planning adds the large-graph focus (open-goal counts, continuation
+// candidates), which the worker's overview does not need.
+func (t *ToolSet) graphOverviewDataFor(ctx context.Context, planning bool) map[string]any {
 	out := map[string]any{}
 	// goals summary folded in so the planner needn't call list_goals each round.
-	goals, _ := t.ts.ListByKind(db.KindGoal, 100)
+	// Open goals sort first, so a large met-history cannot evict an old open goal
+	// from the visible window.
+	goals, _ := t.ts.PlanningGoalsContext(ctx, 100)
 	gsum := make([]map[string]any, 0, len(goals))
 	for _, g := range goals {
 		p := payloadMap(g)
 		gsum = append(gsum, map[string]any{"id": g.ID, "state": g.State, "text": p["text"]})
 	}
 	out["goals"] = gsum
+	if ready, err := t.ts.CountReadyIntents(); err == nil {
+		out["frontier_ready"] = ready
+	}
+	if planning {
+		t.planningFocusOverview(ctx, out)
+	}
 	// hints: strategic hints attached to the graph by the human/main agent via
 	// add_hint; folded in so the planner reads them every round when generating
 	// intents (otherwise they'd be write-only).
@@ -167,7 +182,9 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 	hsum := make([]map[string]any, 0, len(hints))
 	for _, h := range hints {
 		p := payloadMap(h)
-		hint := map[string]any{"id": h.ID, "state": h.State, "text": p["text"]}
+		// origin lets the user-message renderers keep the operator's own hints
+		// outside the data envelope (#124, F3).
+		hint := map[string]any{"id": h.ID, "state": h.State, "text": p["text"], "origin": h.Origin}
 		if findingTrafficBindingEnabled() && p["traffic_refs"] != nil {
 			hint["traffic_refs"] = p["traffic_refs"]
 		}
@@ -223,6 +240,17 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		}
 	}
 	out["running_intents"] = compactIntents(running, parentsOf, yieldsOf)
+	// Paused work used to disappear from open/running/recent_done altogether,
+	// making the planner unable to cite the human hold and prone to redispatch.
+	// Filter in SQL, so an old paused intent is not hidden by newer terminal work.
+	paused, pausedTotal, pausedErr := t.ts.NodesPage(db.NodeFilter{Kinds: []string{db.KindIntent}, States: []string{"paused"}}, 1, 100)
+	if pausedErr != nil {
+		out["paused_intents_error"] = "Paused work could not be read; do not infer that the queue is empty."
+	} else {
+		out["paused_intents"] = compactIntents(paused, parentsOf, yieldsOf)
+		out["paused_intents_total"] = pausedTotal
+		out["paused_work_instruction"] = "Human-paused work must not be duplicated or silently resumed. If remaining work depends on it, report_planning_wait using its ID. A pause is not completion."
+	}
 	// done_intents_total: the total number of finished intents (done/blocked/exhausted),
 	// named in parallel with recent_done_intents — the latter is just its newest windowed
 	// view. Side by side the two keys are self-describing: "you're seeing N of total", so
@@ -297,7 +325,7 @@ func (t *ToolSet) graphOverviewData() map[string]any {
 		if hidden(n.ID) {
 			continue // folded into a digest and still cold — see cold_digests
 		}
-		m := compactNode(n)
+		m := compactFact(n) // summary capped at factSummaryMax (#124, F3)
 		if from := factFrom[n.ID]; from > 0 {
 			m["from_intent"] = from // which intent produced this fact
 		}
@@ -713,7 +741,8 @@ func compactNode(n *db.Node) map[string]any {
 	return m
 }
 
-// compactFinding is compactNode plus the vuln-specific vulnclass/severity.
+// compactFinding is compactNode plus the vuln-specific vulnclass/severity and
+// the triage status mirrored onto the node payload by the finding setters.
 func compactFinding(n *db.Node) map[string]any {
 	p := payloadMap(n)
 	m := map[string]any{"id": n.ID, "state": n.State, "summary": p["summary"]}
@@ -725,6 +754,9 @@ func compactFinding(n *db.Node) map[string]any {
 	}
 	if sv, ok := p["severity"]; ok && sv != nil && sv != "" {
 		m["severity"] = sv
+	}
+	if st, ok := p["status"]; ok && st != nil && st != "" {
+		m["status"] = st
 	}
 	return m
 }

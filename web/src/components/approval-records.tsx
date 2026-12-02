@@ -34,6 +34,7 @@ import type {
   InterceptDetail,
   InterceptPending,
   InterceptReviewInput,
+  InterceptTarget,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -59,6 +60,43 @@ function originLabel(row: InterceptApprovalRow) {
   if (row.task_id) return row.task_id;
   if (row.conversation_id) return `Conversation #${row.conversation_id}`;
   return "—";
+}
+
+const targetOutcomeLabels: Record<InterceptTarget["outcome"], string> = {
+  requested: "Awaiting approval",
+  pinned: "Pinned",
+  denied: "Not approved",
+  pin_match: "Covered by pin",
+  exempt: "Exempt",
+  rule_blocked: "Blocked by rule",
+  resolve_failed: "Could not resolve",
+  too_many: "Too many targets",
+  gate_unavailable: "Gate unavailable",
+};
+
+function targetLabel(t: InterceptTarget) {
+  return t.port ? `${t.host}:${t.port}` : `${t.host} (every port)`;
+}
+
+// TargetRow shows what one target request asks the operator to decide: the
+// host and port, and the addresses an approval pins.
+function TargetRow({ target }: { target: InterceptTarget }) {
+  const addresses = target.pinned_ips?.length ? target.pinned_ips : target.resolved_ips;
+  return (
+    <div className="flex min-w-0 flex-col gap-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-foreground">{targetLabel(target)}</span>
+        <span className="text-muted-foreground">{targetOutcomeLabels[target.outcome] ?? target.outcome}</span>
+        {target.name_only_effective ? <span className="text-muted-foreground">· name only (egress proxy)</span> : null}
+        {target.exempt_void ? <span className="text-muted-foreground">· exemption void</span> : null}
+        {target.pin_version ? <span className="text-muted-foreground">· pin v{target.pin_version}</span> : null}
+      </div>
+      <div className="break-words text-muted-foreground [overflow-wrap:anywhere]">
+        {addresses.length ? addresses.join(", ") : "No address was resolved"}
+        {target.resolver ? ` · resolver: ${target.resolver}` : ""}
+      </div>
+    </div>
+  );
 }
 
 function ApprovalOrigin({ row, detail = false }: { row: InterceptApprovalRow; detail?: boolean }) {
@@ -406,6 +444,22 @@ export function ApprovalDetail({
           <p className="whitespace-pre-wrap break-words text-sm leading-7 [overflow-wrap:anywhere]">
             {current.reason?.replace(/^\[model\]\s*/, "") || "No approval reason recorded"}
           </p>
+          {audit?.targets?.length ? (
+            <div className="flex min-w-0 flex-col gap-2 rounded-xl border bg-background/60 p-3">
+              <h4 className="font-medium text-muted-foreground text-xs">
+                {current.decision_source === "target" ? "Target decision" : "Requested targets"}
+              </h4>
+              {audit.targets.map((target, index) => (
+                <TargetRow key={`${target.host}:${target.port}:${index}`} target={target} />
+              ))}
+              {current.status === "pending" && audit.targets.some((target) => target.outcome === "requested") ? (
+                <p className="text-muted-foreground text-[11px]">
+                  Approving pins the resolved addresses for this task or conversation until the operator revokes them.
+                  Denying executes nothing.
+                </p>
+              ) : null}
+            </div>
+          ) : null}
           {audit?.decision_reason ? <p className="text-sm">{audit.decision_reason}</p> : null}
           {audit?.effective_action ? (
             <p className="text-sm">Final action: {actionLabels[audit.effective_action]}</p>

@@ -23,7 +23,9 @@ import { Input } from "@/components/ui/input";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
+import { updateQuery } from "@/lib/navigation";
 import type { WorkspaceEntry, WorkspaceFile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -52,7 +54,7 @@ type EditState = {
 };
 
 export default function WorkspacePage() {
-  const [path, setPath] = React.useState("");
+  const [path, setPath] = useQueryState("path", "");
   const [entries, setEntries] = React.useState<WorkspaceEntry[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [edit, setEdit] = React.useState<EditState | null>(null);
@@ -60,21 +62,34 @@ export default function WorkspacePage() {
   const [mkdirName, setMkdirName] = React.useState("");
   const uploadRef = React.useRef<HTMLInputElement>(null);
 
+  // A late response from a previous directory must not overwrite the current one.
+  const loadSequence = React.useRef(0);
   const load = React.useCallback((p: string) => {
+    const sequence = ++loadSequence.current;
     setLoading(true);
     api
       .workspaceList(p)
       .then((r) => {
+        if (sequence !== loadSequence.current) return;
         setEntries(r.entries);
-        setPath(r.path);
+        // The server may normalize the path (trailing slash, "."); keep the URL in
+        // step with what it returned without adding a history entry.
+        if (r.path !== p) updateQuery({ path: r.path || null }, "replace");
       })
-      .catch((e) => toast.error(`Failed to read directory: ${(e as Error).message}`))
-      .finally(() => setLoading(false));
+      .catch((e) => {
+        if (sequence === loadSequence.current) toast.error(`Failed to read directory: ${(e as Error).message}`);
+      })
+      .finally(() => {
+        if (sequence === loadSequence.current) setLoading(false);
+      });
   }, []);
 
   React.useEffect(() => {
-    load("");
-  }, [load]);
+    load(path);
+    return () => {
+      loadSequence.current++;
+    };
+  }, [load, path]);
 
   const crumbs = React.useMemo(() => {
     const parts = path ? path.split("/") : [];
@@ -182,7 +197,7 @@ export default function WorkspacePage() {
             {i > 0 && <span className="text-muted-foreground">/</span>}
             <button
               type="button"
-              onClick={() => load(c.path)}
+              onClick={() => setPath(c.path)}
               className={cn(
                 "max-w-[160px] truncate rounded-full px-2 py-0.5 font-mono transition-colors hover:bg-accent",
                 i === crumbs.length - 1 ? "text-foreground font-medium" : "text-muted-foreground",
@@ -218,7 +233,7 @@ export default function WorkspacePage() {
                   <TableCell>
                     <button
                       type="button"
-                      onClick={() => (e.dir ? load(e.path) : openFile(e))}
+                      onClick={() => (e.dir ? setPath(e.path) : openFile(e))}
                       className="flex items-center gap-2 text-left hover:underline"
                     >
                       {e.dir ? (

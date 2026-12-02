@@ -32,6 +32,7 @@ export interface Task {
   tokens?: TokenTotal; // whole-task token consumption
   llm_profile_id?: number; // LLM profile used; absent = default profile
   llm_profile_ids?: number[]; // ordered task-level failover chain
+  llm_rotate?: boolean; // distribute worker intents across the ordered profiles (per-intent rotation)
   active_llm_profile_id?: number; // profile used by the next LLM call
   llm_failover_state?: "default" | "ready" | "chain_exhausted" | string;
   llm_failover_reason?: string;
@@ -39,6 +40,15 @@ export interface Task {
   archive_blocked_by_task_id?: string; // live direct dependent that must be archived first
   company_ids?: number[]; // associated company scopes; current company assets join the task at creation
   coverage_enabled?: boolean; // asset coverage feature switch (fixed at creation, on by default); false = do not compute/show coverage
+  planning?: TaskPlanning; // planner recovery state; task detail only, absent without a planner_progress row
+}
+
+// TaskPlanning is the planner_progress row of GET /tasks/{id}.
+export interface TaskPlanning {
+  state: "active" | "waiting" | "stalled" | "retrying" | "needs_attention" | string;
+  reason: string;
+  failures: number;
+  next_check_at: string | null; // RFC3339; null while waiting for new input or a Resume
 }
 
 export interface TaskCategory {
@@ -362,6 +372,9 @@ export interface TaskScopeRow {
   value?: string;
   source: "auto" | "agent" | "manual";
   reason?: string;
+  // Operator-approved scope authorizes scoped reads and target-gate decisions;
+  // agent and auto rows are coverage-only until an operator approves them.
+  approved_by_operator: boolean;
 }
 
 export type CompanyScopeKind = "domain" | "ip" | "cidr" | "icp" | "keyword";
@@ -481,6 +494,13 @@ export type FindingStatus =
   | "duplicate"
   | "risk_accepted";
 
+// VerificationStatus is the automated proof-of-exploitation outcome (S1),
+// distinct from the human triage status above.
+export type VerificationStatus = "verified" | "unverified" | "blocked" | "not_assessed" | "false_positive";
+
+// Report stage after triage: a finding can be confirmed and submitted at the same time.
+export type FindingReportState = "none" | "submitted" | "accepted" | "rejected" | "duplicate";
+
 // FindingAsset is an asset bound to a vulnerability (label pre-rendered by the backend).
 export interface FindingAsset {
   id: string;
@@ -493,12 +513,18 @@ export interface Finding {
   evidence_version?: number;
   report_evidence_version?: number;
   report_stale?: boolean;
+  poe_level?: number; // proof-of-exploitation level (3 or 4 when verified); 0 = none declared
+  verification_status?: VerificationStatus; // automated verification outcome (S1)
+  verification_note?: string; // why the status was reached; empty when verified
+  counterevidence?: string; // what was tested and did not work; optional, omitted when empty
+  confidence_rationale?: string; // why the conclusion holds; optional, omitted when empty
   id: string;
   finding_id?: string; // row id in the standalone findings table, the handle for status updates (may be missing for old in-task nodes)
   vulnclass: string;
   name?: string; // vulnerability name; display falls back to vulnclass when empty
   severity: Severity;
   status: FindingStatus;
+  report_state?: FindingReportState; // workflow stage after triage; defaults to none
   summary: string;
   evidence: string;
   report?: string; // detailed report (Markdown); returned only by the detail endpoint, empty in lists
@@ -582,6 +608,8 @@ export interface FindingDuplicateResolveResult {
 export interface FindingStats {
   total: number;
   pending: number;
+  submitted: number;
+  accepted: number;
   critical: number;
   high: number;
   medium: number;
@@ -605,12 +633,16 @@ export interface FindingQuery {
   pageSize: number;
   severity?: "all" | Severity;
   status?: "all" | FindingStatus;
+  reportState?: "all" | FindingReportState;
+  verificationStatus?: "all" | VerificationStatus;
   vulnclass?: string;
   task?: string; // task id; "all"/empty = no task filter
   query?: string;
   sort?: "severity" | "time";
   // asset tree node key; selecting a node selects its whole subtree. Empty = no asset filter.
   assetScope?: string;
+  // company id from the sidebar switcher; also narrows the asset tree. Empty = all companies.
+  company?: string;
 }
 
 // ---- Findings by asset (asset view) ----
@@ -915,6 +947,17 @@ export interface TrafficExchange {
   status: number;
   content_type: string;
   resp_len: number;
+  // At least one capture rewrite rule changed this exchange; the row shows the
+  // original request and response, never the rewritten values.
+  rewritten?: boolean;
+}
+
+export interface TrafficRewriteStats {
+  large_responses: number;
+  capacity_refusals: number;
+  tombstone_drops: number;
+  conversions: number;
+  sweeps: number;
 }
 
 export interface TrafficResp {
@@ -925,12 +968,175 @@ export interface TrafficResp {
   page?: number;
   size?: number;
   exchanges?: TrafficExchange[];
+  // Proxy-side rewrite counters since start.
+  rewrite?: TrafficRewriteStats;
+}
+
+// ---- capture-proxy rewrite rules (GET/POST/PUT/DELETE /traffic/rewrite-rules) ----
+export type TrafficRewritePhase = "request" | "response";
+
+export type TrafficRewriteActionType =
+  | "set_method"
+  | "set_path_query"
+  | "replace_url"
+  | "delete_header"
+  | "set_header"
+  | "replace_header"
+  | "set_body"
+  | "replace_body"
+  | "set_status";
+
+// A header matcher matches by name; an empty value_regex only tests presence.
+export interface TrafficRewriteHeaderMatcher {
+  name: string;
+  value_regex?: string;
+}
+
+// Matchers are ANDed; an absent one is true. status, resp_headers and
+// resp_body_regex are response-phase only.
+export interface TrafficRewriteMatchers {
+  methods?: string[];
+  host?: string;
+  url_regex?: string;
+  headers?: TrafficRewriteHeaderMatcher[];
+  body_regex?: string;
+  status?: string[];
+  resp_headers?: TrafficRewriteHeaderMatcher[];
+  resp_body_regex?: string;
+}
+
+// One action of a rule. A sensitive value is never returned: the action carries
+// value_set instead, and an update that leaves value out keeps the stored one
+// when exactly one stored sensitive action matches its type, header and regex.
+export interface TrafficRewriteAction {
+  type: TrafficRewriteActionType;
+  name?: string; // header actions
+  regex?: string; // replace_* actions
+  value?: string;
+  sensitive?: boolean;
+  value_set?: boolean;
+}
+
+export interface TrafficRewriteLastError {
+  class: string;
+  at: string;
+  count: number;
+}
+
+export interface TrafficRewriteRule {
+  id: number;
+  name: string;
+  enabled: boolean;
+  phase: TrafficRewritePhase;
+  priority: number;
+  matchers: TrafficRewriteMatchers;
+  actions: TrafficRewriteAction[];
+  note: string;
+  created_at: string;
+  updated_at: string;
+  // Why an enabled rule is left out of the running snapshot.
+  load_error?: string;
+  // Most recent run-time error (memory only).
+  last_error?: TrafficRewriteLastError;
+}
+
+// What POST and PUT accept. Create always stores the rule disabled.
+export interface TrafficRewriteRuleInput {
+  name: string;
+  enabled: boolean;
+  phase: TrafficRewritePhase;
+  priority: number;
+  matchers: TrafficRewriteMatchers;
+  actions: TrafficRewriteAction[];
+  note: string;
 }
 
 // Full raw request/response of one exchange (lazy-loaded on row select).
+// stream_kind is set for a recorded WebSocket ("websocket") or SSE ("sse")
+// exchange, whose messages come from the separate stream endpoint.
 export interface TrafficDetail {
   req: string;
   resp: string;
+  stream_count?: number;
+  stream_kind?: "" | "websocket" | "sse";
+}
+
+// Message direction filter: "" = both sides of the conversation.
+export type TrafficStreamDirection = "" | "c2s" | "s2c";
+
+// One recorded WebSocket message or SSE event. Meta rows carry the recorder's
+// dropped-message counts when a stream exceeded its limits.
+export interface TrafficStreamMessage {
+  seq: number;
+  ts: number; // unix seconds
+  direction: "c2s" | "s2c" | "meta";
+  kind: number; // WebSocket opcode: 1 text, 2 binary, 0 for SSE/meta
+  type: "text" | "binary" | "event" | "meta";
+  event?: string;
+  event_id?: string;
+  retry?: number;
+  size: number;
+  // Text payload; binary payloads are base64 (encoding="base64").
+  payload: string;
+  encoding?: "base64";
+  blob?: string; // sha256 of the spilled full payload
+  truncated?: boolean;
+}
+
+export interface TrafficStreamPage {
+  items: TrafficStreamMessage[];
+  // Row total, including meta limit markers (drives pagination).
+  total: number;
+  // Recorded messages only, excluding meta markers (drives the header count).
+  message_total: number;
+}
+
+export interface TrafficReplayHeader {
+  name: string;
+  value: string;
+}
+
+// POST /api/traffic/replay. Host is not sent: the server takes it from url.
+export interface TrafficReplayRequest {
+  method: string;
+  url: string;
+  headers: TrafficReplayHeader[];
+  body: string;
+  body_base64: boolean;
+  // Opt in to the capture proxy's rewrite rules. Off by default: a replay
+  // bypasses them.
+  apply_rules: boolean;
+}
+
+export interface TrafficReplayResult {
+  status: number;
+  headers: TrafficReplayHeader[];
+  raw: string;
+  duration_ms: number;
+  truncated: boolean;
+  // false when the host is in passthrough: the response was not recorded.
+  recorded: boolean;
+}
+
+export interface TrafficHARImportError {
+  index: number;
+  url?: string;
+  reason: string;
+}
+
+export interface TrafficHARImportResult {
+  imported: number;
+  skipped: number;
+  failed: number;
+  truncated?: boolean;
+  errors?: TrafficHARImportError[];
+}
+
+export interface TrafficHARExportMeta {
+  exported: number;
+  matched: number;
+  truncated: boolean;
+  truncatedReason?: string;
 }
 
 // One distinct recorded host with its exchange count (target picker).
@@ -1372,7 +1578,7 @@ export interface AssetInterceptRule {
 }
 
 export interface InterceptPending {
-  decision_source?: "rule" | "model" | "unknown" | "";
+  decision_source?: "rule" | "model" | "target" | "unknown" | "";
   id: number;
   rule_id?: number;
   conversation_id?: number;
@@ -1416,7 +1622,7 @@ export interface JudgeUsage {
 
 export interface InterceptApprovalFilter {
   status?: InterceptPending["status"];
-  decision_source?: "rule" | "model" | "unknown";
+  decision_source?: "rule" | "model" | "target" | "unknown";
 }
 
 // InterceptApprovalRow enriches InterceptPending with conversation/task and rule context.
@@ -1571,6 +1777,39 @@ export interface InterceptAudit {
   output?: string;
   output_truncated?: boolean;
   execution_ended_at?: string;
+  // Targets is set on the rows of the target gate: approval requests, blocks,
+  // and the first use of an exemption or pin version.
+  targets?: InterceptTarget[];
+  merged_ask?: boolean;
+  approver?: string;
+  approver_addr?: string;
+}
+
+// One asset target of a target approval request: what was asked for, the
+// addresses shown to the operator, and the pin it relates to.
+export interface InterceptTarget {
+  host: string;
+  port: number; // 0 = port not declared: every port of the host
+  kind?: "domain" | "ip" | "cidr";
+  resolved_ips: string[];
+  resolver?: string;
+  resolved_at?: string;
+  pin_id?: number;
+  pin_version?: number;
+  pinned_ips?: string[];
+  reason?: "no_pin" | "new_ip" | "revoked";
+  outcome:
+    | "requested"
+    | "pinned"
+    | "denied"
+    | "pin_match"
+    | "exempt"
+    | "rule_blocked"
+    | "resolve_failed"
+    | "too_many"
+    | "gate_unavailable";
+  name_only_effective?: boolean;
+  exempt_void?: boolean;
 }
 export interface InterceptDetail extends InterceptApprovalRow {
   audit: InterceptAudit | null;
@@ -1596,6 +1835,9 @@ export interface TrafficEvidenceSnapshot {
   resp_hash: string;
   req_len: number;
   resp_len: number;
+  // Capture-proxy rewrite provenance, excluded from the snapshot ID.
+  rewritten?: boolean;
+  rewrite_rule_ids?: number[];
 }
 export interface FindingTrafficBinding {
   id: string;

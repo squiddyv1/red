@@ -4,6 +4,7 @@ import * as React from "react";
 
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { updateQuery } from "@/lib/navigation";
 import type { Activity, InterceptExecution } from "@/lib/types";
 
 // Resolve one exact persisted call, independently of transcript pagination.
@@ -48,9 +49,10 @@ export function useApprovalFocus({ taskId, conversationId }: { taskId?: string; 
     };
   }, [taskId, conversationId, revision]);
   const close = React.useCallback(() => {
-    const url = new URL(window.location.href);
-    url.searchParams.delete("approval");
-    window.history.replaceState(null, "", url);
+    // Replace, not push: closing the focus is not a navigation the user should
+    // have to step back through. Notifying subscribers keeps the chat page's
+    // derived `?approval` state in sync.
+    updateQuery({ approval: null }, "replace");
     setState(null);
   }, []);
   return { state, close, retry: () => setRevision((v) => v + 1) };

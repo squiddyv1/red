@@ -5,11 +5,14 @@ export function StatusBadge({
   domain,
   value,
   dot = false,
+  label,
   className,
 }: {
   domain: StatusDomain;
   value: string;
   dot?: boolean;
+  /** Overrides the domain's default label (e.g. "Verified L3"). */
+  label?: string;
   className?: string;
 }) {
   const meta = statusMeta(domain, value);
@@ -22,7 +25,7 @@ export function StatusBadge({
       )}
     >
       {dot && <span className={cn("size-1.5 rounded-full", toneDot[meta.tone])} />}
-      {meta.label}
+      {label ?? meta.label}
     </span>
   );
 }

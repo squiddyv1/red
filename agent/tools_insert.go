@@ -132,6 +132,34 @@ func insertAssetsRuleLoadFailure(err error) (actool.Result, bool) {
 	return actool.Errorf("asset intercept rules are unavailable; insertion refused"), true
 }
 
+// triggerEnrichment hands one freshly inserted asset to the async enrichment
+// engine: a domain gets a DNS resolve, an HTTP service gets a probe. Only the
+// types the engine can act on are triggered — an IP, app, endpoint or non-HTTP
+// service has nothing to resolve or probe on its own.
+//
+// The trigger is best-effort by design: the engine dedups by cooldown and drops
+// the job when its queue is full. ctx is the insert_assets call's context: it carries
+// the task's target-gate scope, which the probe's pinned dialer needs when the gate
+// is on (it fails closed without one). A nil engine — no manager, or a tool set
+// built outside a worker run — is a no-op.
+func (t *ToolSet) triggerEnrichment(ctx context.Context, typ string, id int64, item assetInputItem) {
+	if t.enrich == nil || id <= 0 {
+		return
+	}
+	switch typ {
+	case "root_domain", "subdomain":
+		if host := strings.TrimSpace(item.Domain); host != "" {
+			t.enrich.ResolveDomain(id, host)
+		}
+	case "service":
+		// Only the HTTP branch (url set) has something to probe; a non-HTTP
+		// service carries no URL, so the empty check covers both.
+		if raw := strings.TrimSpace(item.URL); raw != "" {
+			t.enrich.ProbeSite(ctx, id, raw)
+		}
+	}
+}
+
 // insertAssets is the unified insert_assets agent tool.
 func (t *ToolSet) insertAssets() actool.CoreTool {
 	return writeTool(
@@ -215,7 +243,7 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				}, "type"),
 			},
 		}, "assets"),
-		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
+		func(ctx context.Context, in json.RawMessage) (actool.Result, error) {
 			if t.as == nil {
 				return actool.Errorf("insert_assets is not enabled: AssetStore is not initialized"), nil
 			}
@@ -363,6 +391,9 @@ func (t *ToolSet) insertAssets() actool.CoreTool {
 				results = append(results, result{Index: i, ID: id, Type: typ})
 				t.writes.Assets++
 				t.anchorOwner(id)
+				// Auto-completion is triggered only for an asset that was actually
+				// written: a gated or failed item must not be resolved or probed.
+				t.triggerEnrichment(ctx, typ, id, item)
 				if taskID > 0 {
 					var sourceNodeID *int64
 					if t.ownerNode > 0 {
@@ -683,10 +714,19 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// avoid reporting the same finding twice.
 		t.listFindings(),
 		t.addFinding(), t.recordFact(),
+		// risk coverage ledger (coverage-only: dropped when coverage_enabled=false).
+		t.recordRiskCoverage(),
 		// asset management (handlers guard nil store internally).
 		// add_company_scope is not given to workers: defining a company's asset scope is
 		// the duty of planning/main-control/Auto; a worker only executes exploration.
 		t.insertAssets(), t.listAssets(),
+		// Scanner output by path: deterministic parsers write assets through
+		// insert_assets and facts through record_fact, so the raw output never
+		// reaches the model.
+		t.ingestScanOutput(),
+		// bbot output by path: in-scope assets via insert_assets, the rest as
+		// third_party_intel facts (never auto-scoped).
+		t.ingestBbot(),
 		// Task credentials (#3): reuse user-declared test accounts, record
 		// self-registered ones so they are not forgotten.
 		t.saveTaskCredential(), t.listTaskCredentials(),
@@ -700,6 +740,9 @@ func (t *ToolSet) WorkerTools() []actool.CoreTool {
 		// node_detail: once a worker has an intent_id/node id, it can look up that node's
 		// full detail (pairs with the review above).
 		t.nodeDetail(),
+		// knowledge_lookup: cite a stable ATT&CK/WSTG/CWE id when reporting a finding
+		// or a fact, or look up a test while executing an intent.
+		t.knowledgeLookup(),
 		// The following tools are still [not given] to workers, reserved for
 		// planner/main (reading context, cross-work retrospection are planning duties; a
 		// worker only executes and writes back its single intent):

@@ -171,10 +171,15 @@ func (s *AssetStore) RegisterTaskAssetScopes(taskID int64, inputs []ScopeInput) 
 
 	scoped := &AssetStore{db: s.db, company: s.company, tx: tx}
 	for _, rule := range parsed {
+		// This is an authenticated operator page, so the rows it writes are
+		// operator-approved scope immediately (matching the startup backfill's
+		// "source='manual' means operator" rule). Agent and auto rows stay
+		// coverage-only until the operator approves them in Task Scope.
 		taskScope := TaskScope{
-			TaskID: taskID,
-			Source: "manual",
-			Reason: manualTaskScopeSummary,
+			TaskID:             taskID,
+			Source:             "manual",
+			Reason:             manualTaskScopeSummary,
+			ApprovedByOperator: true,
 		}
 		var assetID int64
 		switch rule.Kind {

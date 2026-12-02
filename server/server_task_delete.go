@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 // ---------- tasks (delete) ----------
@@ -97,6 +98,18 @@ func (s *Server) pgDeleteTask(w http.ResponseWriter, r *http.Request) {
 	if err := s.drainTaskSideQuestions(drainCtx, id); err != nil {
 		writeErr(w, http.StatusConflict, err.Error())
 		return
+	}
+	// Remove the task's sandbox resources (worker, egress proxy, task network)
+	// before the task row disappears. The kill switch already stopped the worker;
+	// this proofs removal so nothing survives the delete. A not-found result means
+	// the task never ran in a worker and needs no cleanup.
+	if s.sandboxClient != nil && s.sandboxMode == sandbox.ModeRequired {
+		dctx, cancelDelete := context.WithTimeout(context.Background(), 10*time.Second)
+		_, derr := s.sandboxClient.Delete(dctx, id)
+		cancelDelete()
+		if derr != nil && !errors.Is(derr, sandbox.ErrNotFound) {
+			log.Printf("[sandbox] delete task %s container resources: %v", id, derr)
+		}
 	}
 	result, err := s.m.DeleteTask(id, opts)
 	if err != nil {

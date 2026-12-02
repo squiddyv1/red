@@ -15,14 +15,30 @@ import (
 // This is the home for observations and — importantly — negative results
 // ("port closed", "param not injectable", "no login found"). Such conclusions
 // must NOT be stuffed into the asset graph via upsert_asset.
+// Fact provenance written by the deterministic ingesters. record_fact does not
+// expose a source to the model; these two values tag what an ingester observed
+// directly (a scanner's own verdict) versus what a third party published.
+const (
+	factSourceToolOutput      = "tool_output"
+	factSourceThirdPartyIntel = "third_party_intel"
+)
+
 // factItem is one fact of a record_fact batch/single call.
 type factItem struct {
-	Summary    string            `json:"summary"`
-	Detail     string            `json:"detail"`
-	Evidence   string            `json:"evidence"`   // one line of key evidence (command + key output lines) supporting the conclusion, for later verification
-	Confidence string            `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
-	IntentID   json.RawMessage   `json:"intent_id"`
-	AssetIDs   []json.RawMessage `json:"asset_ids"`
+	Outcome          string            `json:"outcome"`
+	Checkpoint       string            `json:"checkpoint"`
+	RevisitCondition string            `json:"revisit_condition"`
+	TestDimension    string            `json:"test_dimension"`
+	Summary          string            `json:"summary"`
+	Detail           string            `json:"detail"`
+	Evidence         string            `json:"evidence"`   // one line of key evidence (command + key output lines) supporting the conclusion, for later verification
+	Confidence       string            `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
+	IntentID         json.RawMessage   `json:"intent_id"`
+	AssetIDs         []json.RawMessage `json:"asset_ids"`
+	// Source is set only by the deterministic ingesters (tools_ingest_*.go); it is
+	// not part of the model-facing record_fact contract, so json:"-" keeps it out
+	// of decoded tool input.
+	Source string `json:"-"`
 }
 
 // recordOneFact writes one fact node and links it to the intent (intent→yields→fact).
@@ -33,6 +49,14 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 		return 0, fmt.Errorf("summary must not be empty")
 	}
 	payload := map[string]any{"summary": it.Summary}
+	if it.Outcome != "" && it.Outcome != "verified" && it.Outcome != "negative" && it.Outcome != "blocked" && it.Outcome != "incomplete" {
+		return 0, fmt.Errorf("invalid fact outcome")
+	}
+	for key, value := range map[string]string{"outcome": it.Outcome, "checkpoint": it.Checkpoint, "revisit_condition": it.RevisitCondition, "test_dimension": it.TestDimension} {
+		if strings.TrimSpace(value) != "" {
+			payload[key] = value
+		}
+	}
 	if it.Detail != "" {
 		payload["detail"] = it.Detail
 	}
@@ -41,6 +65,9 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	}
 	if c := strings.TrimSpace(it.Confidence); c != "" {
 		payload["confidence"] = c
+	}
+	if s := strings.TrimSpace(it.Source); s != "" {
+		payload["source"] = s
 	}
 	intent := pid(it.IntentID)
 	if intent <= 0 {
@@ -73,13 +100,17 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		"  · confidence = observed (seen directly in output) | inferred (inferred from phenomena).\n"+
 		"  · **Negative conclusions** (not injectable / port closed / no entry found, etc.) state only \"observation + tentative reading\" — state what you actually saw; whether to abandon the direction is for the planner to decide globally; always provide evidence, mark inferred when the means weren't exhausted or the evidence is weak (including probed only once, looks-like), and mark observed only when truly exhausted and directly seen.",
 		obj(map[string]any{
-			"facts":      map[string]any{"type": "array", "description": "[use when there are several distinct conclusions] array of facts; element fields same as the top-level fields below (summary/detail/evidence/confidence/intent_id/asset_ids); omitting intent_id falls back to the top-level intent_id. The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},
-			"summary":    str("a [one-sentence summary] of this exploration's conclusion (a condensation of detail)"),
-			"intent_id":  idp("the id of the intent that produced this fact (the intent you claimed; the default for each item in batch mode)"),
-			"detail":     str("details related to this fact: write all of this exploration's observations here"),
-			"evidence":   str("[one line] of key evidence: the command + the one or two most proving output lines. Keep it brief; don't paste large output blocks (details go in detail)."),
-			"confidence": str("observed (seen directly in output) | inferred (inferred from phenomena). Always label negative conclusions honestly."),
-			"asset_ids":  map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "related asset ids (optional, 0/1/many): which assets this fact involves"},
+			"facts":             map[string]any{"type": "array", "description": "[use when there are several distinct conclusions] array of facts; element fields same as the top-level fields below (summary/detail/evidence/confidence/intent_id/asset_ids/outcome/checkpoint/revisit_condition/test_dimension); omitting intent_id falls back to the top-level intent_id. The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},
+			"outcome":           str("Optional: verified, negative, blocked or incomplete. A checkpoint or blocker is not goal completion."),
+			"checkpoint":        str("Remaining steps and already-observed progress for incomplete work."),
+			"revisit_condition": str("Concrete external prerequisite needed to revisit blocked work."),
+			"test_dimension":    str("Specific dimension actually tested."),
+			"summary":           str("a [one-sentence summary] of this exploration's conclusion (a condensation of detail)"),
+			"intent_id":         idp("the id of the intent that produced this fact (the intent you claimed; the default for each item in batch mode)"),
+			"detail":            str("details related to this fact: write all of this exploration's observations here"),
+			"evidence":          str("[one line] of key evidence: the command + the one or two most proving output lines. Keep it brief; don't paste large output blocks (details go in detail)."),
+			"confidence":        str("observed (seen directly in output) | inferred (inferred from phenomena). Always label negative conclusions honestly."),
+			"asset_ids":         map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "related asset ids (optional, 0/1/many): which assets this fact involves"},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {

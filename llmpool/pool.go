@@ -97,15 +97,17 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 					return // caller stopped consuming (cancel / early exit)
 				}
 				if err != nil {
-					// Terminal, non-failover error: surface it as-is. Like Complete,
-					// this clears the breaker — a deterministic failure is not a
-					// transient health signal worth accumulating.
-					p.settleHealth(m)
+					// Terminal error: either the caller already has output (the
+					// mid-stream case, where nothing may be replayed and no health
+					// event is recorded) or it is a deterministic non-failover failure
+					// (not this profile's fault). RecordCall applies the same policy as
+					// every other LLM path.
+					p.health.RecordCall(ctx, m.ID, true, true, err)
 					return
 				}
 			}
 			if failed == nil {
-				p.settleHealth(m)
+				p.health.RecordCall(ctx, m.ID, true, false, nil) // completed: Pass
 				return
 			}
 			lastErr = failed
@@ -113,7 +115,7 @@ func (p *Pool) Stream(ctx context.Context, req llm.CompletionRequest) iter.Seq2[
 			if i+1 < len(order) {
 				next = order[i+1]
 			}
-			p.noteFailure(m, next, failed)
+			p.noteFailure(ctx, m, next, failed, true)
 		}
 		yield(llm.StreamEvent{}, p.exhausted(order, lastErr))
 	}
@@ -130,13 +132,14 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 	for i, m := range order {
 		msg, sr, usage, err := m.Prov.Complete(ctx, req)
 		if err == nil {
-			p.settleHealth(m)
+			p.health.RecordCall(ctx, m.ID, false, false, nil) // completed: Pass
 			return msg, sr, usage, nil
 		}
 		if !shouldFailover(ctx, err) {
 			// Non-failover error (e.g. ctx cancel, deterministic 4xx): surface as-is.
-			// Both transports clear the breaker here instead of banking a failure.
-			p.settleHealth(m)
+			// RecordCall clears the state on a deterministic atomic failure, matching
+			// the historical Pass here, and ignores a cancellation.
+			p.health.RecordCall(ctx, m.ID, false, false, err)
 			return llm.Message{}, "", llm.Usage{}, err
 		}
 		lastErr = err
@@ -144,18 +147,17 @@ func (p *Pool) Complete(ctx context.Context, req llm.CompletionRequest) (llm.Mes
 		if i+1 < len(order) {
 			next = order[i+1]
 		}
-		p.noteFailure(m, next, err)
+		p.noteFailure(ctx, m, next, err, false)
 	}
 	return llm.Message{}, "", llm.Usage{}, p.exhausted(order, lastErr)
 }
 
 // noteFailure records a failover-eligible failure on m: it trips the breaker and
 // logs both the trip and, when a member remains, the failover. next is nil at the
-// tail of the chain.
-func (p *Pool) noteFailure(m, next *Member, err error) {
-	hard := isHardFailure(err)
-	if p.health.Trip(m.ID, trimErr(err), hard) {
-		log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, trimErr(err))
+// tail of the chain. stream tells RecordCall which transport failed.
+func (p *Pool) noteFailure(ctx context.Context, m, next *Member, err error, stream bool) {
+	if tripped, msg := p.health.RecordCall(ctx, m.ID, stream, false, err); tripped {
+		log.Printf("[llmpool] profile %q(%s) breaker tripped: %s", m.Name, m.Model, msg)
 	}
 	if next != nil {
 		log.Printf("[llmpool] LLM failover: %q(%s) → %q(%s), reason: %s",
@@ -170,13 +172,6 @@ func (p *Pool) exhausted(order []*Member, lastErr error) error {
 	}
 	log.Printf("[llmpool] failover chain exhausted (all %d profiles failed), last error: %s", len(order), trimErr(lastErr))
 	return fmt.Errorf("%w: %v", ErrExhausted, lastErr)
-}
-
-// settleHealth records an attempt that ends the request without a failover-
-// eligible failure — success, or a terminal non-failover error — as healthy, so
-// the breaker is cleared either way. Stream and Complete settle identically.
-func (p *Pool) settleHealth(m *Member) {
-	p.health.Pass(m.ID)
 }
 
 // order picks the members to try, in order: skip those in a cooling-off window
@@ -290,6 +285,11 @@ func trimErr(err error) string {
 // estimateTokens roughly sizes a request so members whose context window clearly
 // can't hold it are skipped. Deliberately crude (~3.5 chars/token) and biased to
 // over-estimate slightly; it only needs to tell "fits" from "nowhere near".
+//
+// The response budget is part of the request: a provider rejects a call whose
+// prompt plus max_tokens exceeds the window, and shouldFailover never retries a
+// 400, so a member that can hold only the prompt fails the whole call instead of
+// yielding to one that can hold both.
 func estimateTokens(req llm.CompletionRequest) int {
 	n := 0
 	for _, s := range req.System {
@@ -302,6 +302,9 @@ func estimateTokens(req llm.CompletionRequest) int {
 		// InputSchema is a decoded map, so its serialized size isn't available
 		// cheaply — charge a flat ~120 chars per top-level property instead.
 		n += len(t.Name) + len(t.Description) + len(t.InputSchema)*120
+	}
+	if req.MaxTokens > 0 {
+		n += req.MaxTokens * 7 / 2 // max_tokens is in tokens; n accumulates chars
 	}
 	return n * 2 / 7 // ≈ len/3.5
 }

@@ -75,6 +75,15 @@ export function TrafficEvidenceViewer({
           <DialogDescription className="break-all">
             {detail?.binding.snapshot.url ?? "View the request and response saved at binding time"}
           </DialogDescription>
+          {detail?.binding.snapshot.rewritten ? (
+            <p className="text-muted-foreground text-xs">
+              Capture rewrite rules changed this exchange
+              {detail.binding.snapshot.rewrite_rule_ids?.length
+                ? ` (rules ${detail.binding.snapshot.rewrite_rule_ids.join(", ")})`
+                : ""}
+              . The request and response below are the originals.
+            </p>
+          ) : null}
         </DialogHeader>
         {error ? (
           <Alert variant="destructive">
