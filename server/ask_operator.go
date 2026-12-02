@@ -54,6 +54,24 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 			if ri.TaskID == 0 || ri.IntentID == 0 {
 				return actool.Errorf("Error: ask_operator can only be used inside a worker intent run"), nil
 			}
+			// This run saw the sandbox deny one or more targets. If the operator has
+			// already approved all of them in Task Scope, there is nothing to wait
+			// for: tell the worker to retry instead of pausing for nothing.
+			denied := agent.ScopeDenialsFrom(ctx)
+			if len(denied) > 0 {
+				if pol := agent.EgressPolicyForRun(ctx); pol != nil {
+					approved := true
+					for _, host := range denied {
+						if !pol.Permits(host) {
+							approved = false
+							break
+						}
+					}
+					if approved {
+						return actool.Text(fmt.Sprintf("Task Scope already permits %s: the earlier egress denial is stale. Retry the command or WebFetch now.", strings.Join(denied, ", "))), nil
+					}
+				}
+			}
 			taskID := fmt.Sprintf("%d", ri.TaskID)
 			t := s.m.ResolveTask(taskID)
 			if t == nil {
@@ -65,6 +83,14 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 			}
 			text := "OPERATOR INPUT REQUESTED: " + q + " (this intent is pausing; reply here to resume it with your answer)"
 			act := userActivityWithAttachments("worker", text, att)
+			if len(denied) > 0 {
+				// Tag the wait so a Task Scope write can reopen this intent, but only
+				// while it stays the newest operator-input turn (a later captcha/OTP
+				// question must never be auto-resumed by a scope edit).
+				if meta, err := json.Marshal(map[string]any{"awaiting": "task_scope", "hosts": denied}); err == nil {
+					act.Metadata = meta
+				}
+			}
 			node := ri.IntentID
 			act.NodeID = &node
 			s.engine.emitActivity(t, act)
