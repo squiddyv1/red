@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
@@ -61,8 +62,10 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 	webProxy := e.proxyAddr
 	disableDirect := gated
 	if SandboxRequired() {
-		if pol := EgressPolicyForRun(ctx); pol != nil {
-			webDial = sandboxScopeDialContext(pol, webDial)
+		if _, ok := SandboxRunInfoFromContext(ctx); ok {
+			// Build the policy per dial: the run's scope is re-read from the DB
+			// then, so an operator approval/revocation applies mid-run.
+			webDial = sandboxScopeDialContext(func() *sandbox.EgressPolicy { return EgressPolicyForRun(ctx) }, webDial)
 			webProxy = ""
 			disableDirect = true
 		}

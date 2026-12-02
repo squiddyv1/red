@@ -22,6 +22,12 @@ type ToolSet struct {
 	ts              *db.ExplorationStore
 	worker          string
 	taskID          int64 // PG tasks.id; 0 when unknown (tests / orchestrator cross-task reads)
+	// operatorScope marks a tool set whose add_task_scope calls come from the
+	// operator's own instruction (the goals decomposer reading the task goal) rather
+	// than autonomous planning, so the row is recorded operator-approved and
+	// authorizes scoped reads/egress. Planner/worker scope additions stay
+	// coverage-only.
+	operatorScope bool
 	// coverageDisabled mirrors tasks.coverage_enabled=false. Stored inverted so the
 	// zero value (all existing ToolSet constructions) means ENABLED — matching the
 	// DB default (true). When true: graphOverviewData drops the coverage block, the

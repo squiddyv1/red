@@ -64,6 +64,7 @@ Other rules:
 - Only register scope **explicitly written in the goal/description**; never invent or infer unmentioned domains/IPs.
 - In reason, briefly state which sentence the entry is based on, for auditing.
 - If the goal/description contains no explicit asset scope, do **not** call add_task_scope.
+Scope copied from the operator's goal is recorded as operator-approved (it is the operator's own authorization, not an agent widening).
 Register the scope via add_task_scope first (if any), then call set_goals to submit the goals.`
 
 // GoalSpec is one decomposed objective.
@@ -126,7 +127,7 @@ func DecomposeGoalsWithProvider(ctx context.Context, prov llm.Provider, dataDir,
 	// worker="goals" tags the goal nodes' provenance; ts/taskID let set_goals link
 	// each goal under the task root. This is the catalog's real set_goals tool, so a
 	// web-edited description/schema on it applies here too.
-	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: "goals"}
+	tsx := &ToolSet{as: as, ts: ts, taskID: taskID, worker: "goals", operatorScope: true}
 	// Description rides in the user message (same channel as the goal), NOT via the
 	// {{.EngagementDescription}} template var — else a prompt that references the var
 	// would inject the description twice. System prompt stays pure static instructions.

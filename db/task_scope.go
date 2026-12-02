@@ -171,7 +171,8 @@ func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) 
 // scope (approved_by_operator is always false): the coverage denominator grows,
 // but the row never authorizes scoped reads or egress until an operator approves
 // it. source is "agent" for a tool call, "auto" for an asset side effect; the
-// operator paths (UI/API, operator-selected companies) use AddOperatorScope.
+// operator paths (UI/API, operator-selected companies, and the goals decomposer
+// copying scope out of the task goal) use AddOperatorScope.
 func (s *AssetStore) AddAgentScope(taskID int64, kind, value, reason, source string) (TaskScope, error) {
 	return s.addScope(taskID, kind, value, reason, source, false)
 }

@@ -144,7 +144,7 @@ func TestSandboxScopeDialContextBlocksAndAllows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dialBlocked := sandboxScopeDialContext(blocked, nil)
+	dialBlocked := sandboxScopeDialContext(func() *sandbox.EgressPolicy { return blocked }, nil)
 	if conn, err := dialBlocked(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", port)); err == nil {
 		conn.Close()
 		t.Fatal("dialer allowed a loopback address with an empty scope")
@@ -154,12 +154,67 @@ func TestSandboxScopeDialContextBlocksAndAllows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dialAllowed := sandboxScopeDialContext(allowed, nil)
+	dialAllowed := sandboxScopeDialContext(func() *sandbox.EgressPolicy { return allowed }, nil)
 	conn, err := dialAllowed(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", port))
 	if err != nil {
 		t.Fatalf("scoped dial failed: %v", err)
 	}
 	conn.Close()
+}
+
+func hasString(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// A run's egress scope must be read at the moment of use, not frozen when the
+// context is built: an operator approval that adds a domain after the run
+// started has to reach ExecInSandbox and the WebFetch policy, and a revocation
+// that removes one has to stop granting it.
+func TestSandboxRunInfoLiveScope(t *testing.T) {
+	fr := &fakeRunner{}
+	withRequiredSandbox(t, fr, nil)
+
+	var mu sync.Mutex
+	domains := []string{"first.example.test"}
+	ctx := WithSandboxRunInfo(context.Background(), SandboxRunInfo{
+		TaskID:  "42",
+		TaskDir: "/data/tasks/42",
+		Scope: func() ([]string, []string) {
+			mu.Lock()
+			defer mu.Unlock()
+			return append([]string(nil), domains...), nil
+		},
+	})
+
+	if _, err := ExecInSandbox(ctx, []string{"bash", "-c", "id"}, "", 1000, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := fr.reqs[len(fr.reqs)-1].ScopeDomains; len(got) != 1 || got[0] != "first.example.test" {
+		t.Fatalf("runner scope = %v, want [first.example.test]", got)
+	}
+	if pol := EgressPolicyForRun(ctx); !hasString(pol.Domains, "first.example.test") {
+		t.Fatalf("policy = %v, want first.example.test", pol.Domains)
+	}
+
+	// Operator approves a second row and revokes the first mid-run.
+	mu.Lock()
+	domains = []string{"second.example.test"}
+	mu.Unlock()
+	if _, err := ExecInSandbox(ctx, []string{"bash", "-c", "id"}, "", 1000, nil); err != nil {
+		t.Fatal(err)
+	}
+	got := fr.reqs[len(fr.reqs)-1].ScopeDomains
+	if !hasString(got, "second.example.test") || hasString(got, "first.example.test") {
+		t.Fatalf("runner scope after approval/revocation = %v, want only second.example.test", got)
+	}
+	if pol := EgressPolicyForRun(ctx); !hasString(pol.Domains, "second.example.test") || hasString(pol.Domains, "first.example.test") {
+		t.Fatalf("policy after approval/revocation = %v, want only second.example.test", pol.Domains)
+	}
 }
 
 // EgressPolicyForRun builds the policy from the context only; a run without
