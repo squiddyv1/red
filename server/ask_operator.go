@@ -94,12 +94,23 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 			node := ri.IntentID
 			act.NodeID = &node
 			s.engine.emitActivity(t, act)
-			// The control call runs on a detached context: pausing may cancel the
-			// run's context, and the pause bookkeeping itself must complete.
-			if _, err := s.applyIntentControl(context.Background(), t, ri.IntentID, "pause", firstLine(q, 120), ""); err != nil {
+			reason := firstLine(q, 120)
+			// Request the pause instead of cancelling this run: the tool result stays a
+			// normal success and runIntent settles running→paused with the reason after
+			// Execute returns. Cancelling from inside the tool marked this result
+			// "tool execution interrupted", so the resumed model thought its question
+			// had failed and asked again.
+			if pauseReq := agent.PauseRequestFrom(ctx); pauseReq != nil {
+				pauseReq.Request(reason)
+				return actool.Text("Question delivered to the operator. This intent is pausing now; do not call any more tools. The operator's reply will resume this run and arrive as your next input."), nil
+			}
+			// Fallback for a run wired without a per-run pause request (older callers,
+			// direct tool tests): the control API pauses by cancelling. The question is
+			// already recorded either way.
+			if _, err := s.applyIntentControl(context.Background(), t, ri.IntentID, "pause", reason, ""); err != nil {
 				return actool.Errorf("Error: question delivered but pausing the intent failed: " + err.Error()), nil
 			}
-			return actool.Text("Question delivered to the operator. This intent is pausing now: finish your current step, record everything you already know as facts, and stop. The operator's reply will resume this run and arrive as your next input."), nil
+			return actool.Text("Question delivered to the operator. This intent is pausing now; do not call any more tools. The operator's reply will resume this run and arrive as your next input."), nil
 		})
 }
 

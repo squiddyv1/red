@@ -196,6 +196,10 @@ CREATE TABLE IF NOT EXISTS exploration_nodes (
 ALTER TABLE exploration_nodes ADD COLUMN IF NOT EXISTS blocked_reason TEXT;
 -- Intent soft delete: when state='deleted', delete_reason records the user-provided deletion reason.
 ALTER TABLE exploration_nodes ADD COLUMN IF NOT EXISTS delete_reason TEXT;
+-- Intent pause: while state='paused', pause_reason records why (the ask_operator
+-- question's first line, or the operator's manual pause reason). Cleared on
+-- resume/reopen so a stale reason never outlives the pause.
+ALTER TABLE exploration_nodes ADD COLUMN IF NOT EXISTS pause_reason TEXT;
 -- cold-digest (§2.3/§5.3): content_version bumps on any change that could alter a
 -- digest body (summary/state/confidence); cold_since_round stamps the planner round
 -- a node most recently went from "has a live downstream branch" to none (NULL = hot).

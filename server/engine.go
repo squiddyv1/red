@@ -177,6 +177,9 @@ type workExecution struct {
 	cancel context.CancelCauseFunc
 	done   chan error
 	action string // user action: pause | cancel
+	// pauseReason records why the user paused this work (the control API's reason);
+	// settlement persists it as pause_reason. Set before the cancel is issued.
+	pauseReason string
 }
 
 // nextPlannerRound returns the next planner round number for a task (1-based).
@@ -540,6 +543,28 @@ func (e *Engine) detachWork(intentID int64) (action string, complete func(error)
 	return action, func(err error) { run.done <- err }
 }
 
+// setWorkPauseReason records why the user paused this work, so the settlement that
+// commits running→paused can persist it as pause_reason. It must be set before
+// ControlWork issues the cancel.
+func (e *Engine) setWorkPauseReason(intentID int64, reason string) {
+	e.workMu.Lock()
+	if run := e.work[intentID]; run != nil {
+		run.pauseReason = reason
+	}
+	e.workMu.Unlock()
+}
+
+// workPauseReason returns the reason recorded for a pending pause (empty when the
+// work was paused without one).
+func (e *Engine) workPauseReason(intentID int64) string {
+	e.workMu.Lock()
+	defer e.workMu.Unlock()
+	if run := e.work[intentID]; run != nil {
+		return run.pauseReason
+	}
+	return ""
+}
+
 // ControlWork requests a user-visible pause or cancellation and waits until the
 // worker has fully stopped writing. Cancellation cleanup is performed by the API
 // handler after this returns; pause state is committed by runWorkerStep itself.
@@ -593,6 +618,25 @@ func (e *Engine) releaseWorkControl(intentID int64, run *workExecution, action s
 		current.action = ""
 	}
 	e.workMu.Unlock()
+}
+
+// settleIntentPaused commits running→paused and records why, so the paused card can
+// say what it waits for instead of only showing the state. reason is the ask_operator
+// question (first line) or the operator's manual pause reason.
+func (e *Engine) settleIntentPaused(t *Task, name string, intentID int64, reason string) error {
+	changed, err := t.Store.PauseIntent(intentID, reason)
+	if err != nil {
+		return err
+	}
+	if !changed {
+		return fmt.Errorf("%w: intent %d is no longer in the running state", db.ErrIntentStateConflict, intentID)
+	}
+	if reason == "" {
+		log.Printf("[worker %s] task %s intent #%d paused", name, t.ID, intentID)
+	} else {
+		log.Printf("[worker %s] task %s intent #%d paused: %s", name, t.ID, intentID, reason)
+	}
+	return nil
 }
 
 func transitionIntentState(store *db.ExplorationStore, intentID int64, expected, state string) error {
@@ -664,7 +708,14 @@ type steerHooks struct {
 	// repeat blocks the worker's first Repeat Probe of a recon command already run
 	// by another Intent Run in this Task; an identical re-issue passes.
 	repeat *repeatProbeGate
+	// pause is the run's pause request (nil = this run cannot request a pause). Once a
+	// tool sets it, the remaining tools are refused and Stop ends the turn, so the
+	// engine can settle running→paused with the tool result kept.
+	pause *agent.PauseRequest
 }
+
+// pauseAsked reports whether a tool asked this run to pause at the turn boundary.
+func (h steerHooks) pauseAsked() bool { return h.pause != nil && h.pause.Requested() }
 
 // Default number of reruns for idle turns (thinking only, neither body text nor tool
 // calls), kept aligned with the SDK's built-in empty-response retry default
@@ -701,6 +752,9 @@ func isThinkingOnlyTurn(messages []llm.Message) bool {
 }
 
 func (h steerHooks) PreToolUse(ctx context.Context, name string, input []byte) (bool, string, []byte) {
+	if h.pauseAsked() {
+		return true, agent.PauseTurnRefusal, nil
+	}
 	if msg, ok := h.drain(); ok {
 		return true, "[Planner real-time steering] " + msg +
 			"\n(This is the planner's immediate instruction for this intent; the tool call was not executed — adjust your next step accordingly. If it conflicts with your current plan, this takes precedence.)", nil
@@ -730,6 +784,11 @@ func (h steerHooks) PostToolUse(ctx context.Context, name string, input, result 
 // treats it as a natural end and finishes with an empty summary (ReasonCompleted +
 // asst.Text() in query.go), leaving an unfinished intent stranded mid-way. Inject a rerun instruction here so the model continues with the thinking it already produced.
 func (h steerHooks) Stop(ctx context.Context, messages []llm.Message) (bool, []string, string) {
+	// A tool asked for a pause: end the turn now so settlement commits the paused
+	// state. The message is the run result, naming the cause (nobody clicked pause).
+	if h.pauseAsked() {
+		return true, nil, agent.PauseAwaitingOperatorSummary()
+	}
 	var (
 		prevent  bool
 		blocking []string
@@ -1298,6 +1357,11 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		return true
 	}
 	e.registerWork(intent.ID, workCancel)
+	// Per-run pause request: a tool (ask_operator) sets it instead of cancelling this
+	// run, so its own result survives; settlement below commits running→paused with
+	// the reason once Execute returns.
+	pauseReq := &agent.PauseRequest{}
+	workCtx = agent.WithPauseRequest(workCtx, pauseReq)
 	// wrap the guard hooks so steer_work can inject a mid-run course-correction
 	// for THIS intent (drained before the worker's next tool call).
 	iid := intent.ID
@@ -1335,6 +1399,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 		label:  label,
 		budget: meter,
 		repeat: repeat,
+		pause:  pauseReq,
 	}
 	wTaskID, _ := strconv.ParseInt(t.ID, 10, 64)
 	e.BeginLLMCall(t.ID)
@@ -1353,7 +1418,7 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	maxRetries, retryBackoff := e.modelErrorRetryPolicy()
 	for attempt := 1; attempt <= maxRetries &&
 		retryableWorkerModelError(reason, err) &&
-		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID); attempt++ {
+		workCtx.Err() == nil && ectx.Err() == nil && !e.IsPaused(t.ID) && !e.isSettling(t.ID) && !pauseReq.Requested(); attempt++ {
 		log.Printf("[worker %s] task %s intent #%d finished with model_error, retrying after %v (%d/%d)",
 			name, t.ID, intent.ID, retryBackoff, attempt, maxRetries)
 		if sleepCtx(workCtx, retryBackoff) {
@@ -1377,6 +1442,8 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 	// work would be wrongly marked stopped.
 	workCause := context.Cause(workCtx)
 	killed := workCtx.Err() != nil && ectx.Err() == nil
+	// Read the manual pause reason before detachWork drops the control handle.
+	manualPauseReason := e.workPauseReason(intent.ID)
 	action, completeWork := e.detachWork(intent.ID)
 	// A caller may stop waiting and release its in-memory reservation before the
 	// agent honors cancellation. The named context cause remains authoritative and
@@ -1389,15 +1456,21 @@ func (e *Engine) runIntent(ctx context.Context, t *Task, name string, worker *ag
 			action = "cancel"
 		}
 	}
+	pauseReason := manualPauseReason
+	// A tool requested the pause (ask_operator): the run was not cancelled, so settle
+	// it paused here. A task-level pause or a planner kill still wins.
+	if action == "" && pauseReq.Requested() && ectx.Err() == nil && !killed {
+		action = "pause"
+		pauseReason = pauseReq.Reason()
+	}
 	var controlErr error
 	defer func() { completeWork(controlErr) }()
 	if action == "pause" {
-		controlErr = transitionIntentState(t.Store, intent.ID, "running", "paused")
+		controlErr = e.settleIntentPaused(t, name, intent.ID, pauseReason)
 		if controlErr != nil {
 			log.Printf("[worker %s] task %s intent #%d failed to persist the paused state: %v", name, t.ID, intent.ID, controlErr)
 			return true
 		}
-		log.Printf("[worker %s] task %s intent #%d paused", name, t.ID, intent.ID)
 		e.touch(t.ID)
 		return true
 	}

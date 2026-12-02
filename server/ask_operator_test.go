@@ -176,15 +176,21 @@ func newestWorkerUserActivity(t *testing.T, st *db.ExplorationStore, iid int64) 
 }
 
 // With a recorded denial the scope still blocks, ask_operator pauses as before
-// and tags the wait with the denied hosts so a scope write can reopen it.
+// (a turn-boundary request) and tags the wait with the denied hosts so a scope
+// write can reopen it.
 func TestAskOperatorPausesAwaitingTaskScope(t *testing.T) {
 	g := newGateServer(t)
 	task := g.newTask(t, db.TaskCreateOptions{})
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
 	st := g.m.pg.Exploration(task.ExpID)
-	iid := claimRunningIntent(t, g, st, "needs egress")
+	iid, err := st.AddIntent(map[string]any{"summary": "needs egress"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: taskID, ExplorationID: task.ExpID, IntentID: iid})
+	pr := &agent.PauseRequest{}
+	ctx := agent.WithPauseRequest(context.Background(), pr)
+	ctx = agent.WithRunInfo(ctx, agent.RunInfo{TaskID: taskID, ExplorationID: task.ExpID, IntentID: iid})
 	ctx = agent.WithSandboxRunInfo(ctx, agent.SandboxRunInfo{TaskID: task.ID})
 	agent.RecordScopeDenials(ctx, `egress denied: domain "blocked.example.test" is not in task scope`)
 
@@ -194,6 +200,9 @@ func TestAskOperatorPausesAwaitingTaskScope(t *testing.T) {
 	}
 	if res.IsError {
 		t.Fatalf("ask_operator returned an error: %q", res.Flatten())
+	}
+	if !pr.Requested() {
+		t.Fatal("ask_operator did not request the pause")
 	}
 	act := newestWorkerUserActivity(t, st, iid)
 	var meta struct {
@@ -208,16 +217,21 @@ func TestAskOperatorPausesAwaitingTaskScope(t *testing.T) {
 	}
 }
 
-// A run without recorded denials behaves exactly as before: it pauses and the
-// activity carries no awaiting tag.
+// A run without recorded denials behaves exactly as before: it pauses (a
+// turn-boundary request) and the activity carries no awaiting tag.
 func TestAskOperatorWithoutDenialsUnchanged(t *testing.T) {
 	g := newGateServer(t)
 	task := g.newTask(t, db.TaskCreateOptions{})
 	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
 	st := g.m.pg.Exploration(task.ExpID)
-	iid := claimRunningIntent(t, g, st, "captcha")
+	iid, err := st.AddIntent(map[string]any{"summary": "captcha"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: taskID, ExplorationID: task.ExpID, IntentID: iid})
+	pr := &agent.PauseRequest{}
+	ctx := agent.WithPauseRequest(context.Background(), pr)
+	ctx = agent.WithRunInfo(ctx, agent.RunInfo{TaskID: taskID, ExplorationID: task.ExpID, IntentID: iid})
 	ctx = agent.WithSandboxRunInfo(ctx, agent.SandboxRunInfo{TaskID: task.ID})
 	res, err := g.s.toolAskOperator().Call(ctx, json.RawMessage(`{"question":"what is the 6-digit code?"}`), nil)
 	if err != nil {
@@ -225,6 +239,9 @@ func TestAskOperatorWithoutDenialsUnchanged(t *testing.T) {
 	}
 	if res.IsError {
 		t.Fatalf("ask_operator returned an error: %q", res.Flatten())
+	}
+	if !pr.Requested() || pr.Reason() != "what is the 6-digit code?" {
+		t.Fatalf("pause request = %v %q, want it requested with the question", pr.Requested(), pr.Reason())
 	}
 	act := newestWorkerUserActivity(t, st, iid)
 	var meta map[string]any

@@ -63,6 +63,10 @@ func TestReopenIntentsAwaitingScope(t *testing.T) {
 	appendWorkerUser(t, st, approved, "OPERATOR INPUT REQUESTED: approve", map[string]any{
 		"awaiting": "task_scope", "hosts": []string{"approved.test"},
 	})
+	// The pause reason must not outlive the reopen.
+	if _, err := st.db.Exec(`UPDATE exploration_nodes SET pause_reason=$2 WHERE id=$1`, approved, "approve approved.test"); err != nil {
+		t.Fatal(err)
+	}
 	different := pausedIntent(t, st, "waiting on another host")
 	appendWorkerUser(t, st, different, "OPERATOR INPUT REQUESTED: approve", map[string]any{
 		"awaiting": "task_scope", "hosts": []string{"other.test"},
@@ -88,6 +92,9 @@ func TestReopenIntentsAwaitingScope(t *testing.T) {
 	}
 	if got := intentState(t, st, approved); got != "open" {
 		t.Fatalf("approved intent state = %q, want open", got)
+	}
+	if n, err := st.GetNode(approved); err != nil || n == nil || n.PauseReason != "" {
+		t.Fatalf("reopened intent kept pause_reason: node=%+v err=%v", n, err)
 	}
 	for id, want := range map[int64]string{different: "paused", captcha: "paused", manual: "paused"} {
 		if got := intentState(t, st, id); got != want {
