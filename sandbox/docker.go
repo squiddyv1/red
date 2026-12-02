@@ -329,6 +329,66 @@ func (b *DockerBackend) startContainer(ctx context.Context, id string) error {
 	return nil
 }
 
+// egressProxyReadyTimeout bounds how long ensureTask waits for a recreated
+// egress proxy to report that both listeners are bound.
+var egressProxyReadyTimeout = 5 * time.Second
+
+// egressProxyReadyPollInterval is how often the proxy log is re-read while
+// waiting for the ready mark.
+const egressProxyReadyPollInterval = 100 * time.Millisecond
+
+// waitProxyReady polls the proxy container's log through the Docker API until
+// EgressProxyReadyMark shows up. The runner shares no network with the proxy
+// (it is attached only to the internal runner-net), so a TCP dial is not an
+// option; the container log is.
+func (b *DockerBackend) waitProxyReady(ctx context.Context, id string) error {
+	deadline := time.Now().Add(egressProxyReadyTimeout)
+	var lastErr error
+	for {
+		ready, err := b.proxyLogReady(ctx, id)
+		if ready {
+			return nil
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return fmt.Errorf("egress proxy not ready: %w", ctx.Err())
+			}
+			lastErr = err
+		}
+		if !time.Now().Before(deadline) {
+			if lastErr != nil {
+				return fmt.Errorf("egress proxy not ready: %w", lastErr)
+			}
+			return fmt.Errorf("egress proxy not ready: no %q line within %s", EgressProxyReadyMark, egressProxyReadyTimeout)
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("egress proxy not ready: %w", ctx.Err())
+		case <-time.After(egressProxyReadyPollInterval):
+		}
+	}
+}
+
+// proxyLogReady reads the proxy container log and reports whether the ready
+// mark has been printed.
+func (b *DockerBackend) proxyLogReady(ctx context.Context, id string) (bool, error) {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/logs?stdout=1&stderr=1&tail=50", nil)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return false, fmt.Errorf("container logs: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	// log.Printf writes to stderr; Docker frames both streams.
+	_, stderr, _, err := demuxDockerStream(io.LimitReader(resp.Body, 1<<20), 64<<10)
+	if err != nil {
+		return false, err
+	}
+	return strings.Contains(stderr, EgressProxyReadyMark), nil
+}
+
 func (b *DockerBackend) createContainer(ctx context.Context, name string, spec map[string]any) (string, error) {
 	resp, err := b.dockerDo(ctx, http.MethodPost, "/containers/create?name="+url.QueryEscape(name), spec)
 	if err != nil {
@@ -542,6 +602,10 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			return nil, err
 		}
 		if err := b.startContainer(ctx, pid); err != nil {
+			b.removeContainer(ctx, pid)
+			return nil, err
+		}
+		if err := b.waitProxyReady(ctx, pid); err != nil {
 			b.removeContainer(ctx, pid)
 			return nil, err
 		}
