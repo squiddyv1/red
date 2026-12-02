@@ -3,10 +3,16 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/internal/textutil"
 	actool "github.com/Autumn-27/norma/tool"
 )
 
@@ -21,7 +27,17 @@ import (
 const (
 	factSourceToolOutput      = "tool_output"
 	factSourceThirdPartyIntel = "third_party_intel"
+	maxFactArtifacts          = 20
+	maxFactArtifactWhatRunes  = 200
 )
+
+// factArtifact is one Run Artifact pointer attached to a Fact: path is stored
+// relative to the task dir (e.g. "i359/fetch_results.tsv"), and what is a
+// normalized one-line description.
+type factArtifact struct {
+	Path string `json:"path"`
+	What string `json:"what"`
+}
 
 // factItem is one fact of a record_fact batch/single call.
 type factItem struct {
@@ -35,22 +51,152 @@ type factItem struct {
 	Confidence       string            `json:"confidence"` // observed (seen directly) | inferred (inferred from phenomena)
 	IntentID         json.RawMessage   `json:"intent_id"`
 	AssetIDs         []json.RawMessage `json:"asset_ids"`
+	Artifacts        []factArtifact    `json:"artifacts"`
 	// Source is set only by the deterministic ingesters (tools_ingest_*.go); it is
 	// not part of the model-facing record_fact contract, so json:"-" keeps it out
 	// of decoded tool input.
 	Source string `json:"-"`
 }
 
+// normalizeArtifactWhat collapses newlines/tabs to spaces, strips all other
+// control characters, trims surrounding whitespace, and caps at 200 runes.
+func normalizeArtifactWhat(raw string) string {
+	var b strings.Builder
+	b.Grow(len(raw))
+	for _, r := range raw {
+		switch {
+		case r == '\n' || r == '\t':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f || unicode.IsControl(r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return textutil.TruncateRunes(strings.TrimSpace(b.String()), maxFactArtifactWhatRunes, "…")
+}
+
+// resolveRunArtifactPath validates that rawPath points to an existing regular file
+// inside <workBase>/tasks/<taskID>/i<intentID>/ after symlink evaluation and
+// returns its task-relative path ("i<intentID>/...").
+func resolveRunArtifactPath(workBase string, taskID, intentID int64, rawPath string) (string, error) {
+	if strings.TrimSpace(workBase) == "" {
+		return "", errors.New("no data directory configured for this run")
+	}
+	if taskID <= 0 || intentID <= 0 {
+		return "", errors.New("no current intent run directory")
+	}
+	p := strings.TrimSpace(rawPath)
+	if p == "" {
+		return "", errors.New("empty path")
+	}
+	for _, el := range strings.Split(filepath.ToSlash(p), "/") {
+		if el == ".." {
+			return "", errors.New("path must not contain '..'")
+		}
+	}
+	runDir := filepath.Join(workBase, "tasks", strconv.FormatInt(taskID, 10), "i"+strconv.FormatInt(intentID, 10))
+	if abs, err := filepath.Abs(runDir); err == nil {
+		runDir = abs // an absolute run dir keeps absolute inputs comparable via filepath.Rel
+	}
+	if err := validateRunDir(workBase, runDir); err != nil {
+		return "", err
+	}
+	realRunDir, err := filepath.EvalSymlinks(runDir)
+	if err != nil {
+		return "", errors.New("run directory not accessible")
+	}
+	var cand string
+	if filepath.IsAbs(p) {
+		cand = filepath.Clean(p)
+	} else {
+		cand = filepath.Join(realRunDir, filepath.FromSlash(p))
+	}
+	realCand, err := filepath.EvalSymlinks(cand)
+	if err != nil {
+		return "", errors.New("file not found under current run directory")
+	}
+	rel, err := filepath.Rel(realRunDir, realCand)
+	if err != nil || rel == "." || !filepath.IsLocal(rel) {
+		return "", errors.New("path resolves outside current run directory")
+	}
+	fi, err := os.Stat(realCand)
+	if err != nil {
+		return "", errors.New("file not found")
+	}
+	if !fi.Mode().IsRegular() {
+		return "", errors.New("path is not a regular file")
+	}
+	return filepath.ToSlash(filepath.Join("i"+strconv.FormatInt(intentID, 10), rel)), nil
+}
+
+func (t *ToolSet) effectiveTaskID() int64 {
+	if t.taskID > 0 {
+		return t.taskID
+	}
+	if t.ts != nil {
+		if id, err := t.ts.TaskID(); err == nil && id > 0 {
+			return id
+		}
+	}
+	return 0
+}
+
+func (t *ToolSet) sanitizeFactArtifacts(in []factArtifact, factIntent int64) ([]factArtifact, []string) {
+	if len(in) == 0 {
+		return nil, nil
+	}
+	ownIntent := t.ownerNode
+	if ownIntent <= 0 {
+		var paths []string
+		for _, a := range in {
+			paths = append(paths, fmt.Sprintf("%q", a.Path))
+		}
+		return nil, []string{fmt.Sprintf("dropped artifact(s) %s (no current intent run dir)", strings.Join(paths, ", "))}
+	}
+	if factIntent > 0 && factIntent != ownIntent {
+		var paths []string
+		for _, a := range in {
+			paths = append(paths, fmt.Sprintf("%q", a.Path))
+		}
+		return nil, []string{fmt.Sprintf("dropped artifact(s) %s (fact intent_id %d does not match current run intent %d)", strings.Join(paths, ", "), factIntent, ownIntent)}
+	}
+	taskID := t.effectiveTaskID()
+	var kept []factArtifact
+	var warnings []string
+	for i, item := range in {
+		if len(kept) >= maxFactArtifacts {
+			warnings = append(warnings, fmt.Sprintf("artifact cap (%d) exceeded: dropped %d remaining entry(ies)", maxFactArtifacts, len(in)-i))
+			break
+		}
+		rel, err := resolveRunArtifactPath(t.workBase, taskID, ownIntent, item.Path)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("dropped artifact %q (%v)", item.Path, err))
+			continue
+		}
+		kept = append(kept, factArtifact{
+			Path: rel,
+			What: normalizeArtifactWhat(item.What),
+		})
+	}
+	return kept, warnings
+}
+
 // recordOneFact writes one fact node and links it to the intent (intent→yields→fact).
 // defaultIntent is the default intent for batch mode (used when this item gives no
 // intent_id).
 func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error) {
+	id, _, err := t.recordOneFactWithWarnings(it, defaultIntent)
+	return id, err
+}
+
+func (t *ToolSet) recordOneFactWithWarnings(it factItem, defaultIntent int64) (int64, []string, error) {
 	if strings.TrimSpace(it.Summary) == "" {
-		return 0, fmt.Errorf("summary must not be empty")
+		return 0, nil, fmt.Errorf("summary must not be empty")
 	}
 	payload := map[string]any{"summary": it.Summary}
 	if it.Outcome != "" && it.Outcome != "verified" && it.Outcome != "negative" && it.Outcome != "blocked" && it.Outcome != "incomplete" {
-		return 0, fmt.Errorf("invalid fact outcome")
+		return 0, nil, fmt.Errorf("invalid fact outcome")
 	}
 	for key, value := range map[string]string{"outcome": it.Outcome, "checkpoint": it.Checkpoint, "revisit_condition": it.RevisitCondition, "test_dimension": it.TestDimension} {
 		if strings.TrimSpace(value) != "" {
@@ -76,19 +222,23 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 	if intent > 0 {
 		node, err := t.ts.GetNode(intent)
 		if err != nil || node == nil || node.Kind != db.KindIntent {
-			return 0, fmt.Errorf("intent_id must be an intent of this task (related-task intents are read-only)")
+			return 0, nil, fmt.Errorf("intent_id must be an intent of this task (related-task intents are read-only)")
 		}
+	}
+	artifacts, warnings := t.sanitizeFactArtifacts(it.Artifacts, intent)
+	if len(artifacts) > 0 {
+		payload["artifacts"] = artifacts
 	}
 	// a fact is its OWN node kind (distinct from a vuln finding).
 	id, err := t.ts.AddNode(db.KindFact, payload, 5, "confirmed", t.worker, pidList(it.AssetIDs))
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if intent > 0 {
 		_ = t.ts.Link(intent, db.RelYields, id) // chain: intent -> fact
 	}
 	t.writes.Facts++
-	return id, nil
+	return id, warnings, nil
 }
 
 func (t *ToolSet) recordFact() actool.CoreTool {
@@ -98,9 +248,10 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 		"⚠️Write only conclusions you [actually saw] in tool output — don't extrapolate. evidence and confidence keep inaccurate conclusions from polluting the graph:\n"+
 		"  · evidence = [one line] of key evidence supporting this conclusion (the command + the one or two most proving output lines), **keep it brief** — details belong in detail; don't paste large output blocks here.\n"+
 		"  · confidence = observed (seen directly in output) | inferred (inferred from phenomena).\n"+
+		"  · artifacts = optional Run Artifacts (file pointers inside your current run directory — never copy file contents): raw tool output, captured responses/downloads, derived data (parsed tables, extracted endpoint lists), reusable scripts/wordlists. Credentials go to save_task_credential, not here.\n"+
 		"  · **Negative conclusions** (not injectable / port closed / no entry found, etc.) state only \"observation + tentative reading\" — state what you actually saw; whether to abandon the direction is for the planner to decide globally; always provide evidence, mark inferred when the means weren't exhausted or the evidence is weak (including probed only once, looks-like), and mark observed only when truly exhausted and directly seen.",
 		obj(map[string]any{
-			"facts":             map[string]any{"type": "array", "description": "[use when there are several distinct conclusions] array of facts; element fields same as the top-level fields below (summary/detail/evidence/confidence/intent_id/asset_ids/outcome/checkpoint/revisit_condition/test_dimension); omitting intent_id falls back to the top-level intent_id. The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},
+			"facts":             map[string]any{"type": "array", "description": "[use when there are several distinct conclusions] array of facts; element fields same as the top-level fields below (summary/detail/evidence/confidence/intent_id/asset_ids/outcome/checkpoint/revisit_condition/test_dimension/artifacts); omitting intent_id falls back to the top-level intent_id. The returned ids match this array in length and order.", "items": map[string]any{"type": "object"}},
 			"outcome":           str("Optional: verified, negative, blocked or incomplete. A checkpoint or blocker is not goal completion."),
 			"checkpoint":        str("Remaining steps and already-observed progress for incomplete work."),
 			"revisit_condition": str("Concrete external prerequisite needed to revisit blocked work."),
@@ -111,6 +262,14 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 			"evidence":          str("[one line] of key evidence: the command + the one or two most proving output lines. Keep it brief; don't paste large output blocks (details go in detail)."),
 			"confidence":        str("observed (seen directly in output) | inferred (inferred from phenomena). Always label negative conclusions honestly."),
 			"asset_ids":         map[string]any{"type": "array", "items": map[string]any{"type": "integer"}, "description": "related asset ids (optional, 0/1/many): which assets this fact involves"},
+			"artifacts": map[string]any{
+				"type":        "array",
+				"description": "optional Run Artifacts (files in your current run dir, max 20; pointers only, never copy file content): raw tool output, captured responses/downloads, derived data (parsed tables, extracted endpoint lists), reusable scripts/wordlists. Credentials go to save_task_credential, not here.",
+				"items": obj(map[string]any{
+					"path": str("file path relative to your current run directory or absolute path inside it"),
+					"what": str("one-line description of what this Run Artifact contains (max ~200 chars)"),
+				}, "path"),
+			},
 		}),
 		func(_ context.Context, in json.RawMessage) (actool.Result, error) {
 			var a struct {
@@ -119,11 +278,40 @@ func (t *ToolSet) recordFact() actool.CoreTool {
 			}
 			_ = json.Unmarshal(in, &a)
 			defaultIntent := pid(a.factItem.IntentID) // top-level intent_id = batch default
+			warningsByIdx := map[int][]string{}
+			idx := 0
 			run := applyBatch(a.Facts, a.factItem, func(it factItem) (int64, error) {
-				return t.recordOneFact(it, defaultIntent)
+				i := idx
+				idx++
+				id, warns, err := t.recordOneFactWithWarnings(it, defaultIntent)
+				if len(warns) > 0 {
+					warningsByIdx[i] = warns
+				}
+				return id, err
 			})
-			return batchIDsText(run, func(id int64) string {
-				return fmt.Sprintf("fact recorded: %d", id)
-			})
+			if !run.batch {
+				if e, failed := run.errs["0"]; failed {
+					return actool.Errorf(e), nil
+				}
+				msg := fmt.Sprintf("fact recorded: %d", run.vals[0])
+				if len(warningsByIdx[0]) > 0 {
+					msg += "\nwarning: " + strings.Join(warningsByIdx[0], "; ")
+				}
+				return actool.Text(msg), nil
+			}
+			out := map[string]any{"ids": run.vals}
+			if len(run.errs) > 0 {
+				out["errors"] = run.errs
+			}
+			var allWarnings []string
+			for i := range run.items {
+				for _, w := range warningsByIdx[i] {
+					allWarnings = append(allWarnings, fmt.Sprintf("fact[%d]: %s", i, w))
+				}
+			}
+			if len(allWarnings) > 0 {
+				out["warnings"] = allWarnings
+			}
+			return jsonResult(out)
 		})
 }

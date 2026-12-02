@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
@@ -126,6 +129,100 @@ func (t *ToolSet) nodeDetail() actool.CoreTool {
 			if err := t.ts.PopulateFindingTrafficIDs([]*db.Node{n}); err != nil {
 				return actool.Errorf(err.Error()), nil
 			}
+			if n.Kind == db.KindFact {
+				clone := *n
+				clone.Payload = t.renderFactArtifactsPayload(n)
+				return jsonResult(&clone)
+			}
 			return jsonResult(n) // full payload incl. detail / evidence, plus explicit finding IDs
 		})
+}
+
+type renderedFactArtifact struct {
+	Path    string `json:"path"`
+	What    string `json:"what"`
+	Missing bool   `json:"missing,omitempty"`
+	Status  string `json:"status,omitempty"`
+}
+
+// renderFactArtifactsPayload expands task-relative Run Artifact pointers in a Fact
+// payload copy into absolute paths and marks deleted/escaped files "(missing)".
+func (t *ToolSet) renderFactArtifactsPayload(n *db.Node) json.RawMessage {
+	if n == nil || len(n.Payload) == 0 {
+		return nil
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(n.Payload, &payload); err != nil {
+		return n.Payload
+	}
+	rawArts, hasArts := payload["artifacts"]
+	if !hasArts {
+		return n.Payload
+	}
+	var arts []factArtifact
+	if err := json.Unmarshal(rawArts, &arts); err != nil || len(arts) == 0 {
+		return n.Payload
+	}
+	nodeTaskID := t.effectiveTaskID()
+	if n.Inherited && n.SourceTaskID > 0 {
+		nodeTaskID = n.SourceTaskID
+	}
+	if strings.TrimSpace(t.workBase) == "" || nodeTaskID <= 0 {
+		return n.Payload
+	}
+	rendered := make([]renderedFactArtifact, 0, len(arts))
+	for _, art := range arts {
+		absPath, exists := resolveTaskArtifactForDetail(t.workBase, nodeTaskID, art.Path)
+		item := renderedFactArtifact{Path: absPath, What: art.What}
+		if !exists {
+			item.Missing = true
+			item.Status = "(missing)"
+		}
+		rendered = append(rendered, item)
+	}
+	b, err := json.Marshal(rendered)
+	if err != nil {
+		return n.Payload
+	}
+	payload["artifacts"] = json.RawMessage(b)
+	out, err := json.Marshal(payload)
+	if err != nil {
+		return n.Payload
+	}
+	return out
+}
+
+func resolveTaskArtifactForDetail(workBase string, taskID int64, taskRelPath string) (string, bool) {
+	p := strings.TrimSpace(taskRelPath)
+	for _, el := range strings.Split(filepath.ToSlash(p), "/") {
+		if el == ".." {
+			return p, false
+		}
+	}
+	rel := filepath.FromSlash(p)
+	if rel == "" || rel == "." || !filepath.IsLocal(rel) {
+		return p, false
+	}
+	taskDir := filepath.Join(workBase, "tasks", strconv.FormatInt(taskID, 10))
+	if absTaskDir, err := filepath.Abs(taskDir); err == nil {
+		taskDir = absTaskDir
+	}
+	absPath := filepath.Join(taskDir, rel)
+	realTaskDir, err := filepath.EvalSymlinks(taskDir)
+	if err != nil {
+		return absPath, false
+	}
+	realFile, err := filepath.EvalSymlinks(absPath)
+	if err != nil {
+		return absPath, false
+	}
+	r, err := filepath.Rel(realTaskDir, realFile)
+	if err != nil || r == "." || !filepath.IsLocal(r) {
+		return absPath, false
+	}
+	fi, err := os.Stat(realFile)
+	if err != nil || !fi.Mode().IsRegular() {
+		return absPath, false
+	}
+	return absPath, true
 }
