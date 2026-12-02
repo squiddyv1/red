@@ -714,6 +714,8 @@ func TestWorkerContainerMountsPanelTaskPath(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"Id": name + "-id"})
 		case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && strings.HasSuffix(p, "/logs"):
+			_, _ = w.Write(dockerLogFrame(2, EgressProxyReadyMark+"\n"))
 		default:
 			w.WriteHeader(http.StatusOK)
 		}
