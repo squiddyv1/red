@@ -20,6 +20,10 @@ type RunInfo struct {
 	ExplorationID int64  // exploration id; 0 when unknown
 	IntentID      int64  // worker's intent node; 0 for planner/mainagent/chat
 	SessionID     string // chat conversation id; empty for task runs
+	// Denials is the mutable per-run record of egress-scope denials. It is
+	// allocated by WithRunInfo so sandbox execs can record as they go and
+	// ask_operator can read it later in the same run.
+	Denials *ScopeDenials
 }
 
 // explorationID reads a store's exploration id, tolerating a nil store (planner and
@@ -35,6 +39,9 @@ type runInfoKey struct{}
 
 // WithRunInfo attaches run attribution to ctx.
 func WithRunInfo(ctx context.Context, ri RunInfo) context.Context {
+	if ri.Denials == nil {
+		ri.Denials = &ScopeDenials{}
+	}
 	return context.WithValue(ctx, runInfoKey{}, ri)
 }
 

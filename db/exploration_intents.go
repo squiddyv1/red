@@ -174,6 +174,86 @@ WHERE exploration_id=$1 AND kind='intent' AND state='blocked'`, s.expID)
 	return n, nil
 }
 
+// AwaitingScopeIntent is a paused intent whose newest worker operator-input turn
+// asked for a Task Scope approval, with the hosts that turn named as denied.
+type AwaitingScopeIntent struct {
+	ID    int64
+	Hosts []string
+}
+
+// PausedIntentsAwaitingScope returns this exploration's paused intents whose
+// NEWEST worker operator-input turn was tagged awaiting=task_scope. A later
+// operator message, captcha or OTP question replaces that turn, so such an
+// intent is not returned.
+func (s *ExplorationStore) PausedIntentsAwaitingScope() ([]AwaitingScopeIntent, error) {
+	rows, err := s.db.Query(`
+SELECT n.id, a.metadata
+FROM exploration_nodes n
+JOIN activity a ON a.id = (
+    SELECT max(a2.id) FROM activity a2
+    WHERE a2.node_id = n.id AND a2.kind = 'user' AND a2.worker = 'worker'
+)
+WHERE n.exploration_id = $1 AND n.kind = 'intent' AND n.state = 'paused'
+  AND a.metadata->>'awaiting' = 'task_scope'
+ORDER BY n.id`, s.expID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AwaitingScopeIntent
+	for rows.Next() {
+		var item AwaitingScopeIntent
+		var raw []byte
+		if err := rows.Scan(&item.ID, &raw); err != nil {
+			return nil, err
+		}
+		var meta struct {
+			Hosts []string `json:"hosts"`
+		}
+		if err := json.Unmarshal(raw, &meta); err == nil {
+			item.Hosts = meta.Hosts
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// ReopenIntentsAwaitingScope reopens (paused→open) every paused intent whose
+// newest worker operator-input turn was a Task Scope request, but only when
+// permits allows every host that turn named. permits is the task's FRESH egress
+// policy, so a row that was just approved reopens and one still missing keeps
+// the intent paused. Returns the number reopened.
+func (s *ExplorationStore) ReopenIntentsAwaitingScope(permits func(host string) bool) (int64, error) {
+	candidates, err := s.PausedIntentsAwaitingScope()
+	if err != nil {
+		return 0, err
+	}
+	var reopened int64
+	for _, c := range candidates {
+		if len(c.Hosts) == 0 {
+			continue // fail closed: a scope wait with no recorded host proves nothing
+		}
+		ok := permits != nil
+		for _, host := range c.Hosts {
+			if !ok || !permits(host) {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		changed, err := s.CompareAndSetIntentState(c.ID, "paused", "open")
+		if err != nil {
+			return reopened, err
+		}
+		if changed {
+			reopened++
+		}
+	}
+	return reopened, nil
+}
+
 func (s *ExplorationStore) SetIntentState(id int64, state string) error {
 	// terminal states stamp completed_at; reopening (back to open/running) clears it.
 	terminal := inheritedIntentTerminal(state)

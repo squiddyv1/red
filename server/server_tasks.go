@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 func (s *Server) listTasks(w http.ResponseWriter, r *http.Request) {
@@ -441,7 +442,43 @@ func (s *Server) taskScopeAdd(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, err.Error())
 		return
 	}
+	s.resumeScopeWaitingIntents(t)
 	writeJSON(w, 200, ts)
+}
+
+// resumeScopeWaitingIntents reopens this task's paused intents whose newest
+// operator-input turn asked for a Task Scope approval, but only once the fresh
+// approved scope permits every host they were waiting on. The pool re-claims
+// them with a live scope, so their next command is allowed. Sandbox-off mode has
+// no egress scope, so it is a no-op.
+func (s *Server) resumeScopeWaitingIntents(t *Task) {
+	if s.sandboxMode != sandbox.ModeRequired || t.Store == nil {
+		return
+	}
+	dataDir := ""
+	if s.engine != nil {
+		dataDir = s.engine.sandboxDataDir
+	}
+	info := taskSandboxRunInfo(s.m.pg, dataDir, t.ID)
+	pol, err := sandbox.NewEgressPolicy(t.ID, info.ScopeDomains, info.ScopeCIDRs, nil)
+	if err != nil {
+		// Fail closed: an unparseable scope must not resume a worker.
+		log.Printf("[task] #%s scope resume skipped: %v", t.ID, err)
+		return
+	}
+	n, err := t.Store.ReopenIntentsAwaitingScope(pol.Permits)
+	if err != nil {
+		log.Printf("[task] #%s scope resume: %v", t.ID, err)
+		return
+	}
+	if n == 0 {
+		return
+	}
+	t.Notify()
+	if s.engine != nil {
+		s.engine.emitActivity(t, db.Activity{Worker: "system", Kind: "text",
+			Summary: fmt.Sprintf("Task Scope updated: resumed %d worker(s) waiting on egress approval", n)})
+	}
 }
 
 // taskScopeApprove promotes an existing scope row (usually one the agent added
@@ -472,6 +509,7 @@ func (s *Server) taskScopeApprove(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "scope row not found or already approved")
 		return
 	}
+	s.resumeScopeWaitingIntents(t)
 	writeJSON(w, 200, map[string]bool{"ok": true})
 }
 

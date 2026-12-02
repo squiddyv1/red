@@ -157,6 +157,7 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 		ScopeCIDRs:   cidrs,
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
+	RecordScopeDenials(ctx, resp.Stdout+"\n"+resp.Stderr)
 	if err != nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
 		ex.OnUnavailable(info.TaskID, err)
 	}
@@ -254,6 +255,9 @@ func sandboxScopeDialContext(policy func() *sandbox.EgressPolicy, baseDial func(
 		}
 		pinnedIP, err := pol.ResolveAndCheck(ctx, host)
 		if err != nil {
+			// Record the scope denial on the run so ask_operator can tell the
+			// operator which target needs approving (and skip pausing once it is).
+			RecordScopeDenials(ctx, err.Error())
 			return nil, fmt.Errorf("sandbox WebFetch blocked: %w", err)
 		}
 		pinnedAddr := net.JoinHostPort(pinnedIP.String(), strconv.Itoa(port))

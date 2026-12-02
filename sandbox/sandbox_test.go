@@ -474,6 +474,62 @@ func TestCheckURLAllowsOnlyApprovedTargets(t *testing.T) {
 	}
 }
 
+// Permits answers "is this target already inside the approved scope?" without
+// DNS: literal IPs need an approved CIDR, names need an approved suffix.
+func TestEgressPolicyPermits(t *testing.T) {
+	pol, err := NewEgressPolicy("t", []string{"example.test"}, []string{"10.1.0.0/16", "203.0.113.9"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	allowed := []string{"10.1.2.3", "203.0.113.9", "example.test", "sub.example.test", "SUB.Example.Test."}
+	blocked := []string{"10.2.0.1", "203.0.113.10", "other.test", "notexample.test", ""}
+	for _, host := range allowed {
+		if !pol.Permits(host) {
+			t.Errorf("Permits(%q) = false, want true", host)
+		}
+	}
+	for _, host := range blocked {
+		if pol.Permits(host) {
+			t.Errorf("Permits(%q) = true, want false", host)
+		}
+	}
+}
+
+// ScopeDeniedHosts reads both denial texts emitted by the policy, with or
+// without the operator hint that follows.
+func TestScopeDeniedHosts(t *testing.T) {
+	pol, err := NewEgressPolicy("t", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, domainErr := pol.ResolveAndCheck(context.Background(), "api.example.test")
+	if domainErr == nil {
+		t.Fatal("expected a domain denial")
+	}
+	_, ipErr := pol.ResolveAndCheck(context.Background(), "10.200.5.2")
+	if ipErr == nil {
+		t.Fatal("expected an IP denial")
+	}
+	for _, tc := range []struct {
+		text string
+		want []string
+	}{
+		{domainErr.Error(), []string{"api.example.test"}},
+		{ipErr.Error(), []string{"10.200.5.2"}},
+		{"plain command output", nil},
+	} {
+		got := ScopeDeniedHosts(tc.text)
+		if len(got) != len(tc.want) {
+			t.Fatalf("ScopeDeniedHosts(%q) = %v, want %v", tc.text, got, tc.want)
+		}
+		for i := range tc.want {
+			if got[i] != tc.want[i] {
+				t.Fatalf("ScopeDeniedHosts(%q) = %v, want %v", tc.text, got, tc.want)
+			}
+		}
+	}
+}
+
 func TestDemuxDockerStreamCapsAt1MiB(t *testing.T) {
 	var raw bytes.Buffer
 	writeFrame := func(stream byte, data []byte) {
