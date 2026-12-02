@@ -219,6 +219,7 @@ type TaskNodeDTO struct {
 	SourceTaskID string `json:"source_task_id,omitempty"`
 	Inherited    bool   `json:"inherited,omitempty"`
 	DeleteReason string `json:"delete_reason,omitempty"` // deletion reason when the intent is soft-deleted (state='deleted')
+	PauseReason  string `json:"pause_reason,omitempty"`  // why a paused intent is paused (state='paused')
 }
 
 func taskNodeDTO(n *db.Node) TaskNodeDTO {
@@ -227,6 +228,7 @@ func taskNodeDTO(n *db.Node) TaskNodeDTO {
 		Type:         n.Kind,
 		Payload:      rawString(n.Payload),
 		DeleteReason: n.DeleteReason,
+		PauseReason:  n.PauseReason,
 		Priority:     n.Priority,
 		State:        n.State,
 		Origin:       n.Origin,

@@ -435,6 +435,7 @@ export interface TaskNode {
   source_task_id?: string;
   inherited?: boolean;
   delete_reason?: string; // deletion reason when the intent is soft-deleted (state='deleted')
+  pause_reason?: string; // why a paused intent is paused (state='paused'); cleared on resume/reopen
 }
 
 // One broadcast board page: nodes paginated by creation order + the edges involved on this
