@@ -48,7 +48,12 @@ func main() {
 	httpAddr := fmt.Sprintf(":%d", httpPort)
 	socksAddr := fmt.Sprintf(":%d", socksPort)
 	log.Printf("[egress-proxy] task=%s http=%s socks5=%s domains=%d cidrs=%d", taskID, httpAddr, socksAddr, len(domains), len(cidrs))
-	if err := proxy.ListenAndServe(ctx, httpAddr, socksAddr); err != nil {
+	// The runner waits for this line before running the first command after a
+	// scope change; it is printed only after both listeners are bound.
+	onReady := func() {
+		log.Printf("%s task=%s http=%s socks5=%s", sandbox.EgressProxyReadyMark, taskID, httpAddr, socksAddr)
+	}
+	if err := proxy.ListenAndServe(ctx, httpAddr, socksAddr, onReady); err != nil {
 		log.Fatalf("[egress-proxy] failed: %v", err)
 	}
 }

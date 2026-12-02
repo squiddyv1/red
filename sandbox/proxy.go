@@ -16,6 +16,12 @@ import (
 	"time"
 )
 
+// EgressProxyReadyMark is logged once both the HTTP and the SOCKS5 listeners
+// are bound. The runner polls the proxy container log for it over the Docker
+// API before running the first command after a scope change, so a worker never
+// races the listener startup.
+const EgressProxyReadyMark = "[egress-proxy] ready"
+
 // EgressProxy serves both an HTTP/HTTPS CONNECT proxy and a SOCKS5 TCP proxy
 // backed by the same EgressPolicy (allowlist + DNS pinning + JSONL audit log).
 type EgressProxy struct {
@@ -256,7 +262,8 @@ func relayBidirectional(client net.Conn, clientBuf io.Reader, upstream net.Conn)
 }
 
 // ListenAndServe starts both the HTTP proxy and SOCKS5 proxy until ctx is cancelled.
-func (p *EgressProxy) ListenAndServe(ctx context.Context, httpAddr, socksAddr string) error {
+// onReady, if non-nil, is called once both listeners are bound and serving.
+func (p *EgressProxy) ListenAndServe(ctx context.Context, httpAddr, socksAddr string, onReady func()) error {
 	hln, err := net.Listen("tcp", httpAddr)
 	if err != nil {
 		return fmt.Errorf("listen http proxy %s: %w", httpAddr, err)
@@ -280,6 +287,9 @@ func (p *EgressProxy) ListenAndServe(ctx context.Context, httpAddr, socksAddr st
 				errCh <- err
 			}
 		}()
+	}
+	if onReady != nil {
+		onReady()
 	}
 	select {
 	case <-ctx.Done():
