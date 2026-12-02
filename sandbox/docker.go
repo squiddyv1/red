@@ -345,7 +345,7 @@ func (b *DockerBackend) waitProxyReady(ctx context.Context, id string) error {
 	deadline := time.Now().Add(egressProxyReadyTimeout)
 	var lastErr error
 	for {
-		ready, err := b.proxyLogReady(ctx, id)
+		ready, legacy, err := b.proxyLogReady(ctx, id)
 		if ready {
 			return nil
 		}
@@ -356,6 +356,13 @@ func (b *DockerBackend) waitProxyReady(ctx context.Context, id string) error {
 			lastErr = err
 		}
 		if !time.Now().Before(deadline) {
+			if legacy {
+				// An egress-proxy image older than the ready mark logs only its
+				// startup line. Failing here would break every task until that
+				// image is rebuilt, so keep the old behavior and say so.
+				log.Printf("[runner] egress proxy %s never logged %q but did start (image predates the ready mark); continuing without the readiness wait — rebuild artex-egress-proxy", id, EgressProxyReadyMark)
+				return nil
+			}
 			if lastErr != nil {
 				return fmt.Errorf("egress proxy not ready: %w", lastErr)
 			}
@@ -369,24 +376,36 @@ func (b *DockerBackend) waitProxyReady(ctx context.Context, id string) error {
 	}
 }
 
+// egressProxyLegacyStartMark is the startup line every egress-proxy image
+// prints before binding; egressProxyFailedMark is its fatal exit line.
+const (
+	egressProxyLegacyStartMark = "[egress-proxy] task="
+	egressProxyFailedMark      = "[egress-proxy] failed"
+)
+
 // proxyLogReady reads the proxy container log and reports whether the ready
-// mark has been printed.
-func (b *DockerBackend) proxyLogReady(ctx context.Context, id string) (bool, error) {
+// mark has been printed. legacy reports a proxy that started (startup line,
+// no fatal line) without printing the mark, i.e. an image older than it.
+func (b *DockerBackend) proxyLogReady(ctx context.Context, id string) (ready, legacy bool, err error) {
 	resp, err := b.dockerDo(ctx, http.MethodGet, "/containers/"+url.PathEscape(id)+"/logs?stdout=1&stderr=1&tail=50", nil)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return false, fmt.Errorf("container logs: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+		return false, false, fmt.Errorf("container logs: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	// log.Printf writes to stderr; Docker frames both streams.
 	_, stderr, _, err := demuxDockerStream(io.LimitReader(resp.Body, 1<<20), 64<<10)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return strings.Contains(stderr, EgressProxyReadyMark), nil
+	if strings.Contains(stderr, EgressProxyReadyMark) {
+		return true, false, nil
+	}
+	legacy = strings.Contains(stderr, egressProxyLegacyStartMark) && !strings.Contains(stderr, egressProxyFailedMark)
+	return false, legacy, nil
 }
 
 func (b *DockerBackend) createContainer(ctx context.Context, name string, spec map[string]any) (string, error) {

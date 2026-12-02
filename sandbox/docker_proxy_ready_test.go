@@ -191,3 +191,38 @@ func TestEnsureTaskReuseDoesNotWaitForProxy(t *testing.T) {
 		t.Fatal("reuse path created containers")
 	}
 }
+
+// TestEnsureTaskLegacyProxyImageStillStarts: a runner rebuilt before the
+// egress-proxy image must not break every task. A proxy that printed its
+// startup line but predates the ready mark is accepted after the wait.
+func TestEnsureTaskLegacyProxyImageStillStarts(t *testing.T) {
+	old := egressProxyReadyTimeout
+	egressProxyReadyTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { egressProxyReadyTimeout = old })
+
+	f := &fakeEgressDocker{logText: []string{"[egress-proxy] task=t1 http=:8080 socks5=:1080 domains=0 cidrs=0"}}
+	b := newEgressReadyBackend(t, f)
+
+	if _, err := b.ensureTask(context.Background(), "t1", nil, nil); err != nil {
+		t.Fatalf("legacy proxy image rejected: %v", err)
+	}
+	if !f.seen("POST /containers/artex-worker-t1-id/start") {
+		t.Fatal("worker was not started for a legacy proxy image")
+	}
+}
+
+// TestEnsureTaskFailedProxyIsNotLegacy: a proxy whose log shows the fatal line
+// is dead, not old; it must still fail the readiness wait.
+func TestEnsureTaskFailedProxyIsNotLegacy(t *testing.T) {
+	old := egressProxyReadyTimeout
+	egressProxyReadyTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { egressProxyReadyTimeout = old })
+
+	f := &fakeEgressDocker{logText: []string{"[egress-proxy] task=t1 http=:8080\n[egress-proxy] failed: listen http proxy :8080: address in use"}}
+	b := newEgressReadyBackend(t, f)
+
+	_, err := b.ensureTask(context.Background(), "t1", nil, nil)
+	if err == nil || !strings.Contains(err.Error(), "egress proxy not ready") {
+		t.Fatalf("dead proxy accepted or unclear error: %v", err)
+	}
+}
