@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -128,6 +129,37 @@ func (l *EgressLogger) Log(e EgressLogEntry) {
 // granted: a target-gate approval clears the tool gate only and never widens
 // worker egress.
 const egressScopeHint = " (approve target in Task Scope; target-gate approval only clears the tool gate and does not widen worker egress)"
+
+// The denial texts are also parsed back (ScopeDeniedHosts) so a worker run can
+// record which target it is waiting for an approval on. Keep the patterns next
+// to the messages they match so the two cannot drift.
+const (
+	scopeDeniedDomainMsg = `egress denied: domain %q is not in task scope`
+	scopeDeniedIPMsg     = `egress denied: IP %s is not in task scope CIDRs`
+)
+
+var (
+	scopeDeniedDomainRe = regexp.MustCompile(`egress denied: domain "([^"]+)" is not in task scope`)
+	scopeDeniedIPRe     = regexp.MustCompile(`egress denied: IP (\S+) is not in task scope CIDRs`)
+)
+
+// ScopeDeniedHosts extracts the hosts named by egress-scope denials in text (an
+// exec result or a WebFetch dial error). It returns nil when the text carries no
+// such denial.
+func ScopeDeniedHosts(text string) []string {
+	var out []string
+	for _, m := range scopeDeniedDomainRe.FindAllStringSubmatch(text, -1) {
+		if m[1] != "" {
+			out = append(out, m[1])
+		}
+	}
+	for _, m := range scopeDeniedIPRe.FindAllStringSubmatch(text, -1) {
+		if m[1] != "" {
+			out = append(out, m[1])
+		}
+	}
+	return out
+}
 
 // EgressPolicy enforces a per-task domain/CIDR allowlist with DNS pinning.
 // Egress is deny-by-default: an empty policy allows nothing.
@@ -277,14 +309,14 @@ func (p *EgressPolicy) ResolveAndCheck(ctx context.Context, host string) (netip.
 	if addr, err := netip.ParseAddr(h); err == nil {
 		addr = addr.Unmap()
 		if !p.ipInScopeCIDR(addr) {
-			return addr, fmt.Errorf("egress denied: IP %s is not in task scope CIDRs%s", addr, egressScopeHint)
+			return addr, fmt.Errorf(scopeDeniedIPMsg+egressScopeHint, addr)
 		}
 		return addr, nil
 	}
 
 	// A domain must match an approved suffix.
 	if !p.domainAllowed(h) {
-		return netip.Addr{}, fmt.Errorf("egress denied: domain %q is not in task scope%s", h, egressScopeHint)
+		return netip.Addr{}, fmt.Errorf(scopeDeniedDomainMsg+egressScopeHint, h)
 	}
 
 	addrs, err := p.resolve(ctx, h)
@@ -374,12 +406,12 @@ func (p *EgressPolicy) CheckURL(ctx context.Context, rawURL string) error {
 	if addr, err := netip.ParseAddr(host); err == nil {
 		addr = addr.Unmap()
 		if !p.ipInScopeCIDR(addr) {
-			return fmt.Errorf("egress denied: IP %s is not in task scope CIDRs%s", addr, egressScopeHint)
+			return fmt.Errorf(scopeDeniedIPMsg+egressScopeHint, addr)
 		}
 		return nil
 	}
 	if !p.domainAllowed(host) {
-		return fmt.Errorf("egress denied: domain %q is not in task scope%s", host, egressScopeHint)
+		return fmt.Errorf(scopeDeniedDomainMsg+egressScopeHint, host)
 	}
 	// If DNS resolves, reject when every address is denied/private/IPv6.
 	if addrs, err := p.resolve(ctx, host); err == nil && len(addrs) > 0 {

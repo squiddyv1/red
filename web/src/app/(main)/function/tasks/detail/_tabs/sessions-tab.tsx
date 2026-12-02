@@ -341,6 +341,7 @@ function SessionItem({
   s,
   active,
   displayTitle,
+  pausedReason,
   hasPending,
   unread,
   onClick,
@@ -351,6 +352,7 @@ function SessionItem({
   s: Session;
   active: boolean;
   displayTitle: string;
+  pausedReason?: string;
   hasPending?: boolean;
   unread?: number;
   onClick: () => void;
@@ -395,10 +397,13 @@ function SessionItem({
             Source #{s.source_task_id}
           </Badge>
         )}
-        <span
-          className={cn("min-w-0 flex-1 truncate text-sm font-medium", deleted && "text-muted-foreground line-through")}
-        >
-          {displayTitle}
+        <span className={cn("min-w-0 flex-1", deleted && "text-muted-foreground line-through")}>
+          <span className="block truncate text-sm font-medium">{displayTitle}</span>
+          {pausedReason && (
+            <span className="block truncate text-[10px] text-muted-foreground" title={pausedReason}>
+              Paused: {pausedReason}
+            </span>
+          )}
         </span>
         {deleted && (
           <Badge variant="outline" className="shrink-0 border-destructive/40 text-destructive">
@@ -1153,13 +1158,18 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
   // For each worker session (intent), derive the display title from the intent
   // payload summary. Also store the full TaskNode for the hover-JSON tooltip.
   const sessionMeta = React.useMemo(() => {
-    const map = new Map<string, { title: string; json: unknown; deleted: boolean; deleteReason: string }>();
+    const map = new Map<
+      string,
+      { title: string; json: unknown; deleted: boolean; deleteReason: string; pauseReason: string }
+    >();
     for (const node of allIntents) {
       let title = `Intent ${node.id}`;
       let parsedPayload: unknown = node.payload;
       // Soft delete: the intent's state='deleted'; the deletion reason lives on the separate delete_reason field.
       const deleted = node.state === "deleted";
       const deleteReason = node.delete_reason ?? "";
+      // Pause: why the intent is paused (ask_operator question or the operator's reason); empty when running/terminal.
+      const pauseReason = node.state === "paused" ? (node.pause_reason ?? "") : "";
       if (node.payload) {
         try {
           const p = JSON.parse(node.payload);
@@ -1170,7 +1180,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
         }
       }
       const json = { ...node, payload: parsedPayload };
-      map.set(node.id, { title, json, deleted, deleteReason });
+      map.set(node.id, { title, json, deleted, deleteReason, pauseReason });
     }
     return map;
   }, [allIntents]);
@@ -1696,6 +1706,7 @@ export function SessionsTab({ taskId, taskPaused = false }: { taskId: string; ta
                           s={s}
                           active={s.id === activeId}
                           displayTitle={meta?.title ?? s.title}
+                          pausedReason={s.role === "worker" ? meta?.pauseReason : undefined}
                           hasPending={hasPendingForSession(s)}
                           unread={store[keyForSession(s)]?.unread}
                           onClick={() => {

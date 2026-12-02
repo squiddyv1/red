@@ -404,6 +404,12 @@ function BroadcastRow({
               <span className="ml-auto shrink-0 text-xs text-muted-foreground">{node.origin || "system"}</span>
             </div>
             <p className={cn("mt-1 text-sm", !open && "line-clamp-2")}>{summary || `Node #${node.id}`}</p>
+            {node.type === "intent" && node.state === "paused" && node.pause_reason && (
+              <p className="mt-1 break-words text-xs text-muted-foreground">
+                <span className="font-medium">Pause reason: </span>
+                {node.pause_reason}
+              </p>
+            )}
           </div>
         </button>
 

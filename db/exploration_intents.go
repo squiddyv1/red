@@ -136,7 +136,7 @@ func (s *ExplorationStore) DeleteGoal(id int64) error {
 // backend restart or crashed worker goroutine left it stuck) would otherwise spin
 // forever in the UI. Workers resume from their transcript, so reopening is safe.
 func (s *ExplorationStore) ResetRunningIntents() (int64, error) {
-	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='open', completed_at=NULL, blocked_reason=NULL
+	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='open', completed_at=NULL, blocked_reason=NULL, pause_reason=NULL
 WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID)
 	if err != nil {
 		return 0, err
@@ -151,7 +151,7 @@ WHERE exploration_id=$1 AND kind='intent' AND state='running'`, s.expID)
 // done/open/running are left untouched. Returns whether a row changed. Used by "rerun".
 func (s *ExplorationStore) ReopenIntent(id int64) (bool, error) {
 	res, err := s.db.Exec(`UPDATE exploration_nodes
-SET state='open', completed_at=NULL, blocked_reason=NULL
+SET state='open', completed_at=NULL, blocked_reason=NULL, pause_reason=NULL
 WHERE id=$1 AND exploration_id=$2 AND kind='intent'
   AND state IN ('blocked','exhausted','stopped')`, id, s.expID)
 	if err != nil {
@@ -165,7 +165,7 @@ WHERE id=$1 AND exploration_id=$2 AND kind='intent'
 // (batch rerun after e.g. an LLM/network outage that blocked many at once). Returns the
 // number reopened. Workers resume from their transcripts; kept graph writes remain.
 func (s *ExplorationStore) ReopenBlockedIntents() (int64, error) {
-	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='open', completed_at=NULL, blocked_reason=NULL
+	res, err := s.db.Exec(`UPDATE exploration_nodes SET state='open', completed_at=NULL, blocked_reason=NULL, pause_reason=NULL
 WHERE exploration_id=$1 AND kind='intent' AND state='blocked'`, s.expID)
 	if err != nil {
 		return 0, err
@@ -174,13 +174,109 @@ WHERE exploration_id=$1 AND kind='intent' AND state='blocked'`, s.expID)
 	return n, nil
 }
 
+// AwaitingScopeIntent is a paused intent whose newest worker operator-input turn
+// asked for a Task Scope approval, with the hosts that turn named as denied.
+type AwaitingScopeIntent struct {
+	ID    int64
+	Hosts []string
+}
+
+// PausedIntentsAwaitingScope returns this exploration's paused intents whose
+// NEWEST worker operator-input turn was tagged awaiting=task_scope. A later
+// operator message, captcha or OTP question replaces that turn, so such an
+// intent is not returned.
+func (s *ExplorationStore) PausedIntentsAwaitingScope() ([]AwaitingScopeIntent, error) {
+	rows, err := s.db.Query(`
+SELECT n.id, a.metadata
+FROM exploration_nodes n
+JOIN activity a ON a.id = (
+    SELECT max(a2.id) FROM activity a2
+    WHERE a2.node_id = n.id AND a2.kind = 'user' AND a2.worker = 'worker'
+)
+WHERE n.exploration_id = $1 AND n.kind = 'intent' AND n.state = 'paused'
+  AND a.metadata->>'awaiting' = 'task_scope'
+ORDER BY n.id`, s.expID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AwaitingScopeIntent
+	for rows.Next() {
+		var item AwaitingScopeIntent
+		var raw []byte
+		if err := rows.Scan(&item.ID, &raw); err != nil {
+			return nil, err
+		}
+		var meta struct {
+			Hosts []string `json:"hosts"`
+		}
+		if err := json.Unmarshal(raw, &meta); err == nil {
+			item.Hosts = meta.Hosts
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
+// ReopenIntentsAwaitingScope reopens (paused→open) every paused intent whose
+// newest worker operator-input turn was a Task Scope request, but only when
+// permits allows every host that turn named. permits is the task's FRESH egress
+// policy, so a row that was just approved reopens and one still missing keeps
+// the intent paused. Returns the number reopened.
+func (s *ExplorationStore) ReopenIntentsAwaitingScope(permits func(host string) bool) (int64, error) {
+	candidates, err := s.PausedIntentsAwaitingScope()
+	if err != nil {
+		return 0, err
+	}
+	var reopened int64
+	for _, c := range candidates {
+		if len(c.Hosts) == 0 {
+			continue // fail closed: a scope wait with no recorded host proves nothing
+		}
+		ok := permits != nil
+		for _, host := range c.Hosts {
+			if !ok || !permits(host) {
+				ok = false
+				break
+			}
+		}
+		if !ok {
+			continue
+		}
+		changed, err := s.CompareAndSetIntentState(c.ID, "paused", "open")
+		if err != nil {
+			return reopened, err
+		}
+		if changed {
+			reopened++
+		}
+	}
+	return reopened, nil
+}
+
 func (s *ExplorationStore) SetIntentState(id int64, state string) error {
 	// terminal states stamp completed_at; reopening (back to open/running) clears it.
 	terminal := inheritedIntentTerminal(state)
 	_, err := s.db.Exec(`UPDATE exploration_nodes
-SET state=$1, blocked_reason=NULL, content_version=content_version+1, completed_at = CASE WHEN $4 THEN now() ELSE NULL END
+SET state=$1, blocked_reason=NULL, pause_reason=NULL, content_version=content_version+1, completed_at = CASE WHEN $4 THEN now() ELSE NULL END
 WHERE id=$2 AND exploration_id=$3 AND kind='intent'`, state, id, s.expID, terminal)
 	return err
+}
+
+// PauseIntent settles a running intent into paused and records why it paused.
+// pause_reason is the durable record behind the paused card (the ask_operator
+// question or the operator's pause reason); resume/reopen clears it.
+// CompareAndSetIntentState deliberately does not carry a reason (it clears one),
+// so pause settlement goes through this method instead.
+func (s *ExplorationStore) PauseIntent(id int64, reason string) (bool, error) {
+	res, err := s.db.Exec(`UPDATE exploration_nodes
+SET state='paused', pause_reason=NULLIF($3::text,''), blocked_reason=NULL, content_version=content_version+1, completed_at=NULL
+WHERE id=$1 AND exploration_id=$2 AND kind='intent' AND state='running'`, id, s.expID, reason)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // CompareAndSetIntentState transitions one local intent only when its current
@@ -189,7 +285,7 @@ WHERE id=$2 AND exploration_id=$3 AND kind='intent'`, state, id, s.expID, termin
 func (s *ExplorationStore) CompareAndSetIntentState(id int64, expected, state string) (bool, error) {
 	terminal := inheritedIntentTerminal(state)
 	res, err := s.db.Exec(`UPDATE exploration_nodes
-SET state=$1, blocked_reason=NULL, content_version=content_version+1, completed_at = CASE WHEN $5 THEN now() ELSE NULL END
+SET state=$1, blocked_reason=NULL, pause_reason=NULL, content_version=content_version+1, completed_at = CASE WHEN $5 THEN now() ELSE NULL END
 WHERE id=$2 AND exploration_id=$3 AND kind='intent' AND state=$4`, state, id, s.expID, expected, terminal)
 	if err != nil {
 		return false, err

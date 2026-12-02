@@ -1,11 +1,16 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
 )
 
 func TestStageAskOperatorImage(t *testing.T) {
@@ -106,6 +111,145 @@ func TestAskOperatorActivityShape(t *testing.T) {
 	}
 	if !strings.HasPrefix(parsed.Text, "OPERATOR INPUT REQUESTED") || len(parsed.Attachments) != 1 || parsed.Attachments[0].Path != att[0].Path {
 		t.Fatalf("unexpected detail payload: %+v", parsed)
+	}
+}
+
+// When the run recorded an egress denial but the live Task Scope now permits the
+// denied host, ask_operator must not pause: it tells the worker to retry.
+func TestAskOperatorDoesNotPauseWhenScopeAlreadyPermits(t *testing.T) {
+	ctx := agent.WithRunInfo(context.Background(), agent.RunInfo{TaskID: 7, IntentID: 9})
+	ctx = agent.WithSandboxRunInfo(ctx, agent.SandboxRunInfo{
+		TaskID:       "7",
+		ScopeDomains: []string{"api.example.test"},
+	})
+	agent.RecordScopeDenials(ctx, `egress denied: domain "api.example.test" is not in task scope`)
+
+	res, err := (&Server{}).toolAskOperator().Call(ctx, json.RawMessage(`{"question":"approve egress for api.example.test"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("ask_operator returned an error: %q", res.Flatten())
+	}
+	if !strings.Contains(res.Flatten(), "Task Scope already permits") {
+		t.Fatalf("result = %q, want the retry instruction", res.Flatten())
+	}
+}
+
+// claimRunningIntent creates an intent and claims it, so the pause control branch
+// accepts it, and pre-completes its work handle so ControlWork returns at once.
+func claimRunningIntent(t *testing.T, g *gateServer, st *db.ExplorationStore, summary string) int64 {
+	t.Helper()
+	iid, err := st.AddIntent(map[string]any{"summary": summary}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := st.ClaimIntent(iid, "work#1"); err != nil || !claimed {
+		t.Fatalf("claim intent: claimed=%v err=%v", claimed, err)
+	}
+	_, workCancel := context.WithCancelCause(context.Background())
+	g.s.engine.registerWork(iid, workCancel)
+	g.s.engine.workMu.Lock()
+	g.s.engine.work[iid].done <- nil
+	g.s.engine.workMu.Unlock()
+	t.Cleanup(func() {
+		g.s.engine.workMu.Lock()
+		delete(g.s.engine.work, iid)
+		g.s.engine.workMu.Unlock()
+	})
+	return iid
+}
+
+func newestWorkerUserActivity(t *testing.T, st *db.ExplorationStore, iid int64) db.Activity {
+	t.Helper()
+	acts, _, err := st.ActivityList(&iid, 0, 50)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := len(acts) - 1; i >= 0; i-- {
+		if acts[i].Worker == "worker" && acts[i].Kind == "user" {
+			return acts[i]
+		}
+	}
+	t.Fatal("no worker operator-input activity recorded")
+	return db.Activity{}
+}
+
+// With a recorded denial the scope still blocks, ask_operator pauses as before
+// (a turn-boundary request) and tags the wait with the denied hosts so a scope
+// write can reopen it.
+func TestAskOperatorPausesAwaitingTaskScope(t *testing.T) {
+	g := newGateServer(t)
+	task := g.newTask(t, db.TaskCreateOptions{})
+	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
+	st := g.m.pg.Exploration(task.ExpID)
+	iid, err := st.AddIntent(map[string]any{"summary": "needs egress"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pr := &agent.PauseRequest{}
+	ctx := agent.WithPauseRequest(context.Background(), pr)
+	ctx = agent.WithRunInfo(ctx, agent.RunInfo{TaskID: taskID, ExplorationID: task.ExpID, IntentID: iid})
+	ctx = agent.WithSandboxRunInfo(ctx, agent.SandboxRunInfo{TaskID: task.ID})
+	agent.RecordScopeDenials(ctx, `egress denied: domain "blocked.example.test" is not in task scope`)
+
+	res, err := g.s.toolAskOperator().Call(ctx, json.RawMessage(`{"question":"approve egress for blocked.example.test"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("ask_operator returned an error: %q", res.Flatten())
+	}
+	if !pr.Requested() {
+		t.Fatal("ask_operator did not request the pause")
+	}
+	act := newestWorkerUserActivity(t, st, iid)
+	var meta struct {
+		Awaiting string   `json:"awaiting"`
+		Hosts    []string `json:"hosts"`
+	}
+	if err := json.Unmarshal(act.Metadata, &meta); err != nil {
+		t.Fatalf("metadata %q: %v", act.Metadata, err)
+	}
+	if meta.Awaiting != "task_scope" || len(meta.Hosts) != 1 || meta.Hosts[0] != "blocked.example.test" {
+		t.Fatalf("metadata = %s, want awaiting=task_scope hosts=[blocked.example.test]", act.Metadata)
+	}
+}
+
+// A run without recorded denials behaves exactly as before: it pauses (a
+// turn-boundary request) and the activity carries no awaiting tag.
+func TestAskOperatorWithoutDenialsUnchanged(t *testing.T) {
+	g := newGateServer(t)
+	task := g.newTask(t, db.TaskCreateOptions{})
+	taskID, _ := strconv.ParseInt(task.ID, 10, 64)
+	st := g.m.pg.Exploration(task.ExpID)
+	iid, err := st.AddIntent(map[string]any{"summary": "captcha"}, 1, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	pr := &agent.PauseRequest{}
+	ctx := agent.WithPauseRequest(context.Background(), pr)
+	ctx = agent.WithRunInfo(ctx, agent.RunInfo{TaskID: taskID, ExplorationID: task.ExpID, IntentID: iid})
+	ctx = agent.WithSandboxRunInfo(ctx, agent.SandboxRunInfo{TaskID: task.ID})
+	res, err := g.s.toolAskOperator().Call(ctx, json.RawMessage(`{"question":"what is the 6-digit code?"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.IsError {
+		t.Fatalf("ask_operator returned an error: %q", res.Flatten())
+	}
+	if !pr.Requested() || pr.Reason() != "what is the 6-digit code?" {
+		t.Fatalf("pause request = %v %q, want it requested with the question", pr.Requested(), pr.Reason())
+	}
+	act := newestWorkerUserActivity(t, st, iid)
+	var meta map[string]any
+	if err := json.Unmarshal(act.Metadata, &meta); err != nil {
+		t.Fatalf("metadata %q: %v", act.Metadata, err)
+	}
+	if len(meta) != 0 {
+		t.Fatalf("metadata = %s, want none", act.Metadata)
 	}
 }
 

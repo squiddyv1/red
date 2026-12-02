@@ -54,6 +54,24 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 			if ri.TaskID == 0 || ri.IntentID == 0 {
 				return actool.Errorf("Error: ask_operator can only be used inside a worker intent run"), nil
 			}
+			// This run saw the sandbox deny one or more targets. If the operator has
+			// already approved all of them in Task Scope, there is nothing to wait
+			// for: tell the worker to retry instead of pausing for nothing.
+			denied := agent.ScopeDenialsFrom(ctx)
+			if len(denied) > 0 {
+				if pol := agent.EgressPolicyForRun(ctx); pol != nil {
+					approved := true
+					for _, host := range denied {
+						if !pol.Permits(host) {
+							approved = false
+							break
+						}
+					}
+					if approved {
+						return actool.Text(fmt.Sprintf("Task Scope already permits %s: the earlier egress denial is stale. Retry the command or WebFetch now.", strings.Join(denied, ", "))), nil
+					}
+				}
+			}
 			taskID := fmt.Sprintf("%d", ri.TaskID)
 			t := s.m.ResolveTask(taskID)
 			if t == nil {
@@ -65,15 +83,34 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 			}
 			text := "OPERATOR INPUT REQUESTED: " + q + " (this intent is pausing; reply here to resume it with your answer)"
 			act := userActivityWithAttachments("worker", text, att)
+			if len(denied) > 0 {
+				// Tag the wait so a Task Scope write can reopen this intent, but only
+				// while it stays the newest operator-input turn (a later captcha/OTP
+				// question must never be auto-resumed by a scope edit).
+				if meta, err := json.Marshal(map[string]any{"awaiting": "task_scope", "hosts": denied}); err == nil {
+					act.Metadata = meta
+				}
+			}
 			node := ri.IntentID
 			act.NodeID = &node
 			s.engine.emitActivity(t, act)
-			// The control call runs on a detached context: pausing may cancel the
-			// run's context, and the pause bookkeeping itself must complete.
-			if _, err := s.applyIntentControl(context.Background(), t, ri.IntentID, "pause", firstLine(q, 120), ""); err != nil {
+			reason := firstLine(q, 120)
+			// Request the pause instead of cancelling this run: the tool result stays a
+			// normal success and runIntent settles running→paused with the reason after
+			// Execute returns. Cancelling from inside the tool marked this result
+			// "tool execution interrupted", so the resumed model thought its question
+			// had failed and asked again.
+			if pauseReq := agent.PauseRequestFrom(ctx); pauseReq != nil {
+				pauseReq.Request(reason)
+				return actool.Text("Question delivered to the operator. This intent is pausing now; do not call any more tools. The operator's reply will resume this run and arrive as your next input."), nil
+			}
+			// Fallback for a run wired without a per-run pause request (older callers,
+			// direct tool tests): the control API pauses by cancelling. The question is
+			// already recorded either way.
+			if _, err := s.applyIntentControl(context.Background(), t, ri.IntentID, "pause", reason, ""); err != nil {
 				return actool.Errorf("Error: question delivered but pausing the intent failed: " + err.Error()), nil
 			}
-			return actool.Text("Question delivered to the operator. This intent is pausing now: finish your current step, record everything you already know as facts, and stop. The operator's reply will resume this run and arrive as your next input."), nil
+			return actool.Text("Question delivered to the operator. This intent is pausing now; do not call any more tools. The operator's reply will resume this run and arrive as your next input."), nil
 		})
 }
 

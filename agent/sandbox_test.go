@@ -18,6 +18,7 @@ type fakeRunner struct {
 	mu   sync.Mutex
 	reqs []sandbox.ExecRequest
 	err  error
+	resp *sandbox.ExecResponse
 }
 
 func (f *fakeRunner) Exec(_ context.Context, _ string, req sandbox.ExecRequest) (sandbox.ExecResponse, error) {
@@ -26,6 +27,9 @@ func (f *fakeRunner) Exec(_ context.Context, _ string, req sandbox.ExecRequest) 
 	f.reqs = append(f.reqs, req)
 	if f.err != nil {
 		return sandbox.ExecResponse{}, f.err
+	}
+	if f.resp != nil {
+		return *f.resp, nil
 	}
 	return sandbox.ExecResponse{ExitCode: 0, Stdout: "ran:" + strings.Join(req.Argv, " ")}, nil
 }
@@ -160,6 +164,60 @@ func TestSandboxScopeDialContextBlocksAndAllows(t *testing.T) {
 		t.Fatalf("scoped dial failed: %v", err)
 	}
 	conn.Close()
+}
+
+// A sandbox exec that prints an egress-scope denial must record the target on
+// the run so ask_operator can tell the operator what to approve.
+func TestSandboxRecordsScopeDenialFromExecOutput(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+		host string
+	}{
+		{
+			name: "domain",
+			text: `curl: egress denied: domain "api.example.test" is not in task scope (approve target in Task Scope)`,
+			host: "api.example.test",
+		},
+		{
+			name: "ip",
+			text: `curl: egress denied: IP 10.200.5.2 is not in task scope CIDRs (approve target in Task Scope)`,
+			host: "10.200.5.2",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fr := &fakeRunner{resp: &sandbox.ExecResponse{ExitCode: 1, Stderr: tc.text}}
+			withRequiredSandbox(t, fr, nil)
+			ctx := WithRunInfo(context.Background(), RunInfo{TaskID: 42, IntentID: 9})
+			ctx = WithSandboxRunInfo(ctx, SandboxRunInfo{TaskID: "42", TaskDir: "/data/tasks/42"})
+			if _, err := ExecInSandbox(ctx, []string{"bash", "-c", "curl"}, "", 1000, nil); err != nil {
+				t.Fatal(err)
+			}
+			got := ScopeDenialsFrom(ctx)
+			if len(got) != 1 || got[0] != tc.host {
+				t.Fatalf("recorded denials = %v, want [%s]", got, tc.host)
+			}
+		})
+	}
+}
+
+// A WebFetch dial refused by the egress scope must record the target too.
+func TestSandboxRecordsScopeDenialFromWebFetch(t *testing.T) {
+	ctx := WithRunInfo(context.Background(), RunInfo{TaskID: 7})
+	blocked, err := sandbox.NewEgressPolicy("t", nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dial := sandboxScopeDialContext(func() *sandbox.EgressPolicy { return blocked }, nil)
+	if conn, err := dial(ctx, "tcp", "127.0.0.1:8080"); err == nil {
+		conn.Close()
+		t.Fatal("dialer allowed a loopback address with an empty scope")
+	}
+	got := ScopeDenialsFrom(ctx)
+	if len(got) != 1 || got[0] != "127.0.0.1" {
+		t.Fatalf("recorded denials = %v, want [127.0.0.1]", got)
+	}
 }
 
 func hasString(list []string, want string) bool {

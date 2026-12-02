@@ -14,6 +14,10 @@ import (
 
 const maxBatchControlIDs = 100
 
+// defaultIntentPauseReason is recorded when the operator pauses a Worker without
+// typing a reason, so pause_reason is never empty for a manual pause.
+const defaultIntentPauseReason = "Paused by the operator"
+
 type taskControlResult struct {
 	ID     string `json:"id"`
 	Paused bool   `json:"paused"`
@@ -221,6 +225,13 @@ func (s *Server) applyIntentControl(ctx context.Context, t *Task, iid int64, act
 		if node.State != "running" {
 			return out, fmt.Errorf("only running intents can be paused")
 		}
+		reason = strings.TrimSpace(reason)
+		if reason == "" {
+			reason = defaultIntentPauseReason
+		}
+		// Record why before cancelling: runIntent settles running→paused itself and
+		// reads this to persist pause_reason.
+		s.engine.setWorkPauseReason(iid, reason)
 		if err := s.engine.ControlWork(ctx, iid, "pause"); err != nil {
 			return out, err
 		}

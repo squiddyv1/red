@@ -45,6 +45,11 @@ var (
 		"The planner actively terminated this intent via kill_work, usually meaning the direction went off track or is no longer worth pursuing; the intent is marked stopped and is not automatically re-claimed")
 	AbortWorkPausedByUser = cause("work_paused_by_user", "The user paused this Worker intent",
 		"The user paused a running Worker. This call was cancelled and the intent turned paused; all recorded intents, facts, vulnerabilities, and activity records are kept, and execution restarts from scratch after resuming")
+	// AbortWorkAwaitingOperator is not a cancellation cause: a tool asked to pause
+	// the intent at a turn boundary (ask_operator), so the run ends normally and
+	// settles paused with the tool result kept. Its Short names the run summary.
+	AbortWorkAwaitingOperator = cause("work_awaiting_operator", "Waiting for the operator's answer",
+		"The worker called ask_operator and this intent paused to wait for the human operator's reply. The tool result was recorded normally; answering in the intent chat resumes this run with the answer as its next input")
 	AbortWorkCancelledByUser = cause("work_cancelled_by_user", "The user deleted this Worker intent",
 		"The user deleted a running Worker. This call was cancelled; after the Worker exits the write area, the server handles the intent per the user-chosen deletion mode — soft delete only marks it deleted and keeps all outputs, hard delete cascades to remove the intent and the downstream nodes supported only by it")
 	AbortWorkFinished = cause("work_finished", "Worker finished normally, context freed",
