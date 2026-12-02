@@ -33,6 +33,14 @@ _Avoid_: Work, worker session
 **Fact**:
 A worker's conclusion (positive or negative) recorded in the Exploration Graph, tied to the Intent that produced it.
 
+**Run Artifact**:
+A file an Intent Run leaves in its work directory as raw evidence behind its Facts.
+_Avoid_: Intermediate artifact, cmd-output, loot
+
+**Repeat Probe**:
+A probe of an Asset that another Intent Run in the same Task has already made.
+_Avoid_: Duplicate command, redundant recon
+
 **Hint**:
 A steer from the operator or main agent to the planner, recorded in the Exploration Graph.
 

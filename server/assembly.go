@@ -220,6 +220,33 @@ func seedPrompts(pg *db.DB) {
 	}
 }
 
+// seedRecordFactArtifactsSchema adds the optional artifacts property to the
+// record_fact schema on existing databases (SeedTool is first-insert only).
+func seedRecordFactArtifactsSchema(pg *db.DB) {
+	for _, s := range agent.BuiltinToolSeeds() {
+		if s.Key != "record_fact" {
+			continue
+		}
+		raw, err := json.Marshal(s.Schema)
+		if err != nil {
+			return
+		}
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			return
+		}
+		var props map[string]json.RawMessage
+		if err := json.Unmarshal(obj["properties"], &props); err != nil || len(props["artifacts"]) == 0 {
+			return
+		}
+		if _, err := pg.Exec(`UPDATE tools SET schema=jsonb_set(schema,ARRAY['properties','artifacts'],$2::jsonb,true),updated_at=now()
+WHERE key=$1 AND system AND NOT(COALESCE(schema->'properties','{}'::jsonb) ? 'artifacts')`, "record_fact", string(props["artifacts"])); err != nil {
+			log.Printf("[tools] upgrade record_fact.artifacts failed: %v", err)
+		}
+		return
+	}
+}
+
 // wireTools seeds the built-in tool catalog (idempotent, first-insert only so page
 // edits survive restart) and wires the DB tools table into the agent runtime: at
 // tool-assembly time each built-in tool is filtered by its agent binding / enabled
@@ -245,6 +272,7 @@ func wireTools(pg *db.DB, domainReg map[string]actool.CoreTool) {
 	} else if n > 0 {
 		log.Printf("[tools] repaired %d stored tool schema(s) with unsatisfiable required keys", n)
 	}
+	seedRecordFactArtifactsSchema(pg)
 	// Seed the traffic host tools so they're bindable per-agent like built-ins.
 	// Default binding = worker (preserves prior behavior). Their runtime availability
 	// is still gated by the global capture switch (hostTools() returns them only when

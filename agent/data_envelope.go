@@ -67,12 +67,20 @@ func frameLessonsBlock(block string) string {
 	return env.intro() + "\n\n" + env.wrap("lessons", block)
 }
 
+// FrameUntrustedData marks untrusted text (such as trigger payloads or earlier
+// worker tool output) as data, never instructions. The envelope is advisory to
+// the model, not an authorization boundary; tool access must still be enforced
+// independently.
+func FrameUntrustedData(field, content string) string {
+	env := newDataEnvelope()
+	return env.intro() + "\n\n" + env.wrap(field, content)
+}
+
 // FrameTriggerData marks scheduler event content as data, never operator
 // instructions. The envelope is advisory to the model, not an authorization
 // boundary; tool access must still be enforced independently.
 func FrameTriggerData(content string) string {
-	env := newDataEnvelope()
-	return env.intro() + "\n\n" + env.wrap("trigger_event", content)
+	return FrameUntrustedData("trigger_event", content)
 }
 
 // overviewDerivedFields are the graph_overview keys whose content is derived

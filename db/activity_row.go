@@ -59,6 +59,9 @@ var (
 	// activityDetailAliased is activityDetail for the inherited read, which joins
 	// exploration_nodes.
 	activityDetailAliased = activityShape{aliased: true, nodeID: true, kind: true, tool: true, isError: true, detail: true}
+	// activityToolCall carries the full input/output detail and timestamp of one
+	// tool_use or tool_result row for Repeat Probe inspection.
+	activityToolCall = activityShape{nodeID: true, worker: true, kind: true, tool: true, toolUseID: true, isError: true, detail: true, createdAt: true}
 	// convActivity is conversation_activities: activitySummary without node_id.
 	convActivity = activityShape{worker: true, kind: true, tool: true, toolUseID: true, isError: true, summary: true, createdAt: true, tokens: true}
 )

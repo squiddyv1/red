@@ -294,3 +294,64 @@ func TestNodesPageQueryMatchesID(t *testing.T) {
 		t.Fatalf("non-existent id: total=%d nodes=%+v, want empty", total, nodes)
 	}
 }
+
+func TestBashToolUsesExcludingAndResultLookup(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	expID, err := d.CreateExploration("test", "repeat probe query")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Exec(`DELETE FROM explorations WHERE id=$1`, expID)
+	es := d.Exploration(expID)
+
+	i1, err := es.AddIntent(map[string]any{"summary": "intent 1"}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i2, err := es.AddIntent(map[string]any{"summary": "intent 2"}, 5, nil, "planner")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Planner/mainagent Bash (nil NodeID), non-Bash tool_use, own intent Bash, other intent Bash.
+	if _, err := es.AppendActivity(Activity{Worker: "planner", Kind: "tool_use", Tool: "Bash", ToolUseID: "tu-plan", Detail: `{"command":"curl https://a/"}`}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := es.AppendActivity(Activity{NodeID: &i1, Worker: "w1", Kind: "tool_use", Tool: "Read", ToolUseID: "tu-read", Detail: `{"file_path":"a"}`}); err != nil {
+		t.Fatal(err)
+	}
+	u1, err := es.AppendActivity(Activity{NodeID: &i1, Worker: "w1", Kind: "tool_use", Tool: "Bash", ToolUseID: "tu-1", Detail: `{"command":"curl https://x/"}`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r1, err := es.AppendActivity(Activity{NodeID: &i1, Worker: "w1", Kind: "tool_result", Tool: "Bash", ToolUseID: "tu-1", Detail: "HTTP/1.1 200 OK"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := es.AppendActivity(Activity{NodeID: &i2, Worker: "w2", Kind: "tool_use", Tool: "Bash", ToolUseID: "tu-2", Detail: `{"command":"curl https://y/"}`}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Excluding i2 must return only i1's Bash tool_use (not planner, not Read, not i2).
+	uses, err := es.BashToolUsesExcluding(i2, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(uses) != 1 || uses[0].ID != u1 || uses[0].Detail != `{"command":"curl https://x/"}` {
+		t.Fatalf("BashToolUsesExcluding(%d) = %+v, want single row id=%d", i2, uses, u1)
+	}
+
+	res, err := es.ToolResultByToolUseID("tu-1")
+	if err != nil || res == nil || res.ID != r1 || res.Detail != "HTTP/1.1 200 OK" {
+		t.Fatalf("ToolResultByToolUseID(tu-1) = (%+v, %v), want id=%d", res, err, r1)
+	}
+	missing, err := es.ToolResultByToolUseID("nonexistent")
+	if err != nil || missing != nil {
+		t.Fatalf("ToolResultByToolUseID(nonexistent) = (%+v, %v), want (nil, nil)", missing, err)
+	}
+}

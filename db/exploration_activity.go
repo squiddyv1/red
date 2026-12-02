@@ -471,6 +471,53 @@ func (s *ExplorationStore) ActivityByIDsForTerminalIntents(ids []int64) ([]Activ
 	return out, rows.Err()
 }
 
+// BashToolUsesExcluding returns the newest Bash tool_use rows in this
+// exploration belonging to Intent Runs other than excludeNodeID, newest first,
+// bounded by limit (default 500). Node-less planner/mainagent rows are excluded.
+func (s *ExplorationStore) BashToolUsesExcluding(excludeNodeID int64, limit int) ([]Activity, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := s.db.Query(`SELECT `+activityToolCall.columnList()+`
+FROM activity
+WHERE exploration_id=$1 AND kind='tool_use' AND tool='Bash'
+  AND node_id IS NOT NULL AND ($2 <= 0 OR node_id <> $2)
+ORDER BY id DESC LIMIT $3`, s.expID, excludeNodeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Activity{}
+	for rows.Next() {
+		a, err := scanActivity(rows, activityToolCall)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ToolResultByToolUseID returns the matching tool_result row for toolUseID in
+// this exploration (nil, nil when absent).
+func (s *ExplorationStore) ToolResultByToolUseID(toolUseID string) (*Activity, error) {
+	if toolUseID == "" {
+		return nil, nil
+	}
+	row := s.db.QueryRow(`SELECT `+activityToolCall.columnList()+`
+FROM activity
+WHERE exploration_id=$1 AND kind='tool_result' AND tool_use_id=$2
+ORDER BY id ASC LIMIT 1`, s.expID, toolUseID)
+	a, err := scanActivity(row, activityToolCall)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &a, nil
+}
+
 // AddStandaloneFinding writes a finding to the standalone findings table, which
 // persists across task deletion (task_id / node_id become NULL when the task or
 // exploration node is deleted). taskID and nodeID may be 0 (stored as NULL).
