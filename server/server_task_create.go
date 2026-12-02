@@ -1,16 +1,19 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -299,6 +302,10 @@ func (s *Server) seed(t *Task, text string) {
 	var rootID int64
 	if as := s.m.Assets(); as != nil {
 		taskID, _ := strconv.ParseInt(t.ID, 10, 64)
+		// The target the operator wrote in the goal needs no approval: record it as
+		// operator-approved scope. This does not depend on the goals decomposer's
+		// LLM call extracting it correctly (agent scope stays coverage-only).
+		s.recordGoalTargetScope(as, taskID, host)
 		if net.ParseIP(host) != nil {
 			rootID, _ = as.UpsertIP(db.UpsertIPReq{IP: host, TaskID: taskID})
 		} else if scheme == "https" || scheme == "http" {
@@ -321,6 +328,87 @@ func (s *Server) seed(t *Task, text string) {
 	// No Notify here: whether the first round fires is decided solely by engine.Run's HasActiveIntent (seed-intent tasks
 	// skip the first round). seed runs before Run; a Notify here would buffer into the channel and be consumed when plannerLoop
 	// starts, bypassing Run's gate → seed tasks would wrongly fire a first round.
+}
+
+// seedGoalScopeReason is the audit reason for the target's own approved row.
+const seedGoalScopeReason = "target named in the operator's task goal"
+
+// recordGoalTargetScope records the operator's stated target as approved task
+// scope, deterministically, at task creation. A literal IP becomes an ip row; a
+// domain becomes an exact subdomain row (suffix matching already covers its
+// subdomains, so the registrable root is not widened) plus an ip row for each
+// resolved IPv4 address, so a lab host that only resolves to private addresses
+// and a worker hitting its IP directly both stay reachable.
+func (s *Server) recordGoalTargetScope(as *db.AssetStore, taskID int64, host string) {
+	if taskID <= 0 {
+		return
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		addr, ok := netip.AddrFromSlice(ip)
+		if !ok || !seedScopeAddrAllowed(addr) {
+			return
+		}
+		s.addSeedScope(as, taskID, "ip", addr.Unmap().String(), seedGoalScopeReason)
+		return
+	}
+	s.addSeedScope(as, taskID, "subdomain", host, seedGoalScopeReason)
+	s.recordResolvedGoalTargetScope(as, taskID, host)
+}
+
+// recordResolvedGoalTargetScope resolves a domain target once at creation and
+// approves each address. Resolution failure is not an error: the domain row
+// still authorizes the host. Loopback, link-local, metadata, unspecified and
+// IPv6 addresses are never approved; RFC1918/CGNAT are, because the operator
+// named the host.
+func (s *Server) recordResolvedGoalTargetScope(as *db.AssetStore, taskID int64, host string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ips, err := s.lookupSeedIPs(ctx, host)
+	if err != nil {
+		log.Printf("[seed] task %d: could not resolve goal target %q: %v (domain scope only)", taskID, host, err)
+		return
+	}
+	reason := "resolved address of the goal target " + host
+	for _, addr := range ips {
+		addr = addr.Unmap()
+		if !seedScopeAddrAllowed(addr) {
+			continue
+		}
+		s.addSeedScope(as, taskID, "ip", addr.String(), reason)
+	}
+}
+
+func (s *Server) addSeedScope(as *db.AssetStore, taskID int64, kind, value, reason string) {
+	if _, err := as.AddOperatorScope(taskID, kind, value, reason); err != nil {
+		log.Printf("[seed] task %d: record %s scope %q: %v", taskID, kind, value, err)
+	}
+}
+
+func (s *Server) lookupSeedIPs(ctx context.Context, host string) ([]netip.Addr, error) {
+	if s != nil && s.seedLookupIP != nil {
+		return s.seedLookupIP(ctx, host)
+	}
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+var seedScopeDeniedPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+}
+
+func seedScopeAddrAllowed(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if !addr.Is4() || addr.IsUnspecified() || addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() {
+		return false
+	}
+	for _, pfx := range seedScopeDeniedPrefixes {
+		if pfx.Contains(addr) {
+			return false
+		}
+	}
+	return true
 }
 
 // seedFirstIntent writes ONE open intent (summary = description + goal) into the task's
