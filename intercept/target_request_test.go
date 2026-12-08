@@ -842,3 +842,24 @@ func TestTargetGateOffOpensNoRequest(t *testing.T) {
 		t.Fatalf("the call opened %d request rows with the gate off", n)
 	}
 }
+
+// TestTargetScopeRefRejectsMixedAndNonPositive: a scope names exactly one task
+// or one conversation, with a positive id. A mixed or non-positive scope would
+// write pins and requests against an uncovered scope.
+func TestTargetScopeRefRejectsMixedAndNonPositive(t *testing.T) {
+	for _, ok := range []TargetScope{{TaskID: "7"}, {ConversationID: 9}} {
+		if _, err := ok.ref(); err != nil {
+			t.Errorf("valid scope %+v: %v", ok, err)
+		}
+	}
+	for _, bad := range []TargetScope{
+		{TaskID: "0"},
+		{TaskID: "-1"},
+		{ConversationID: 0},
+		{TaskID: "7", ConversationID: 9},
+	} {
+		if _, err := bad.ref(); err == nil {
+			t.Errorf("scope %+v was accepted, want an error", bad)
+		}
+	}
+}
