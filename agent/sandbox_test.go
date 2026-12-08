@@ -292,15 +292,14 @@ func TestEgressPolicyForRun(t *testing.T) {
 	}
 }
 
-// runnerFunc adapts a function to SandboxRunner.
 type runnerFunc func(ctx context.Context, taskID string, req sandbox.ExecRequest) (sandbox.ExecResponse, error)
 
 func (f runnerFunc) Exec(ctx context.Context, taskID string, req sandbox.ExecRequest) (sandbox.ExecResponse, error) {
 	return f(ctx, taskID, req)
 }
 
-// A cancelled run (or a deadline) says nothing about runner health: it must not
-// reach the runner when it is already done, and must not pause the task.
+// A cancelled run or deadline says nothing about runner health and must not
+// pause the task.
 func TestExecInSandboxCancellationDoesNotPause(t *testing.T) {
 	for _, before := range []bool{true, false} {
 		name := "during"
@@ -335,8 +334,8 @@ func TestExecInSandboxCancellationDoesNotPause(t *testing.T) {
 	}
 }
 
-// The planner and the worker name their task in the Bash environment so the
-// local kill switch still finds a process that leaves the task directory.
+// The task env lets the local kill switch find a process that leaves the task
+// directory.
 func TestTaskBashEnvNamesTask(t *testing.T) {
 	env := taskBashEnv("http://127.0.0.1:18080", "", 42)
 	want := ExecTaskEnv + "=42"
@@ -356,8 +355,8 @@ func TestTaskBashEnvNamesTask(t *testing.T) {
 	}
 }
 
-// A run without task sandbox metadata is a programming/run-state error, not a
-// runner outage: the operator must not be sent to debug a healthy runner.
+// Missing task sandbox metadata is a run-state error, not a runner outage: the
+// operator must not be sent to debug a healthy runner.
 func TestExecInSandboxMissingContextIsNotUnavailable(t *testing.T) {
 	fr := &fakeRunner{}
 	withRequiredSandbox(t, fr, func(string, error) { t.Error("missing context paused the task") })

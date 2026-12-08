@@ -15,17 +15,16 @@ import (
 	"github.com/Autumn-27/artex/agent"
 )
 
-// procEntry is one process from the /proc table. Only the fields the kill scan
-// needs are kept: identity, parent/group, state, the four UID fields, the
-// working directory and the task the start environment names.
+// procEntry is one process from the /proc table, with the fields the kill scan
+// needs.
 type procEntry struct {
 	pid  int
 	ppid int
 	pgrp int
 	stat string
 	uids []int
-	cwd  string // working directory, "" when unreadable
-	task string // value of agent.ExecTaskEnv in the start environment, or ""
+	cwd  string
+	task string // agent.ExecTaskEnv at start, or ""
 }
 
 // readProcTable reads /proc directly. Nothing here trusts agent-writable state
@@ -101,14 +100,13 @@ func (p procEntry) isZombie() bool {
 }
 
 // findLocalTaskPIDs returns every live descendant of this process that belongs
-// to the task: a descendant that names the task in its environment
-// (agent.ExecTaskEnv, set by the planner and the worker) or whose working
+// to the task: one that names the task in agent.ExecTaskEnv or whose working
 // directory is inside taskDir, and every descendant of such a process (a
 // `setsid`/`nohup` escape keeps its parent link or is reparented to us by the
 // subreaper, so the walk still reaches it). The first process down the tree
-// that names a task decides the owner of its whole subtree, through the
-// environment first and the working directory otherwise: a child of task A that
-// changes into task B's directory stays A's.
+// that names a task decides the owner of its subtree, environment first and
+// working directory otherwise: a child of task A that cds into task B's
+// directory stays A's.
 //
 // Upstream also matched any descendant in a different process group. Red runs
 // every task's shells as children of this one process without a per-task UID or

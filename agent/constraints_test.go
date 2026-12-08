@@ -7,9 +7,8 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// The constraint block must bind a deny to the actual destination, not to a
-// URL's spelling or the tool used, and must treat a bare allow entry naming a
-// target as a whitelist.
+// A deny binds the actual destination, not a URL's spelling or the tool used,
+// and a bare allow entry naming a target is a whitelist.
 func TestConstraintBlockStatesRouteEquivalence(t *testing.T) {
 	d := testDB(t)
 	defer d.Close()

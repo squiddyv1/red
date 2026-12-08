@@ -10,14 +10,10 @@ import (
 // newSession builds every Norma session ARTEX runs. Norma's background-task
 // tools (Monitor, TaskOutput, TaskStop, TaskList) start commands in the panel
 // process, outside the sandbox that Bash goes through, so no session gets them
-// while the sandbox is required. With the sandbox off, a session that has no
-// shell tool still must not gain one through Monitor: orchestration agents get
-// no background tools at all. A session that does have Bash or the interactive
-// shell keeps the task manager when the sandbox is off: Bash backgrounds long
-// commands, the pause kill switch ends a command's whole process group, and the
-// interactive shell keeps its PTY sessions on the same manager.
-// A nil tool list makes Norma install its own unconfined file and shell tools,
-// so nil becomes an empty list.
+// while the sandbox is required. With the sandbox off, a session that does have
+// Bash or the interactive shell keeps the task manager; one without a shell
+// must not gain one through Monitor. A nil tool list makes Norma install its
+// own unconfined file and shell tools, so nil becomes an empty list.
 func newSession(opts agentcore.Options) *agentcore.Session {
 	if opts.Tools == nil {
 		opts.Tools = []actool.CoreTool{}
@@ -28,8 +24,8 @@ func newSession(opts agentcore.Options) *agentcore.Session {
 	return agentcore.NewSession(opts)
 }
 
-// hasShellTool reports whether the session offers Bash or the interactive shell
-// (shell_open and its companions), the session tools that need the task manager.
+// hasShellTool reports whether the session offers Bash or the interactive
+// shell (shell_*), the tools that need the task manager.
 func hasShellTool(tools []actool.CoreTool) bool {
 	for _, tool := range tools {
 		if name := tool.Name(); name == "Bash" || strings.HasPrefix(name, "shell_") {

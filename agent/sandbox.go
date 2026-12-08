@@ -163,7 +163,6 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	RecordScopeDenials(ctx, resp.Stdout+"\n"+resp.Stderr)
 	// A run deadline or task cancellation says nothing about runner health.
-	// Keep this guard even for runner implementations that wrap cancellation.
 	if err != nil && ctx.Err() == nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
 		ex.OnUnavailable(info.TaskID, err)
 	}
@@ -237,11 +236,10 @@ func formatSandboxExecResult(resp sandbox.ExecResponse, tc *actool.ToolContext) 
 	return actool.Text(out)
 }
 
-// sandboxRedirectCheck refuses a WebFetch redirect hop to a URL the task's
-// egress policy does not allow, before check runs. Through a proxy the sandbox
-// dialer only sees the proxy, so this is where each hop is checked: the policy
-// is re-read per hop (like the dialer) so an operator approval or revocation
-// reaches an already-running run. A nil policy refuses every hop.
+// sandboxRedirectCheck refuses a WebFetch redirect hop the task's egress policy
+// does not allow. Through a proxy the sandbox dialer only sees the proxy, so
+// this is where each hop is checked; the policy is re-read per hop so an
+// approval or revocation reaches a running run. A nil policy refuses every hop.
 func sandboxRedirectCheck(policy func() *sandbox.EgressPolicy, check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		pol := policy()

@@ -11,9 +11,8 @@ import (
 	"github.com/Autumn-27/artex/sandbox"
 )
 
-// redirectProxy is a plain-HTTP forward proxy that records the absolute URL of
-// every request it receives. It answers first with a 302 to location and any
-// other URL with 200 and PROXIED_BODY; it never connects anywhere itself.
+// redirectProxy answers first with a 302 to location and any other URL with
+// 200, and records the absolute URL of every request. It never dials anywhere.
 func redirectProxy(t *testing.T, first, location string) (*httptest.Server, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
@@ -37,9 +36,6 @@ func redirectProxy(t *testing.T, first, location string) (*httptest.Server, func
 	}
 }
 
-// sandboxWebFetchClient builds the WebFetch redirect check and proxy transport
-// of a run in sandbox mode: the proxy is reached directly, and the redirect
-// check is the one agentEnv.baseOptions installed.
 func sandboxWebFetchClient(t *testing.T, proxyURL string) *http.Client {
 	t.Helper()
 	ctx := WithSandboxRunInfo(context.Background(), SandboxRunInfo{
@@ -74,10 +70,9 @@ func getThrough(t *testing.T, client *http.Client, rawURL string) (string, error
 	return string(buf[:n]), nil
 }
 
-// In ARTEX_SANDBOX=required mode, WebFetch through a proxy checks every
-// redirect hop against the task's egress policy: the sandbox dialer only sees
-// the proxy, so a hop to IMDS, a private address or an out-of-scope address
-// must be refused before the proxy is asked for it.
+// In required mode the sandbox dialer only sees the proxy, so every redirect hop
+// must be refused before the proxy is asked for it when the egress policy denies
+// the destination.
 func TestSandboxWebFetchProxyRedirectChecksEgressPolicy(t *testing.T) {
 	SetSandboxExecutor(&SandboxExecutor{Mode: sandbox.ModeRequired})
 	t.Cleanup(func() { SetSandboxExecutor(nil) })
@@ -119,8 +114,8 @@ func TestSandboxWebFetchProxyRedirectChecksEgressPolicy(t *testing.T) {
 	})
 }
 
-// Outside ARTEX_SANDBOX=required mode the WebFetch redirect handling is
-// unchanged: no egress policy applies, so the proxy is asked for the hop.
+// Outside required mode no egress policy applies, so the proxy is asked for the
+// hop.
 func TestWebFetchProxyRedirectSandboxOffUnchanged(t *testing.T) {
 	SetSandboxExecutor(nil)
 

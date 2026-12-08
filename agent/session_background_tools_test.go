@@ -16,13 +16,11 @@ import (
 	actool "github.com/Autumn-27/norma/tool"
 )
 
-// Norma's background-task tools run commands in the panel process, outside
-// the sandbox. While the sandbox is required, no production session may offer
-// them to the model.
+// Norma's background-task tools run commands in the panel process, outside the
+// sandbox, so no production session may offer them while the sandbox is required.
 var backgroundTaskTools = []string{"Monitor", "TaskOutput", "TaskStop", "TaskList"}
 
-// toolNamesProvider records the tool names of every request and answers each
-// turn with plain end-of-turn text.
+// toolNamesProvider answers each turn with plain end-of-turn text.
 type toolNamesProvider struct {
 	mu    sync.Mutex
 	reqs  []llm.CompletionRequest
@@ -66,8 +64,6 @@ func (p *toolNamesProvider) Complete(_ context.Context, req llm.CompletionReques
 	return llm.Message{Role: llm.RoleAssistant}, "end_turn", llm.Usage{}, nil
 }
 
-// requireSandboxForTest puts the process in ARTEX_SANDBOX=required mode, with
-// no tool augmentation or catalogue, for the duration of the test.
 func requireSandboxForTest(t *testing.T) {
 	t.Helper()
 	t.Setenv("ARTEX_SANDBOX", sandbox.ModeRequired)
@@ -83,8 +79,6 @@ func requireSandboxForTest(t *testing.T) {
 	}
 }
 
-// requireSandboxOffForTest puts the process in ARTEX_SANDBOX=off mode, with no
-// tool augmentation or catalogue, for the duration of the test.
 func requireSandboxOffForTest(t *testing.T) {
 	t.Helper()
 	t.Setenv("ARTEX_SANDBOX", sandbox.ModeOff)
@@ -126,9 +120,8 @@ func TestProductionSessionsOfferNoBackgroundTaskTools(t *testing.T) {
 		assertNoBackgroundTaskTools(t, prov)
 	})
 
-	// captureRun is the constructor the planner uses. Check it on its own too,
-	// with a nil tool list: Norma reads nil as "install my own unconfined file
-	// and shell tools", so the model must be offered no tools at all.
+	// captureRun is the planner's constructor. With a nil tool list Norma would
+	// install its own unconfined tools, so the model must be offered none.
 	t.Run("captureRun", func(t *testing.T) {
 		prov := &toolNamesProvider{}
 		if _, _, err := captureRun(t.Context(), agentcore.Options{Provider: prov, MaxTurns: 1}, "hello", nil); err != nil {
@@ -140,8 +133,8 @@ func TestProductionSessionsOfferNoBackgroundTaskTools(t *testing.T) {
 	})
 }
 
-// Without the sandbox, a session that has no shell tool must still not gain a
-// shell through Norma's background-task tools.
+// Without the sandbox, a session with no shell tool must still not gain one
+// through Norma's background-task tools.
 func TestSessionsWithoutShellOfferNoBackgroundTaskTools(t *testing.T) {
 	requireSandboxOffForTest(t)
 	prov := &toolNamesProvider{}

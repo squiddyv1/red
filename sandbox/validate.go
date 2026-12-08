@@ -50,10 +50,10 @@ func IsForbiddenEnvName(name string) bool {
 	return false
 }
 
-// isReservedEnvName reports whether name is set by the worker itself (proxy
-// routing, PATH, where Python reads bytecode) or makes a shell, the loader or
-// an interpreter run code the command did not ask for (LD_*, BASH_ENV, ENV,
-// GCONV_PATH, PYTHONPATH, ...). A request may not set these in either backend.
+// isReservedEnvName reports whether the worker sets name itself (proxy, PATH,
+// Python bytecode) or name makes a shell, loader or interpreter run code the
+// command did not ask for (LD_*, BASH_ENV, PYTHONPATH, ...). Neither backend may
+// accept it from a request.
 func isReservedEnvName(name string) bool {
 	u := strings.ToUpper(name)
 	switch u {
@@ -174,11 +174,11 @@ func ValidateExecRequest(req *ExecRequest, taskID, panelTasksRoot string) error 
 	return ValidateEnv(req.Env)
 }
 
-// filterScope keeps the entries ok accepts. Both backends join scope entries
-// with commas into the egress proxy's environment, so an entry holding a comma
-// would add entries nobody approved; it is dropped whole, never split. The
-// panel builds scope from free-text fields, so one odd entry must not fail
-// every command: a narrower scope fails closed at the deny-by-default proxy.
+// filterScope keeps the entries ok accepts. Scope entries end up joined by
+// commas in the egress proxy's environment, so an entry holding one would add
+// entries nobody approved: drop it whole, never split it. One odd entry must not
+// fail every command; the narrower scope fails closed at the deny-by-default
+// proxy.
 func filterScope(entries []string, ok func(string) bool) ([]string, int) {
 	out := entries[:0:0]
 	for _, e := range entries {

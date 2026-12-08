@@ -71,8 +71,8 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 			webDial = sandboxScopeDialContext(policy, webDial)
 			webProxy = ""
 			disableDirect = true
-			// Through a proxy the sandbox dialer only sees the proxy, so every
-			// redirect hop is also checked against the same policy.
+			// Through a proxy the sandbox dialer only sees the proxy, so check
+			// every redirect hop against the same policy.
 			checkRedirect = sandboxRedirectCheck(policy, checkRedirect)
 		}
 	}
@@ -110,8 +110,8 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 		DeepSeekSearchModel:   e.web.DeepSeekModel,
 		WebSearchProxy:        e.web.Proxy,
 		// Bash subcommands' HTTP goes through the recording proxy + trusts its CA by
-		// default (tools need no -x/-k). The task env names the task for the local
-		// kill switch, so a process that leaves the task directory is still found.
+		// default (tools need no -x/-k). The task env lets the local kill switch find
+		// a Bash process that leaves the task directory.
 		BashEnv:       taskBashEnv(e.proxyAddr, e.proxyCACert, in.taskID),
 		WorkingDir:    in.dir,
 		ToolOutputDir: cmdOutDir(in.dir),

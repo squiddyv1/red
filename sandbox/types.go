@@ -61,9 +61,8 @@ const (
 	WorkerUID = 10001
 	WorkerGID = 10001
 
-	// WorkerPycachePrefix is prebuilt by the worker stage of the Dockerfile on
-	// the read-only rootfs. Python reads bytecode only from here, never from a
-	// __pycache__ shipped in the workspace.
+	// WorkerPycachePrefix is prebuilt on the read-only rootfs; Python reads
+	// bytecode only from here, never from a workspace __pycache__.
 	WorkerPycachePrefix = "/usr/local/lib/artex-pycache"
 )
 
@@ -76,8 +75,7 @@ var (
 	ErrNotFound          = errors.New("sandbox task not found")
 	ErrDockerUnavailable = errors.New("sandbox runner cannot reach docker")
 	// ErrMissingSandboxContext means the caller ran a sandbox command without
-	// the per-task run metadata. It is a caller/run-state error, never a runner
-	// outage.
+	// the per-task run metadata: a run-state error, never a runner outage.
 	ErrMissingSandboxContext = errors.New("missing task sandbox context")
 )
 

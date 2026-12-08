@@ -33,30 +33,25 @@ func (s *ExplorationStore) Root() (description, goal string, err error) {
 }
 
 // evidenceMaxToolResults bounds the tool_result rows one evidence lookup
-// examines, newest first.
-const evidenceMaxToolResults = 20
-
-// evidenceMaxToolInputs bounds the earlier tool_use rows one evidence lookup
-// reads to check that the quoted lines were not the agent's own input. A
-// lookup with more candidate rows refuses every result.
-const evidenceMaxToolInputs = 500
+// examines, newest first. evidenceMaxToolInputs bounds the earlier tool_use
+// rows it reads to check that the quoted lines were not the agent's own input:
+// a lookup with more candidate rows refuses every result.
+const (
+	evidenceMaxToolResults = 20
+	evidenceMaxToolInputs  = 500
+)
 
 // ToolResultActivityContainingEvidence returns the newest tool_result activity
-// recorded for nodeID in THIS exploration whose summary or detail contains one
-// of the given verbatim evidence lines, provided that none of the lines it
-// contains occurs in the input of a tool call of this exploration recorded
-// before it (its own call, with the same tool_use_id, included). Text the
-// agent wrote into a tool's input (a heredoc, echo, printf, or a file written
-// by one call and read back by another) is not an observation. echoed is true
-// when a result contained a line but every such result was refused that way.
-// Restricting to kind='tool_result' ensures assistant prose or thinking rows
-// cannot corroborate tool_output facts.
+// recorded for nodeID in this exploration whose summary or detail contains one
+// of the given verbatim evidence lines, provided none of the lines it contains
+// occurs in the input of a tool call recorded before it (its own included), so
+// text the agent wrote into a tool's input is not an observation. echoed is
+// true when a result contained a line but every such result was refused that
+// way; incomplete is true when no result qualified and one not refused as an
+// echo lacked a quoted line.
 //
-// The result returned must also hold every quoted line of the evidence
-// (EvidenceLinesIn), so free text cannot ride along with one real output line:
-// all of them in that one result, the one recorded as provenance. incomplete
-// is true when no result qualified and one that was not refused as an echo
-// lacked a quoted line.
+// The result must also hold every quoted line (EvidenceLinesIn), so free text
+// cannot ride along with one real output line.
 func (s *ExplorationStore) ToolResultActivityContainingEvidence(nodeID int64, lines, quoted []string) (id int64, createdAt time.Time, ok, echoed, incomplete bool, err error) {
 	if nodeID <= 0 || len(lines) == 0 {
 		return 0, time.Time{}, false, false, false, nil
@@ -126,10 +121,10 @@ ORDER BY id DESC LIMIT $4`, s.expID, nodeID, lines, evidenceMaxToolResults)
 const evidenceWholeLineRunes = 12
 
 // EvidenceLinesIn reports whether output holds every quoted line. A line is
-// compared without its leading and trailing whitespace, and a blank line is
-// skipped. A line of evidenceWholeLineRunes runes or more may be any part of
-// the output; a shorter line ("ok", "}") must equal a whole output line, also
-// trimmed, so a short fragment cannot be found inside a longer word.
+// compared without surrounding whitespace and a blank line is skipped. A line
+// of evidenceWholeLineRunes runes or more may be any part of the output; a
+// shorter one must equal a whole line, so a fragment cannot match inside a
+// longer word.
 func EvidenceLinesIn(output string, quoted []string) bool {
 	var whole map[string]bool
 	for _, q := range quoted {
@@ -157,7 +152,7 @@ func EvidenceLinesIn(output string, quoted []string) bool {
 }
 
 // ToolResultContainsQuotedLines reports whether activityID is a tool_result of
-// THIS exploration whose detail, or else whose summary, holds every quoted
+// this exploration whose detail, or else whose summary, holds every quoted
 // line (EvidenceLinesIn).
 func (s *ExplorationStore) ToolResultContainsQuotedLines(activityID int64, quoted []string) (bool, error) {
 	var summary, detail string
@@ -172,18 +167,16 @@ WHERE exploration_id=$1 AND id=$2 AND kind='tool_result'`, s.expID, activityID).
 	return EvidenceLinesIn(detail, quoted) || EvidenceLinesIn(summary, quoted), nil
 }
 
-// toolInput is the text of a recorded tool call's input.
 type toolInput struct {
 	id   int64
 	text string
 }
 
-// toolInputsQuoting returns the tool_use rows of this exploration recorded
-// before activity beforeID that may contain one of lines: the SQL filter keeps
-// a row that holds the longest run of each line's characters that JSON never
-// escapes, so it cannot drop a row whose decoded input holds the line. Each
-// row's text is its decoded JSON strings and its input as written. complete
-// is false when more than evidenceMaxToolInputs rows qualify.
+// toolInputsQuoting returns the tool_use rows recorded before beforeID that may
+// contain one of lines. The SQL filter anchors on the longest run of each line
+// that JSON never escapes, so it cannot drop a row whose decoded input holds the
+// line. Each row's text is its input as written plus its decoded JSON strings.
+// complete is false when more than evidenceMaxToolInputs rows qualify.
 func (s *ExplorationStore) toolInputsQuoting(beforeID int64, lines []string) (inputs []toolInput, complete bool, err error) {
 	anchors := make([]string, len(lines))
 	for i, line := range lines {
@@ -215,8 +208,6 @@ ORDER BY id DESC LIMIT $4`, s.expID, beforeID, anchors, evidenceMaxToolInputs+1)
 	return inputs, true, nil
 }
 
-// linesInToolInputs reports whether one of lines occurs in a tool input
-// recorded before activity beforeID.
 func linesInToolInputs(lines []string, inputs []toolInput, beforeID int64) bool {
 	for _, in := range inputs {
 		if in.id >= beforeID {
@@ -232,7 +223,7 @@ func linesInToolInputs(lines []string, inputs []toolInput, beforeID int64) bool 
 }
 
 // jsonSafeRun returns the longest run of s made of printable ASCII that no JSON
-// encoder escapes (everything but " \ / < > &). Any JSON text whose decoded
+// encoder escapes (everything but " \ / < > &), so any JSON text whose decoded
 // strings hold s holds that run verbatim.
 func jsonSafeRun(s string) string {
 	best, start := "", -1
@@ -251,8 +242,6 @@ func jsonSafeRun(s string) string {
 	return best
 }
 
-// jsonStrings returns every string value of a JSON document, one per line, or
-// "" when detail is not JSON.
 func jsonStrings(detail string) string {
 	var v any
 	if json.Unmarshal([]byte(detail), &v) != nil {

@@ -31,17 +31,16 @@ const (
 	maxFactArtifactWhatRunes  = 200
 )
 
-// Fact provenance: the evidence is quoted from the intent's recorded activity,
-// so a fact cannot prove a goal with text the agent wrote into a tool's input.
+// Fact provenance keeps a fact from proving a goal with text the agent wrote
+// into a tool's input instead of an observation.
 const (
-	factProvenanceRecorded   = "recorded_activity" // evidence quoted from this intent's tool_result activity
-	factProvenanceUnverified = "unverified"        // evidence is missing, echoed or otherwise uncertain
+	factProvenanceRecorded   = "recorded_activity"
+	factProvenanceUnverified = "unverified"
 )
 
 // factEvidenceMinRunes keeps trivial fragments (a bare tool name, "200 OK")
-// from tying a fact to unrelated activity. A real evidence line quotes the
-// output; a paraphrase matches nothing, which fails safe (unverified).
-// factEvidenceMaxLines bounds the lookup cost of one record_fact item.
+// from tying a fact to unrelated activity. A paraphrase matches nothing, which
+// fails safe as unverified. factEvidenceMaxLines bounds one record_fact lookup.
 const (
 	factEvidenceMinRunes = 12
 	factEvidenceMaxLines = 20
@@ -207,7 +206,7 @@ func (t *ToolSet) recordOneFact(it factItem, defaultIntent int64) (int64, error)
 }
 
 // factEvidenceLines splits a fact's evidence into the substantive lines the
-// server can look for verbatim in the intent's recorded activity.
+// server looks for verbatim in the intent's recorded activity.
 func factEvidenceLines(evidence string) []string {
 	out := make([]string, 0, 4)
 	seen := map[string]bool{}
@@ -226,9 +225,7 @@ func factEvidenceLines(evidence string) []string {
 }
 
 // factQuotedLines returns every non-blank line of a fact's evidence, trimmed,
-// once each. A tool_output fact is tied to a tool result only when that result
-// holds all of them (db.EvidenceLinesIn). ok is false when the evidence has
-// more than factEvidenceMaxLines such lines.
+// once each. ok is false when there are more than factEvidenceMaxLines.
 func factQuotedLines(evidence string) (lines []string, ok bool) {
 	seen := map[string]bool{}
 	for raw := range strings.SplitSeq(evidence, "\n") {
@@ -244,9 +241,8 @@ func factQuotedLines(evidence string) (lines []string, ok bool) {
 
 // factProvenance ties a fact's evidence to a recorded tool_result of its intent.
 // Text written into a tool's input (a heredoc, echo, printf, or a file written
-// by one call and read back by another) is not an observation, and every
-// evidence line must be in the one result the fact is tied to. Third-party
-// intel is not a tool observation and stays unverified.
+// by one call and read by another) is not an observation. Third-party intel is
+// not a tool observation and stays unverified.
 func (t *ToolSet) factProvenance(source, evidence string, intent int64) (status string, activityID int64, note string) {
 	if intent <= 0 || t.ts == nil {
 		return factProvenanceUnverified, 0, "no intent was recorded, so no activity could corroborate the evidence"
@@ -296,18 +292,15 @@ func (t *ToolSet) recordOneFactWithWarnings(it factItem, defaultIntent int64) (i
 			return 0, nil, fmt.Errorf("intent_id must be an intent of this task (related-task intents are read-only)")
 		}
 	}
-	// Tie the claim to recorded work before storing it. A fact the server cannot
-	// corroborate loses the authority its declared confidence implies: it is
-	// stored with an unverified provenance (and inferred confidence), so
-	// prove_goal refuses it even if the model labelled it observed.
+	// A fact the server cannot corroborate is stored unverified with inferred
+	// confidence, so prove_goal refuses it even when the model said observed.
 	confidence := strings.TrimSpace(it.Confidence)
 	prov, provActivity, provNote := t.factProvenance(it.Source, it.Evidence, intent)
 	if prov == factProvenanceUnverified && strings.EqualFold(confidence, "observed") {
 		confidence = "inferred"
 	}
-	// A fact the server has verified against a recorded tool result is an
-	// observation: the model only still has to supply the label, and local
-	// models omit the optional confidence field routinely.
+	// A server-verified fact is an observation; local models omit the optional
+	// confidence field routinely.
 	if confidence == "" && prov == factProvenanceRecorded {
 		confidence = "observed"
 	}
@@ -351,7 +344,6 @@ func (t *ToolSet) recordOneFactWithWarnings(it factItem, defaultIntent int64) (i
 	return id, warnings, nil
 }
 
-// runningIntent returns the intent this ToolSet is running, when it is one.
 func (t *ToolSet) runningIntent() int64 {
 	if t.ts == nil || t.ownerNode <= 0 {
 		return 0

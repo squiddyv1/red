@@ -202,9 +202,8 @@ RUN set -eux; \
     mkdir -p /workspace /home/exec; \
     chown -R 10001:10001 /workspace /home/exec
 
-# artex-runner sets PYTHONPYCACHEPREFIX to this directory so Python never reads
-# a __pycache__ shipped inside /workspace. Prebuilding the system modules here
-# keeps imports from recompiling the stdlib on every run.
+# Prebuild the system modules into the worker's pycache prefix so imports do not
+# recompile the stdlib on every run; Python never reads a workspace __pycache__.
 RUN python3 -X pycache_prefix=/usr/local/lib/artex-pycache -m compileall -q -j0 \
       "$(python3 -c 'import sysconfig; print(sysconfig.get_path("stdlib"))')" /usr/local/lib/python3.12/site-packages
 

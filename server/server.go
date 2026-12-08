@@ -205,8 +205,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 					return
 				}
 				// Share the task-control transition so the persisted pause, the
-				// engine and the UI agree, and record a sandbox failure as its
-				// own cause rather than as an orchestrator pause.
+				// engine and the UI agree, and record the sandbox cause as its own.
 				if _, err := s.applyTaskControlWithCause(task, "pause", agent.AbortSandboxUnavailable); err != nil {
 					log.Printf("[sandbox] task %s pause: %v", taskID, err)
 				}

@@ -218,9 +218,8 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 					}
 					return actool.Errorf(fmt.Sprintf("prove_goal refused: fact %d has confidence %q, and a fact proves a goal only when its confidence is \"observed\" (seen directly in tool output). Goal %d stays open: prove it with a finding or with an observed fact.", ev, confidence, goal)), nil
 				}
-				// Every evidence line of a tied fact must still be in the tool
-				// result it is tied to, checked again here so a fact stored
-				// before that rule cannot carry free text.
+				// Re-check that every evidence line is still in the tied tool
+				// result, so a fact stored before that rule cannot carry free text.
 				if rawID, ok := payloadMap(evidenceNode)["provenance_activity_id"].(float64); ok && rawID > 0 {
 					quoted, fits := factQuotedLines(payloadString(evidenceNode, "evidence"))
 					holds, err := t.ts.ToolResultContainsQuotedLines(int64(rawID), quoted)

@@ -17,17 +17,14 @@ import (
 	"github.com/Autumn-27/norma/transcript"
 )
 
-// ExecTaskEnv names the task in the environment of the Bash processes that an
-// agent run of the task starts. The local kill switch (server/killswitch_unix.go)
-// reads it to tell one task's processes from another's. It is not a secret and
-// not a boundary: a process can change it, for its own children only.
+// ExecTaskEnv names the task in the environment of the Bash processes an agent
+// run starts, so the local kill switch (server/killswitch_unix.go) finds them
+// after they leave the task directory. It is not a boundary: a process can
+// change it, for its own children only.
 const ExecTaskEnv = "ARTEX_EXEC_TASK"
 
-// taskEnv returns the ExecTaskEnv entry for taskID.
 func taskEnv(taskID int64) string { return ExecTaskEnv + "=" + strconv.FormatInt(taskID, 10) }
 
-// taskBashEnv is the session Bash environment plus the task name for the local
-// kill switch. A task-less run gets the plain proxy environment.
 func taskBashEnv(proxyAddr, caCert string, taskID int64) []string {
 	env := proxyEnv(proxyAddr, caCert)
 	if taskID > 0 {

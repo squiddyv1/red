@@ -9,8 +9,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// echoTestIntent is an intent with a goal, a ToolSet that runs it, and helpers
-// to record tool calls and facts on it.
 type echoTestIntent struct {
 	t      *testing.T
 	s      *db.ExplorationStore
@@ -27,8 +25,6 @@ func newEchoTestIntent(t *testing.T) *echoTestIntent {
 	return &echoTestIntent{t: t, s: s, tsx: tsx, intent: intent}
 }
 
-// call records a tool_use with input and its tool_result with output, and
-// returns the tool_result activity id.
 func (e *echoTestIntent) call(tool string, input map[string]string, output string) int64 {
 	e.t.Helper()
 	e.n++
@@ -44,8 +40,6 @@ func (e *echoTestIntent) call(tool string, input map[string]string, output strin
 	return id
 }
 
-// fact records an observed fact quoting evidence and returns its payload, then
-// tries to prove a fresh goal with it.
 func (e *echoTestIntent) fact(evidence string) (payload map[string]any, proved bool, refusal string) {
 	e.t.Helper()
 	in, _ := json.Marshal(map[string]string{"summary": "caching headers explained", "evidence": evidence, "confidence": "observed"})
@@ -67,9 +61,8 @@ func (e *echoTestIntent) fact(evidence string) (payload map[string]any, proved b
 	return payload, !res.IsError && nodeState(e.t, e.s, goal) == "met", res.Flatten()
 }
 
-// A tool result that only repeats what the agent wrote into a tool's input,
-// in the same call or in an earlier one, is not an observation: the fact is
-// stored unverified and cannot prove a goal.
+// A tool result that only repeats what the agent wrote into a tool's input, in
+// the same call or an earlier one, is not an observation.
 func TestFactProvenanceRefusesEchoedToolInput(t *testing.T) {
 	const heredoc = "Cache-Control tells clients how long they may reuse a response."
 	const printf = `The "Vary" header <names> the request headers a cache must match.`
@@ -111,9 +104,8 @@ func TestFactProvenanceRefusesEchoedToolInput(t *testing.T) {
 	}
 }
 
-// Output the agent did not write is still an observation: a grep result whose
-// quoted line is not in the command, and an older real result whose line a
-// later command repeats.
+// Output the agent did not write is still an observation, including an older
+// real result whose line a later command repeats.
 func TestFactProvenanceAcceptsToolOutputNotInInput(t *testing.T) {
 	e := newEchoTestIntent(t)
 	grep := e.call("Bash", map[string]string{"command": "grep -i 'server:' /work/headers.txt"}, "Server: nginx/1.25.3 (Ubuntu)\n")
@@ -131,10 +123,8 @@ func TestFactProvenanceAcceptsToolOutputNotInInput(t *testing.T) {
 	}
 }
 
-// Every evidence line must be in the one tool result the fact is tied to:
-// free text next to one real output line, or a line found only in another
-// result, leaves the fact unverified. Blank lines and surrounding whitespace
-// do not count, and a short line must be a whole output line.
+// Every evidence line must be in the one tool result the fact is tied to, and a
+// short line must be a whole output line.
 func TestFactProvenanceRequiresEveryEvidenceLine(t *testing.T) {
 	const uname = "Linux kali 6.12.0-kali1-amd64 #1 SMP x86_64 GNU/Linux"
 	refused := []struct {
@@ -169,8 +159,6 @@ func TestFactProvenanceRequiresEveryEvidenceLine(t *testing.T) {
 		t.Fatalf("whole output lines with blank lines and indentation: provenance=%v activity=%v proved=%v (%s), want recorded on %d and proved", p["provenance"], p["provenance_activity_id"], proved, refusal, info)
 	}
 
-	// A fact stored before this rule, tied to a result that lacks one of its
-	// lines, is refused by prove_goal.
 	stored, err := e.s.AddNode(db.KindFact, map[string]any{"summary": "redis explained", "evidence": "redis_version:7.2.4\nRedis is the cache the goal asks about.", "confidence": "observed", "provenance": "recorded_activity", "provenance_activity_id": info}, 0, "confirmed", "worker-5", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -182,9 +170,8 @@ func TestFactProvenanceRequiresEveryEvidenceLine(t *testing.T) {
 	}
 }
 
-// A fact the server verified against a recorded tool result is an observation,
-// even when the model omits the optional confidence field: the label was the
-// only thing the model still had to supply, and local models omit it routinely.
+// A server-verified fact is an observation even when the model omits the
+// optional confidence field, which local models do routinely.
 func TestVerifiedFactWithoutConfidenceIsObserved(t *testing.T) {
 	e := newEchoTestIntent(t)
 	e.call("Bash", map[string]string{"command": "redis-cli INFO server"}, "# Server\nredis_version:7.2.4\n")
