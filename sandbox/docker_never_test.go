@@ -13,16 +13,14 @@ import (
 	"testing"
 )
 
-// dockerNets answers GET /networks: egress-net (IPv4 and ULA), the task network,
-// the default bridge, and a macvlan LAN whose gateway is a router, not the host.
+// dockerNets: the macvlan gateway is a router, not the Docker host.
 const dockerNets = `[
  {"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"},{"Subnet":"fd5e:1c2a:9b40::/64"}]}},
  {"Name":"artex-task-n1","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.25.0.0/16","Gateway":"172.25.0.1"}]}},
  {"Name":"bridge","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.17.0.0/16","Gateway":"172.17.0.1"}]}},
  {"Name":"lan","Driver":"macvlan","IPAM":{"Config":[{"Subnet":"192.168.1.0/24","Gateway":"192.168.1.1"}]}}]`
 
-// fakeNeverDocker is a Docker API for Exec on task "n1". It records the Env of
-// the last proxy created, the proxies created, and the removals by name.
+// fakeNeverDocker records the never-list given to the proxy it creates.
 type fakeNeverDocker struct {
 	mu               sync.Mutex
 	nets             string // GET /networks body; "" answers 500
@@ -69,7 +67,6 @@ func newFakeNeverDocker(t *testing.T) (*DockerBackend, *fakeNeverDocker) {
 				_, _ = w.Write(dockerLogFrame(2, EgressProxyReadyMark+"\n"))
 				return
 			}
-			// starts, network connects, other removals
 			w.WriteHeader(http.StatusNoContent)
 		}
 	}))
@@ -105,10 +102,8 @@ func (f *fakeNeverDocker) setNets(nets string) {
 	f.mu.Unlock()
 }
 
-// A Docker task's proxy never-list covers the fixed denied ranges, the egress
-// and task network subnets, every bridge gateway (an address of the Docker
-// host), and the NAT64 forms of the denied IPv4 ranges; the rest of a wide
-// scope stays open.
+// A Docker task's proxy never-list covers the task and egress networks, every
+// bridge gateway and the NAT64 forms of denied IPv4; the rest stays open.
 func TestDockerNeverListIncludesEgressNetAndGateways(t *testing.T) {
 	ctx := context.Background()
 	for _, c := range []struct {

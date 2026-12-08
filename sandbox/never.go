@@ -6,10 +6,9 @@ import (
 	"strings"
 )
 
-// neverCIDRs are never reachable through a task's proxy, whatever its scope, in
-// both backends. It includes the unspecified addresses (0.0.0.0/8, ::), which
-// reach the proxy's own host, and IPv4-mapped IPv6. Each backend adds its own
-// networks and the NAT64 forms of the denied IPv4 ranges (withNAT64Never).
+// neverCIDRs are never reachable through a task's proxy whatever its scope, in
+// both backends. The unspecified and IPv4-mapped forms reach the proxy's own
+// host. Each backend appends its networks and NAT64 forms (withNAT64Never).
 var neverCIDRs = []string{"0.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "168.63.129.16/32", "100.100.100.200/32",
 	"::/128", "::1/128", "::ffff:0:0/96", "fe80::/10", "fd00:ec2::254/128", "fd20:ce::254/128"}
 
@@ -30,11 +29,9 @@ func nat64Prefix(p netip.Prefix) netip.Prefix {
 	return netip.PrefixFrom(netip.AddrFrom16(b), 96+p.Bits())
 }
 
-// withNAT64Never returns never with the NAT64 form of each denied IPv4 range
-// appended: an IPv6 scope covering 64:ff9b::/96 would reach the range through
-// NAT64, so no scope opens that form. RFC 6052 does not allow the prefix for
-// non-global IPv4 (private, loopback, link-local). extraDenied adds IPv4
-// prefixes on top of DefaultProxyDeniedCIDRs.
+// withNAT64Never appends the NAT64 form of each denied IPv4 range, so an IPv6
+// scope cannot reach it through a gateway. RFC 6052 forbids that prefix for
+// non-global IPv4. extraDenied adds prefixes on top of DefaultProxyDeniedCIDRs.
 func withNAT64Never(never, extraDenied []netip.Prefix) []netip.Prefix {
 	denied := mustParsePrefixes(DefaultProxyDeniedCIDRs)
 	for _, p := range append(slices.Clone(never), extraDenied...) {
@@ -48,7 +45,6 @@ func withNAT64Never(never, extraDenied []netip.Prefix) []netip.Prefix {
 	return never
 }
 
-// joinPrefixes is the ARTEX_NEVER_CIDRS form of ps.
 func joinPrefixes(ps []netip.Prefix) string {
 	out := make([]string, len(ps))
 	for i, p := range ps {

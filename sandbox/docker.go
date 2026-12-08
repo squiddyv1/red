@@ -202,9 +202,9 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 		case ComponentWorker:
 			tc.workerID = c.ID
 		case ComponentProxy:
-			// Its scope and never-list are not known here, and a runner update
-			// may have changed them: remove it. ensureTask starts a new one at
-			// the task's next command. It stays tracked in case removal fails.
+			// Its scope and never-list are unknown here and a runner update may
+			// have changed them, so it is removed. It stays tracked in case the
+			// removal fails; ensureTask recreates it on the next command.
 			tc.proxyID = c.ID
 			proxies = append(proxies, c.ID)
 		}
@@ -268,12 +268,9 @@ func (b *DockerBackend) ensureNetwork(ctx context.Context, name string, internal
 	return nil
 }
 
-// proxyNeverList is the ARTEX_NEVER_CIDRS of a task's proxy: neverCIDRs, the
-// subnets of the egress network and of the task network, the gateway of every
-// bridge network (an address of the Docker host), and the NAT64 forms of the
-// denied IPv4 ranges. Every task's proxy is on the egress network and accepts
-// any client that reaches it, so no scope may open it. Networks created later
-// are not on the list, nor are the host's other addresses.
+// proxyNeverList is a task proxy's ARTEX_NEVER_CIDRS. The proxy accepts any
+// client that reaches the egress network, so no scope may open that network or
+// a bridge gateway; networks created later and other host addresses stay out.
 func (b *DockerBackend) proxyNeverList(ctx context.Context, taskNet string) (string, error) {
 	resp, err := b.dockerDo(ctx, http.MethodGet, "/networks", nil)
 	if err != nil {
@@ -479,18 +476,10 @@ func (b *DockerBackend) proxyLogReady(ctx context.Context, id string) (ready, le
 	return false, legacy, nil
 }
 
-// A create that fails with 409 is usually an artifact of daemon contention:
-// a prior create committed its container while the response never reached
-// this process (leaving the name held by a container we no longer track), or
-// the best-effort remove preceding the create did not take effect. Never fail
-// a task over a name this runner itself owns: reclaim the name when the
-// holder is provably ours (remove by ID, recreate from the current spec) and
-// surface anything foreign. A matching holder is NEVER adopted: the inspect
-// does not compare the security-relevant container settings (privileged,
-// capabilities, network mode, mounts, user, DNS), so a holder that merely
-// matches labels, image and env may still differ in ways the runner cannot
-// see — recreating from the current spec is the only state the runner can
-// vouch for.
+// A 409 usually means the name is held by a container this runner created but
+// no longer tracks. A holder is never adopted, because inspect does not compare
+// privileged, capabilities, mounts, user or DNS: it is removed by inspected ID
+// and recreated from the current spec, the only state the runner can vouch for.
 var (
 	errReclaimName       = errors.New("container name held by a runner-managed container")
 	errForeignNameHolder = errors.New("container name held by a container not managed by this runner")
@@ -507,16 +496,9 @@ func (b *DockerBackend) createContainer(ctx context.Context, name string, spec m
 		if !errors.Is(holdErr, errReclaimName) {
 			return "", fmt.Errorf("create container %s: HTTP 409: %w", name, holdErr)
 		}
-		// Ours (or gone between the create and the inspect): reclaim the
-		// name and retry the create exactly once. A second 409 after a
-		// successful reclaim is reported, not retried further.
-		//
-		// reclaimID is the inspected holder's ID: the removal targets that
-		// container by ID, never the name, so a foreign container that
-		// takes the name between the inspect and the remove cannot be
-		// deleted by mistake (TOCTOU). An empty reclaimID means the holder
-		// vanished (inspect 404): the name is already free, no remove is
-		// needed before the retry.
+		// Remove by the inspected ID, never the name: a container that takes
+		// the name in between is foreign. An empty ID means the holder
+		// vanished, so the name is free and the create retries once.
 		if reclaimID != "" {
 			if rmErr := b.removeContainer(ctx, reclaimID); rmErr != nil {
 				return "", fmt.Errorf("create container %s: reclaim after HTTP 409: %w", name, rmErr)
@@ -552,19 +534,11 @@ func (b *DockerBackend) createContainer(ctx context.Context, name string, spec m
 	return out.ID, nil
 }
 
-// reclaimNameHolder resolves the holder of a conflicting container name for
-// reclaim. It NEVER adopts an existing holder: the inspect does not compare
-// the security-relevant container settings (privileged, capabilities, network
-// mode, mounts, user, DNS), so a holder that merely matches labels, image and
-// env may still differ in ways the runner cannot see. The caller always
-// removes the holder by ID and recreates it from the current spec.
-//
-// It returns (holderID, errReclaimName) when the holder is runner-managed for
-// the same task/component (safe to remove by ID and recreate), ("",
-// errReclaimName) when the holder vanished (inspect 404: nothing holds the
-// name, no remove is needed before the recreate), and errForeignNameHolder
-// when the name belongs to anything this runner cannot prove it created
-// (never removed).
+// reclaimNameHolder identifies the holder of a conflicting container name. It
+// never adopts one: inspect does not compare privileged, capabilities, mounts,
+// user or DNS, so the caller removes the holder by ID and recreates it. It
+// returns ("", errReclaimName) for a vanished holder and errForeignNameHolder
+// for anything this runner cannot prove it created.
 func (b *DockerBackend) reclaimNameHolder(ctx context.Context, name string, spec map[string]any) (string, error) {
 	resp, err := b.dockerDo(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/json", nil)
 	if err != nil {
@@ -572,10 +546,8 @@ func (b *DockerBackend) reclaimNameHolder(ctx context.Context, name string, spec
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		// The holder vanished between the conflicting create and this
-		// inspect. Nothing holds the name: let the caller recreate it
-		// without any remove (removing by name here could delete a
-		// foreign container that took the name in the meantime).
+		// The holder vanished; recreate without a remove. Removing by name
+		// could delete a foreign container that took the name meanwhile.
 		return "", errReclaimName
 	}
 	if resp.StatusCode >= 300 {
@@ -594,10 +566,8 @@ func (b *DockerBackend) reclaimNameHolder(ctx context.Context, name string, spec
 	if info.Config.Labels[LabelManagedBy] != ManagedByRunner {
 		return "", fmt.Errorf("%w (labels %v)", errForeignNameHolder, info.Config.Labels)
 	}
-	// A runner-managed holder for a different task or component belongs to
-	// that task: refuse to remove it under this name. A spec without labels,
-	// or with labels of an unexpected type, cannot prove same-task ownership
-	// either — refuse rather than fall back to the managed-by label alone.
+	// A holder of another task or component, or a spec that cannot prove
+	// same-task ownership, is refused rather than removed.
 	specLabels, ok := spec["Labels"].(map[string]string)
 	if !ok {
 		return "", fmt.Errorf("%w (spec labels missing or invalid)", errForeignNameHolder)
@@ -607,9 +577,6 @@ func (b *DockerBackend) reclaimNameHolder(ctx context.Context, name string, spec
 			return "", fmt.Errorf("%w (labels %v)", errForeignNameHolder, info.Config.Labels)
 		}
 	}
-	// Ours: remove by ID and let the caller recreate from the current spec,
-	// so the replacement can never carry stale settings this inspect never
-	// compared (privileged, capabilities, network mode, mounts, user, DNS).
 	return info.ID, errReclaimName
 }
 
@@ -839,9 +806,8 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		tc.scopeHash = sh
 	}
 
-	// Recover does not know the proxy's scope. After reconciling the proxy,
-	// start any tracked worker before reusing it, including workers found
-	// stopped after a Docker restart.
+	// Recover does not know the proxy's scope, and a worker found stopped after
+	// a Docker restart must be started before reuse.
 	if err := b.ensureWorkerStarted(ctx, tc); err != nil {
 		return nil, err
 	}
@@ -1037,10 +1003,8 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	}
 
 	exitCode := *ins.ExitCode
-	// artex-exec-wrap exits 124 when it enforces timeout_ms, but the command
-	// itself can also exit 124 (coreutils `timeout N cmd` does). Only the
-	// wrapper's own timeout can take timeout_ms or longer, so a 124 that came
-	// back sooner is the command's exit code: keep the worker.
+	// artex-exec-wrap exits 124 on its own timeout, but the command can too
+	// (coreutils timeout); only the wrapper's timeout takes timeout_ms or longer.
 	timedOut := exitCode == 124 && time.Since(execStart) >= time.Duration(req.TimeoutMS)*time.Millisecond
 	if timedOut || ctx.Err() != nil {
 		// Process-group timeout cannot kill setsid/double-fork descendants.
@@ -1059,9 +1023,8 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	}, nil
 }
 
-// removeExecWorker removes the exact container that ran this exec. A timeout
-// also terminates sibling execs in that task, while preserving /workspace.
-// Never remove a replacement worker, or forget a failed cleanup.
+// removeExecWorker removes the container that ran this exec, never a
+// replacement. A timeout also ends sibling execs; /workspace survives.
 func (b *DockerBackend) removeExecWorker(ctx context.Context, tc *taskContainers, workerID string) error {
 	tc.cleanupMu.Lock()
 	defer tc.cleanupMu.Unlock()

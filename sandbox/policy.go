@@ -258,9 +258,6 @@ func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	if p.inNever(addr) {
 		return false
 	}
-	// A NAT64 gateway connects 64:ff9b::a.b.c.d to a.b.c.d, so no scope opens
-	// such an address when a.b.c.d is in Never or default-denied. RFC 6052 does
-	// not allow that prefix for non-global IPv4 (private, loopback, link-local).
 	if nat64WKP.Contains(addr) {
 		b := addr.As16()
 		if v4 := netip.AddrFrom4([4]byte(b[12:])); p.inNever(v4) || isDefaultDeniedAddr(v4) {

@@ -440,10 +440,8 @@ func TestEgressPolicyAndProxyAllowDenyAndDNSPinning(t *testing.T) {
 	}
 }
 
-// A NAT64 gateway connects 64:ff9b::a.b.c.d (RFC 6052) to a.b.c.d. No scope
-// may open the NAT64 form of a default-denied IPv4 address, even a scope as
-// wide as ::/0, because the gateway would dial loopback, the private ranges,
-// CGNAT or a metadata address.
+// TestNAT64EmbeddedIPv4Denied: no scope may open the NAT64 form of a
+// default-denied IPv4 address (RFC 6052), even a scope as wide as ::/0.
 func TestNAT64EmbeddedIPv4Denied(t *testing.T) {
 	p, err := NewEgressPolicy("nat64", nil, []string{"::/0"}, nil)
 	if err != nil {
@@ -469,8 +467,6 @@ func TestNAT64EmbeddedIPv4Denied(t *testing.T) {
 			t.Errorf("CheckURL(%s) allowed, want denied", h)
 		}
 	}
-	// A public address in the same prefix stays reachable, and so does IPv6
-	// outside it.
 	for _, h := range []string{"64:ff9b::cb00:710a", "2001:db8::1"} {
 		if _, err := p.ResolveAndCheck(ctx, h); err != nil {
 			t.Errorf("ResolveAndCheck(%s) = %v, want allowed", h, err)

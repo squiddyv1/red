@@ -46,9 +46,8 @@ func TestCheckURLDeniesOnDNSError(t *testing.T) {
 	}
 }
 
-// A name answering a public address next to the metadata address (or a private
-// one) is refused whatever the order of the answers: the client or a proxy may
-// connect to any of them.
+// A name answering a public address next to a metadata or private one is
+// refused in any order: the client or a proxy may connect to any answer.
 func TestCheckURLDeniesDualAWithMetadata(t *testing.T) {
 	p := dnsPolicy(t, nil, map[string][]string{
 		"imds-first.allowed.example":   {"169.254.169.254", "93.184.216.34"},
@@ -65,8 +64,6 @@ func TestCheckURLDeniesDualAWithMetadata(t *testing.T) {
 	}
 }
 
-// Every answer allowed: public addresses, or an address listed in the scope
-// CIDRs next to a public one, still pass.
 func TestCheckURLAllowsWhenEveryAnswerAllowed(t *testing.T) {
 	p := dnsPolicy(t, []string{"10.0.0.0/24"}, map[string][]string{
 		"public.allowed.example": {"93.184.216.34", "93.184.216.35"},
@@ -79,8 +76,6 @@ func TestCheckURLAllowsWhenEveryAnswerAllowed(t *testing.T) {
 	}
 }
 
-// An empty answer with no lookup error is refused with a distinct message, not
-// a printed nil error; a real lookup error keeps its cause.
 func TestCheckURLDNSDenialMessage(t *testing.T) {
 	p := dnsPolicy(t, nil, map[string][]string{"empty.allowed.example": {}})
 	ctx := context.Background()
@@ -102,8 +97,8 @@ func TestCheckURLDNSDenialMessage(t *testing.T) {
 	}
 }
 
-// A scoped name that answers an address on the never-list is refused on both
-// paths, even when the address is public and no scope CIDR covers it.
+// A name answering a never-listed address is refused on both paths, even when
+// the address is public.
 func TestNeverListAppliesToResolvedNames(t *testing.T) {
 	p := dnsPolicy(t, nil, map[string][]string{"wire.allowed.example": {"203.0.113.7"}})
 	p.Never = []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}

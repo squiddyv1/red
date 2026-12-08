@@ -296,11 +296,8 @@ func TestDeleteRemovesWorkerBeforeNetwork(t *testing.T) {
 	}
 }
 
-// TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout: artex-exec-wrap exits 124
-// when it enforces timeout_ms, but the command itself can also exit 124
-// (coreutils `timeout N cmd` does). Only the wrapper's own timeout can take
-// timeout_ms or longer, so a 124 returned sooner is the command's exit code
-// and must not be reported as the runner timing out.
+// TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout: a quick 124 is the command's
+// own exit code (coreutils timeout), not the wrapper's runner timeout.
 func TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout(t *testing.T) {
 	f := &fakeDocker{execExit: 124}
 	b := newFakeDockerBackend(t, f)
@@ -322,9 +319,8 @@ func TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout(t *testing.T) {
 	}
 }
 
-// TestExecRemovesWorkerOnStartFailure: a failed exec must not leave the
-// worker running. A process group cannot be proven stopped when the exec never
-// started, so the container (PID namespace and cgroup included) is removed.
+// TestExecRemovesWorkerOnStartFailure: a process group cannot be proven stopped
+// when the exec never started, so the container itself must go.
 func TestExecRemovesWorkerOnStartFailure(t *testing.T) {
 	f := &fakeDocker{execStart: http.StatusInternalServerError}
 	b := newFakeDockerBackend(t, f)
@@ -342,9 +338,8 @@ func TestExecRemovesWorkerOnStartFailure(t *testing.T) {
 	}
 }
 
-// TestExecTimeoutRemovesWorker: a runner-enforced timeout must destroy the
-// worker container, because a setsid/double-fork descendant survives the
-// process-group kill. The /workspace bind is kept for the next exec.
+// TestExecTimeoutRemovesWorker: a setsid/double-fork descendant survives the
+// process-group kill, so the runner timeout must destroy the container.
 func TestExecTimeoutRemovesWorker(t *testing.T) {
 	f := &fakeDocker{execExit: 124, execDelay: 150 * time.Millisecond}
 	b := newFakeDockerBackend(t, f)
@@ -366,8 +361,7 @@ func TestExecTimeoutRemovesWorker(t *testing.T) {
 	}
 }
 
-// fakeCreateConflict serves container create, inspect and delete against an
-// in-memory holder so createContainer's 409 path can be exercised without a
+// fakeCreateConflict keeps an in-memory holder so the 409 path runs without a
 // Docker daemon.
 type fakeCreateConflict struct {
 	mu      sync.Mutex
@@ -428,12 +422,8 @@ func conflictProxySpec() map[string]any {
 	}
 }
 
-// TestCreateConflictReclaimsByIDNotName: a name held by a container this
-// runner owns must not fail the task. The holder is removed by its inspected
-// ID (never by name, so a foreign container that takes the name between the
-// inspect and the remove survives) and recreated from the current spec. A
-// vanished holder needs no remove, and a foreign or other-task holder is
-// refused untouched.
+// TestCreateConflictReclaimsByIDNotName: our own holder is removed by inspected
+// ID, never by name, and only when the labels prove same-task ownership.
 func TestCreateConflictReclaimsByIDNotName(t *testing.T) {
 	t.Run("reclaim holder by ID and recreate", func(t *testing.T) {
 		f := &fakeCreateConflict{holder: &conflictHolder{id: "holder-1", labels: map[string]string{
@@ -486,9 +476,8 @@ func TestCreateConflictReclaimsByIDNotName(t *testing.T) {
 	}
 }
 
-// fakeRecoveredDocker is a Docker API for a runner restart: Recover finds a
-// stopped worker and an old proxy; the proxy is recreated, and the recovered
-// worker must be started before its first exec.
+// fakeRecoveredDocker is a runner restart that finds an old proxy and a stopped
+// worker.
 type fakeRecoveredDocker struct {
 	mu            sync.Mutex
 	workerStarted bool
@@ -543,8 +532,8 @@ func (f *fakeRecoveredDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 }
 
 // TestRecoveredWorkerIsStarted: Recover records a worker ID but not the scope,
-// so the first exec after a runner restart reconciles the proxy and must start
-// the tracked worker before reusing it. A stopped container answers 409.
+// so the first exec after a restart must start the tracked worker before reuse.
+// A stopped container answers 409.
 func TestRecoveredWorkerIsStarted(t *testing.T) {
 	f := &fakeRecoveredDocker{}
 	b := newDockerBackendHandler(t, f)
