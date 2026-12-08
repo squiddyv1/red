@@ -1,12 +1,20 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/llm"
 )
 
 // TestModelGuardRefusesPrivateTargetsByDefault is the GHSA-7w8h assertion: the
@@ -194,5 +202,113 @@ func TestParsePrivateModelEndpoints(t *testing.T) {
 		if !got[k] {
 			t.Errorf("missing entry %q in %v", k, got)
 		}
+	}
+}
+
+// fakeModelServer answers every request with one non-streaming chat completion
+// and counts the requests it received.
+func fakeModelServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var hits atomic.Int64
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"1","object":"chat.completion","model":"probe-model","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	t.Cleanup(fake.Close)
+	return fake, &hits
+}
+
+// lookupPublic resolves every name to one public address (modelLookupIP seam).
+func lookupPublic(context.Context, string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+}
+
+func runtimeGuardServer(t *testing.T) (*Manager, *Server) {
+	t.Helper()
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v)", err)
+	}
+	t.Cleanup(func() { m.Close() })
+	if m.pg == nil {
+		t.Skip("postgres unavailable")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return m, New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+}
+
+func completeOnce(p llm.Provider) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, _, _, err := p.Complete(ctx, llm.CompletionRequest{
+		System:   []string{"probe"},
+		Messages: []llm.Message{llm.UserText("ping")},
+	})
+	return err
+}
+
+func saveProfileRequest(s *Server, profile map[string]any) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(profile)
+	rec := httptest.NewRecorder()
+	s.pgSaveProfile(rec, httptest.NewRequest(http.MethodPost, "/api/llm/profiles", bytes.NewReader(body)))
+	return rec
+}
+
+// A profile whose base_url the connection test refuses (here a loopback
+// address not listed in ARTEX_LLM_PRIVATE_ENDPOINTS) is refused when saved, and
+// one stored by an earlier release is never contacted at run time: neither the
+// per-profile provider nor the global one sends it a request or the stored key.
+func TestLLMRuntimeRefusesGuardedBaseURL(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	m, s := runtimeGuardServer(t)
+	fake, hits := fakeModelServer(t)
+	base := fake.URL + "/v1"
+	name := fmt.Sprintf("t-runtime-guard-%d", time.Now().UnixNano())
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM llm_profiles WHERE name LIKE $1`, name+"%") })
+
+	if rec := saveProfileRequest(s, map[string]any{"name": name + "-save", "format": "openai", "model": "probe-model", "base_url": base, "api_key": "synthetic-probe-key", "streaming": false}); rec.Code != http.StatusBadRequest {
+		t.Errorf("saving a loopback base_url: HTTP %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if rec := saveProfileRequest(s, map[string]any{"name": name + "-proxy", "format": "openai", "model": "probe-model", "proxy": "http://" + fake.Listener.Addr().String(), "api_key": "synthetic-probe-key", "streaming": false}); rec.Code != http.StatusBadRequest {
+		t.Errorf("saving a loopback proxy: HTTP %d %s, want 400", rec.Code, rec.Body.String())
+	}
+
+	// A profile stored before the save check existed.
+	id, err := m.pg.SaveProfile(&db.LLMProfile{Name: name + "-stored", Format: "openai", Model: "probe-model", BaseURL: base, APIKey: "synthetic-probe-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prov, _, ok := s.providerForProfile(id); ok {
+		if err := completeOnce(prov); err == nil {
+			t.Error("a completion through the stored loopback profile succeeded")
+		}
+	}
+	cfg, ok := s.loadProfileConfig(id)
+	if !ok {
+		t.Fatal("stored profile does not load")
+	}
+	if err := s.applyLLM(cfg); err == nil {
+		s.cfgMu.Lock()
+		direct := s.llmDirect
+		s.cfgMu.Unlock()
+		if err := completeOnce(direct); err == nil {
+			t.Error("a completion through the global provider succeeded")
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("the loopback model server received %d requests carrying the stored key, want 0", n)
+	}
+}
+
+// A SOCKS5 proxy hides the destination from the guard: it is refused at save,
+// as by the connection test, and every request through it is refused.
+func TestModelRouteRefusesSOCKSProxy(t *testing.T) {
+	m, s := runtimeGuardServer(t)
+	name := fmt.Sprintf("t-socks-guard-%d", time.Now().UnixNano())
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM llm_profiles WHERE name LIKE $1`, name+"%") })
+	if rec := saveProfileRequest(s, map[string]any{"name": name, "format": "openai", "model": "probe-model", "proxy": "socks5://proxy.example:1080", "api_key": "synthetic-key", "streaming": false}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("saving a SOCKS5 proxy: HTTP %d %s, want 400", rec.Code, rec.Body.String())
 	}
 }
