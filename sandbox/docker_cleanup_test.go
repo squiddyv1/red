@@ -19,6 +19,7 @@ type fakeDocker struct {
 	mu          sync.Mutex
 	calls       []string
 	execStatus  int            // POST /containers/{id}/exec, 0 means 200
+	execStart   int            // POST /exec/{id}/start, 0 means 200
 	execExit    int            // GET /exec/{id}/json ExitCode (Running is always false)
 	execDelay   time.Duration  // delay before GET /exec/{id}/json answers
 	deleteCode  map[string]int // container name -> status, 0 means 204
@@ -39,6 +40,10 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "exec-1"})
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/start"):
+		if f.execStart != 0 {
+			w.WriteHeader(f.execStart)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/exec/"):
 		if f.execDelay > 0 {
@@ -308,5 +313,49 @@ func TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout(t *testing.T) {
 	}
 	if res.TimedOut {
 		t.Fatal("a quick exit 124 was reported as the runner timeout")
+	}
+}
+
+// TestExecRemovesWorkerOnStartFailure: a failed exec must not leave the
+// worker running. A process group cannot be proven stopped when the exec never
+// started, so the container (PID namespace and cgroup included) is removed.
+func TestExecRemovesWorkerOnStartFailure(t *testing.T) {
+	f := &fakeDocker{execStart: http.StatusInternalServerError}
+	b := newFakeDockerBackend(t, f)
+	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
+	tc.scopeHash = scopeFingerprint(nil, nil)
+
+	if _, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000}); err == nil {
+		t.Fatal("Exec reported success although the exec failed to start")
+	}
+	if !f.seen("DELETE /containers/worker-1") {
+		t.Fatal("Exec did not remove the worker after a start failure")
+	}
+	if tc.workerID != "" {
+		t.Fatalf("workerID kept after a proven removal: %q", tc.workerID)
+	}
+}
+
+// TestExecTimeoutRemovesWorker: a runner-enforced timeout must destroy the
+// worker container, because a setsid/double-fork descendant survives the
+// process-group kill. The /workspace bind is kept for the next exec.
+func TestExecTimeoutRemovesWorker(t *testing.T) {
+	f := &fakeDocker{execExit: 124, execDelay: 150 * time.Millisecond}
+	b := newFakeDockerBackend(t, f)
+	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
+	tc.scopeHash = scopeFingerprint(nil, nil)
+
+	res, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"sleep", "9"}, TimeoutMS: 50})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if !res.TimedOut {
+		t.Fatal("a 124 after timeout_ms was not reported as the runner timeout")
+	}
+	if !f.seen("DELETE /containers/worker-1") {
+		t.Fatal("Exec did not remove the worker after a runner timeout")
+	}
+	if tc.workerID != "" {
+		t.Fatalf("workerID kept after a proven removal: %q", tc.workerID)
 	}
 }
