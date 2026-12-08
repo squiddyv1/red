@@ -428,7 +428,19 @@ func nullIfEmpty(s string) any {
 
 func headerLines(h map[string][]string) string {
 	var b strings.Builder
+	writeHeaderLines(&b, h, false)
+	return b.String()
+}
+
+// writeHeaderLines appends h's "name: value" lines to b. skipHost drops the
+// canonical "Host" key, which requestHeaderLinesOf writes itself from the
+// request's host: skipping avoids cloning the whole map on the capture path. A
+// non-canonical "host" key is a distinct header and stays.
+func writeHeaderLines(b *strings.Builder, h map[string][]string, skipHost bool) {
 	for k, vs := range h {
+		if skipHost && k == "Host" {
+			continue
+		}
 		for _, v := range vs {
 			b.WriteString(k)
 			b.WriteString(": ")
@@ -436,7 +448,6 @@ func headerLines(h map[string][]string) string {
 			b.WriteByte('\n')
 		}
 	}
-	return b.String()
 }
 
 // requestHeaderLines is requestHeaderLinesOf for a flow's request.
@@ -463,8 +474,6 @@ func requestHead(rq requestView, target string) string {
 // capture complete and directly replayable. rawHost is the client's Host
 // header (Raw().Host); urlHost stands in when it is empty.
 func requestHeaderLinesOf(header http.Header, urlHost, rawHost string) string {
-	headers := header.Clone()
-	headers.Del("Host")
 	host := urlHost
 	if strings.TrimSpace(rawHost) != "" {
 		host = rawHost
@@ -475,6 +484,6 @@ func requestHeaderLinesOf(header http.Header, urlHost, rawHost string) string {
 		b.WriteString(host)
 		b.WriteByte('\n')
 	}
-	b.WriteString(headerLines(headers))
+	writeHeaderLines(&b, header, true)
 	return b.String()
 }

@@ -356,6 +356,10 @@ func (e *Engine) doDNS(id int64, host string) {
 
 var reTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
+// titleScanBytes bounds the title scrape: titles live in <head>, so only the
+// start of a page needs scanning.
+const titleScanBytes = 128 << 10
+
 func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 	host := hostOf(rawURL)
 	if host == "" {
@@ -405,6 +409,9 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 }
 
 func extractTitle(body []byte) string {
+	if len(body) > titleScanBytes {
+		body = body[:titleScanBytes]
+	}
 	m := reTitle.FindSubmatch(body)
 	if m == nil {
 		return ""
