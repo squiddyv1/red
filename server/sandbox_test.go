@@ -257,9 +257,9 @@ func TestSandboxCustomScriptToolAvoidsArgvE2BIG(t *testing.T) {
 	fake := &stubSandboxClient{
 		execFn: func(_ context.Context, _ string, req sandbox.ExecRequest) (sandbox.ExecResponse, error) {
 			capturedReq = req
-			if len(req.Argv) >= 5 {
-				pPath := filepath.Join(taskDir, strings.TrimPrefix(req.Argv[3], "/workspace/"))
-				sPath := filepath.Join(taskDir, strings.TrimPrefix(req.Argv[4], "/workspace/"))
+			if len(req.Argv) >= 6 {
+				pPath := filepath.Join(taskDir, strings.TrimPrefix(req.Argv[len(req.Argv)-2], "/workspace/"))
+				sPath := filepath.Join(taskDir, strings.TrimPrefix(req.Argv[len(req.Argv)-1], "/workspace/"))
 				if raw, err := os.ReadFile(pPath); err == nil {
 					stagedParamsBytes = len(raw)
 				}

@@ -174,7 +174,7 @@ func TestPinnedDialScopeUnreadableFailsClosed(t *testing.T) {
 		{"nil interceptor", func(g *gateFixture) { g.scope.Interceptor = nil }, "tcp", "app.example.com:443", 0},
 		{"task id", func(g *gateFixture) { g.scope.TaskID = "seven" }, "tcp", "app.example.com:443", 0},
 		{"rules", func(g *gateFixture) { g.store.fail["BlockRules"] = errors.New("down") }, "tcp", "app.example.com:443", 1},
-		{"pins", func(g *gateFixture) { g.store.fail["ActivePins"] = errors.New("down") }, "tcp", "app.example.com:443", 1},
+		{"pins", func(g *gateFixture) { g.store.fail["ScopePins"] = errors.New("down") }, "tcp", "app.example.com:443", 1},
 		{"exemptions", func(g *gateFixture) { g.store.fail["Exemptions"] = errors.New("down") }, "tcp", "app.example.com:443", 1},
 		{"address", nil, "tcp", "app.example.com", 1},
 		{"port", nil, "tcp", "app.example.com:0", 1},
@@ -273,45 +273,51 @@ func TestPinnedDialDerivedExemptionDialsByName(t *testing.T) {
 	}
 }
 
-// A pin that is name-only for this connection, by its mark or because a proxy
-// is in the path now, is dialled by name: the platform does not bind it.
-func TestPinnedDialNameOnlyPinDialsByName(t *testing.T) {
+// The pinned dialer opens the connection itself: no proxy chooses its address.
+// A pin marked name-only, and an upstream proxy set for other traffic, change
+// nothing: the dial goes to the pinned address it compared, never to the name.
+// (An answer outside the pin opens a request: target_dial_pg_test.go.)
+func TestPinnedDialNameOnlyPinStillDialsPinnedAddress(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		marked  bool
 		proxied bool
-	}{{"marked pin", true, false}, {"upstream proxy now", false, true}} {
+	}{{"marked pin", true, false}, {"upstream proxy now", false, true}, {"both", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, rec := dialGate(t)
-			srv, _, port := pinnedServer(t, "name-only")
+			srv, _, port := pinnedServer(t, "pinned")
+			rec.route("203.0.113.7:"+port, srv.Listener.Addr().String())
 			rec.route("app.example.com:"+port, srv.Listener.Addr().String())
-			g.res.set("app.example.com", "203.0.113.9")
+			g.res.set("app.example.com", "203.0.113.7")
 			g.pin("app.example.com", atoiPort(t, port), "203.0.113.7").NameOnlyEffective = tc.marked
 			g.ic.SetUpstreamProxyCheck(func() bool { return tc.proxied })
-			if body, err := get(g.ctx(), pinnedClient(true), "http://app.example.com:"+port+"/"); err != nil || body != "name-only" {
+			g.ic.SetToolProxyCheck(func(string) bool { return tc.proxied })
+			if body, err := get(g.ctx(), pinnedClient(true), "http://app.example.com:"+port+"/"); err != nil || body != "pinned" {
 				t.Fatalf("fetch: %q, %v", body, err)
 			}
-			if got := rec.calls(); !slices.Equal(got, []string{"app.example.com:" + port}) {
-				t.Fatalf("dialled %v, want the name", got)
+			if got := rec.calls(); !slices.Equal(got, []string{"203.0.113.7:" + port}) {
+				t.Fatalf("dialled %v, want the pinned address", got)
 			}
 		})
 	}
 }
 
-// A pin is name-only when the tool itself carries a proxy, the same as behind
-// the upstream proxy: a custom tool's proxy enforces no approved address.
-func TestPinnedDialToolProxyMakesPinNameOnly(t *testing.T) {
+// A tool's own proxy makes the call's check name-only, the same as behind the
+// upstream proxy, but the pinned dialer still opens its connection itself: the
+// dial goes to the pinned address it compared, never to the name.
+func TestPinnedDialToolProxyStillDialsPinnedAddress(t *testing.T) {
 	g, rec := dialGate(t)
-	srv, _, port := pinnedServer(t, "tool-name-only")
+	srv, _, port := pinnedServer(t, "tool-pinned")
+	rec.route("203.0.113.7:"+port, srv.Listener.Addr().String())
 	rec.route("app.example.com:"+port, srv.Listener.Addr().String())
-	g.res.set("app.example.com", "203.0.113.9")
+	g.res.set("app.example.com", "203.0.113.7")
 	g.pin("app.example.com", atoiPort(t, port), "203.0.113.7")
 	g.ic.SetToolProxyCheck(func(tool string) bool { return tool == "my_http_tool" })
-	if body, err := get(g.ctx(), pinnedClientFor("my_http_tool", true), "http://app.example.com:"+port+"/"); err != nil || body != "tool-name-only" {
+	if body, err := get(g.ctx(), pinnedClientFor("my_http_tool", true), "http://app.example.com:"+port+"/"); err != nil || body != "tool-pinned" {
 		t.Fatalf("fetch: %q, %v", body, err)
 	}
-	if got := rec.calls(); !slices.Equal(got, []string{"app.example.com:" + port}) {
-		t.Fatalf("dialled %v, want the name", got)
+	if got := rec.calls(); !slices.Equal(got, []string{"203.0.113.7:" + port}) {
+		t.Fatalf("dialled %v, want the pinned address", got)
 	}
 }
 
@@ -526,14 +532,18 @@ func TestRedirectContextCarriesScope(t *testing.T) {
 	}
 }
 
-// D-2: a request raised while the upstream proxy is set says the platform does
-// not bind the connection.
+// D-2: a request raised for traffic a proxy carries says the platform does not
+// bind that connection, and that its own connections stay bound.
 func TestNameOnlyReasonSaysConnectionNotBound(t *testing.T) {
 	scope := TargetScope{TaskID: "7"}
 	r := target("app.example.com", 443, "203.0.113.7")
-	const sentence = "This approval is name-only. The platform does not bind the connection to these addresses."
-	if got := targetReason(scope, r, nil, true); !strings.Contains(got, sentence) {
-		t.Fatalf("name-only reason = %q", got)
+	for _, sentence := range []string{
+		"For traffic through a proxy this approval is name-only: the platform does not bind that connection to these addresses.",
+		"A connection the platform opens itself, without a proxy, still goes only to the addresses listed.",
+	} {
+		if got := targetReason(scope, r, nil, true); !strings.Contains(got, sentence) {
+			t.Fatalf("name-only reason = %q, want %q", got, sentence)
+		}
 	}
 	if got := targetReason(scope, r, nil, false); strings.Contains(got, "does not bind") {
 		t.Fatalf("reason without the upstream proxy = %q", got)
@@ -560,4 +570,60 @@ func pinnedClientFor(toolName string, scoped bool) *http.Client {
 	tr.DialContext = PinnedDialer(toolName, scoped)
 	tr.DisableKeepAlives = true
 	return &http.Client{Transport: tr, CheckRedirect: RedirectCheck(toolName)}
+}
+
+// PinnedDialerDirectAt opens a connection only to the address another layer
+// allowed for the name, and only when the gate's decision on the name compared
+// that address: an address the gate did not compare fails closed and nothing is
+// dialled, by name or by address. With the gate off it dials the allowed
+// address, never the name. Without an allowed address it dials nothing.
+func TestPinnedDialerDirectAtDialsOnlyTheComparedAddress(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		gateOff bool
+		at      string // the address the other layer allowed, without the port
+		want    string // the refusal code, "" when the connection opens
+	}{
+		{"allowed address is the pinned one", false, "203.0.113.7", ""},
+		{"allowed address is not the one the gate compared", false, "203.0.113.9", TargetResolveFailed},
+		{"no allowed address", false, "", TargetGateUnavailable},
+		{"gate off dials the allowed address", true, "203.0.113.7", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, rec := dialGate(t)
+			srv, hits, port := pinnedServer(t, "proxy")
+			// The base dialer would reach the server by name or at either
+			// address, as a system dialer would.
+			for _, a := range []string{"proxy.example.com", "203.0.113.7", "203.0.113.9"} {
+				rec.route(a+":"+port, srv.Listener.Addr().String())
+			}
+			g.res.set("proxy.example.com", "203.0.113.7")
+			g.pin("proxy.example.com", atoiPort(t, port), "203.0.113.7")
+			if tc.gateOff {
+				g.scope.Enabled = func() bool { return false }
+			}
+			at := ""
+			if tc.at != "" {
+				at = tc.at + ":" + port
+			}
+			conn, err := PinnedDialerDirectAt("http tool")(g.ctx(), "tcp", "proxy.example.com:"+port, at)
+			if tc.want == "" {
+				if err != nil {
+					t.Fatalf("dial: %v", err)
+				}
+				conn.Close()
+				if got := rec.calls(); !slices.Equal(got, []string{at}) {
+					t.Fatalf("dialled %v, want %s only", got, at)
+				}
+				return
+			}
+			var blocked *dialError
+			if !errors.As(err, &blocked) || blocked.code != tc.want || !strings.Contains(err.Error(), "proxy.example.com") {
+				t.Fatalf("dial: %v, want %s", err, tc.want)
+			}
+			if got := rec.calls(); len(got) != 0 || hits.Load() != 0 {
+				t.Fatalf("dialled %v, %d hits; want nothing", got, hits.Load())
+			}
+		})
+	}
 }

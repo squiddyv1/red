@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -91,6 +92,16 @@ func SandboxRunInfoFromContext(ctx context.Context) (SandboxRunInfo, bool) {
 	return v, ok && v.TaskID != ""
 }
 
+// sandboxPolicyResolver, when set, resolves names for the egress policies the
+// panel builds; tests use it so a name can answer differently between lookups.
+var sandboxPolicyResolver func(ctx context.Context, host string) ([]netip.Addr, error)
+
+// SetSandboxPolicyResolver installs the test resolver of the egress policies,
+// or clears it with nil.
+func SetSandboxPolicyResolver(f func(ctx context.Context, host string) ([]netip.Addr, error)) {
+	sandboxPolicyResolver = f
+}
+
 // EgressPolicyForRun builds the task's sandbox egress policy from ctx, or nil
 // when the run carries no sandbox metadata.
 func EgressPolicyForRun(ctx context.Context) *sandbox.EgressPolicy {
@@ -104,6 +115,9 @@ func EgressPolicyForRun(ctx context.Context) *sandbox.EgressPolicy {
 		// A malformed scope must deny everything rather than widen: an empty
 		// policy allows no destination at all.
 		pol, _ = sandbox.NewEgressPolicy(info.TaskID, nil, nil, nil)
+	}
+	if sandboxPolicyResolver != nil {
+		pol.Resolver = sandboxPolicyResolver
 	}
 	return pol
 }
@@ -260,27 +274,36 @@ func sandboxRedirectCheck(policy func() *sandbox.EgressPolicy, check func(*http.
 // operator approval/revocation applies to an already-running run, not only to
 // new ones.
 func sandboxScopeDialContext(policy func() *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return SandboxScopeDialContext("WebFetch", policy, baseDial)
+}
+
+// SandboxScopeDialContext is the sandbox dialer of a panel tool that connects
+// out from the panel process itself: it validates and pins the target address
+// through the task's egress policy on every connection. label names the tool in
+// a refusal. policy is read per dial, so an operator approval or revocation
+// applies to an already-running run.
+func SandboxScopeDialContext(label string, policy func() *sandbox.EgressPolicy, baseDial func(ctx context.Context, network, addr string) (net.Conn, error)) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		pol := policy()
 		if pol == nil {
 			// Required mode with no policy must deny, never fall through to an
 			// unscoped dial.
-			return nil, fmt.Errorf("sandbox WebFetch blocked: no egress policy for this run")
+			return nil, fmt.Errorf("sandbox %s blocked: no egress policy for this run", label)
 		}
 		host, portStr, err := net.SplitHostPort(addr)
 		if err != nil {
-			return nil, fmt.Errorf("sandbox WebFetch blocked invalid target %q: %w", addr, err)
+			return nil, fmt.Errorf("sandbox %s blocked invalid target %q: %w", label, addr, err)
 		}
 		port, err := strconv.Atoi(portStr)
 		if err != nil || port <= 0 || port > 65535 {
-			return nil, fmt.Errorf("sandbox WebFetch blocked invalid port %q", portStr)
+			return nil, fmt.Errorf("sandbox %s blocked invalid port %q", label, portStr)
 		}
 		pinnedIP, err := pol.ResolveAndCheck(ctx, host)
 		if err != nil {
 			// Record the scope denial on the run so ask_operator can tell the
 			// operator which target needs approving (and skip pausing once it is).
 			RecordScopeDenials(ctx, err.Error())
-			return nil, fmt.Errorf("sandbox WebFetch blocked: %w", err)
+			return nil, fmt.Errorf("sandbox %s blocked: %w", label, err)
 		}
 		pinnedAddr := net.JoinHostPort(pinnedIP.String(), strconv.Itoa(port))
 		if baseDial != nil {
