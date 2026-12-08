@@ -1788,3 +1788,8 @@ CREATE INDEX IF NOT EXISTS idx_findings_severity_rank ON findings (
 -- Global findings stat cards aggregate total/pending/report/severity counts and
 -- the distinct vuln-class list in one scan; cover those columns for an index-only pass.
 CREATE INDEX IF NOT EXISTS idx_findings_stats ON findings (severity, status, report_state, vulnclass);
+
+-- Token dashboard (TokenDailyAll): SUM over kind='result' rows in a day window.
+-- The existing result index is keyed by exploration_id, so the window predicate
+-- read every result row ever recorded. This partial (created_at) index serves it.
+CREATE INDEX IF NOT EXISTS idx_act_result_created ON activity(created_at) WHERE kind='result';

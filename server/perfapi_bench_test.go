@@ -361,6 +361,58 @@ func BenchmarkAPIAssetsCounts(b *testing.B) {
 	benchRoute(b, "/api/assets/counts")
 }
 
+// BenchmarkTokenDailyAll is the store call behind GET /api/tokens/daily (the
+// dashboard's 15 s slow poll).
+func BenchmarkTokenDailyAll(b *testing.B) {
+	fx := apiFixtureFor(b)
+	pg := fx.s.m.pg
+	if _, err := pg.TokenDailyAll(30); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := pg.TokenDailyAll(30); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkTokenDailyAllWindow is BenchmarkTokenDailyAll with long-lived
+// history: result rows older than the 30-day window make the difference between
+// an all-result scan and a created_at range scan visible, matching an install
+// that has been running for a while.
+func BenchmarkTokenDailyAllWindow(b *testing.B) {
+	fx := apiFixtureFor(b)
+	pg := fx.s.m.pg
+	task, err := pg.CreateTask("perf-token-window", "scale", nil, 0, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		_, _ = pg.Exec(`DELETE FROM activity WHERE exploration_id=$1`, task.ExplorationID)
+		_ = pg.DeleteTask(task.ID)
+	})
+	if _, err := pg.Exec(`INSERT INTO activity(exploration_id, kind, input_tokens, output_tokens, created_at)
+SELECT $1, 'result', 1, 1, now() - interval '40 days' - (g||' seconds')::interval
+FROM generate_series(1,200000) g`, task.ExplorationID); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := pg.Exec(`ANALYZE activity`); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := pg.TokenDailyAll(30); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := pg.TokenDailyAll(30); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
 // TestPerfAPIExperiments measures candidate fixes on the live fixture and then
 // undoes them, so the report's "expected speedup" is measured, not guessed.
 // Run with ARTEX_PERF_INDEX=1 and -v.
