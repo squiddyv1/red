@@ -29,13 +29,16 @@ type Target struct {
 // with. A URL of another scheme without an explicit port has port 0.
 var schemePorts = map[string]int{"http": 80, "https": 443, "ws": 80, "wss": 443, "ftp": 21}
 
-// hostProfile maps a name the way a lookup does (case, width, punycode) without
-// the strict rules that would refuse an underscore label.
-var hostProfile = idna.New(idna.MapForLookup(), idna.BidiRule())
+// hostProfile maps a name the way a lookup does (case, width, punycode). It is
+// idna.Lookup, the profile db.CanonicalInterceptDomain applies to asset rules,
+// so a target and a rule written the same way canonicalize the same way. It
+// applies the STD3 rules: a label with an underscore is refused, and
+// normalizeHost then keeps the name lower-cased as written.
+var hostProfile = idna.Lookup
 
 // NormalizeTarget parses one target written as a URL with a scheme, or as a
 // host, host:port, [IPv6]:port, IP literal or CIDR. The name is lower-cased, its
-// trailing dot, userinfo and IPv6 brackets are removed, the host of a URL is
+// trailing dots, userinfo and IPv6 brackets are removed, the host of a URL is
 // percent-decoded, an IPv4-mapped IPv6 address is unmapped, the decimal, hex,
 // octal and short forms of an IPv4 address become dotted, and a Unicode name
 // becomes punycode. The port is the explicit one, else the default of the
@@ -93,7 +96,7 @@ func NormalizeTarget(raw string) (Target, bool) {
 // (2130706433, 0x7f000001, 0177.0.0.1, 127.1), which a URL host may use; in
 // free text they would turn every number into an address.
 func normalizeHost(raw string, numeric bool) (kind, host string, ok bool) {
-	h := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(raw)), ".")
+	h := strings.TrimRight(strings.ToLower(strings.TrimSpace(raw)), ".")
 	if h == "" {
 		return "", "", false
 	}

@@ -181,6 +181,13 @@ var (
 	reURL = regexp.MustCompile(`(?i)\b([a-z][a-z0-9+.\-]*://)([^\s/?#"'<>` + "`" + `]*)[^\s"'<>` + "`" + `]*`)
 	// [IPv6] and [IPv6]:port.
 	reBracketed = regexp.MustCompile(`\[([0-9A-Fa-f:.]+(?:%[\w.\-]+)?)\](?::(\d{1,5}))?`)
+	// The bash /dev/tcp and /dev/udp paths connect to the host and port they
+	// name; the host may be any form of an IPv4 address.
+	reDevTCP = regexp.MustCompile(`(?i)/dev/(?:tcp|udp)/([\w.\-]+)/(\d{1,5})`)
+	// The other IPv4 forms inet_aton reads (127.1, 2130706433, 0x7f000001,
+	// 0177.0.0.1), with or without a port: one to four parts, checked by the
+	// parser afterwards.
+	reIPv4Forms = regexp.MustCompile(`(?i)(?:0x[0-9a-f]+|\d+)(?:\.(?:0x[0-9a-f]+|\d+)){0,3}(?::\d{1,5})?`)
 	// IPv4, IPv4:port and IPv4/len.
 	reIPv4 = regexp.MustCompile(`\d{1,3}(?:\.\d{1,3}){3}(?:/\d{1,2}|:\d{1,5})?`)
 	// IPv6 and IPv6/len: at least two colons, checked by the parser afterwards.
@@ -197,6 +204,12 @@ func (l *targetList) scan(s string) {
 		return
 	}
 	b := []byte(s)
+	// Left context for the subscript guard below must come from the
+	// original bytes: a matched bracket is blanked as it is read, so by
+	// the time a chained subscript like `a[1][::2]` is examined, the `]`
+	// before it has been blanked and no longer proves the glue.
+	orig := make([]byte, len(b))
+	copy(orig, b)
 	blank := func(from, to int) {
 		for i := from; i < to; i++ {
 			b[i] = ' '
@@ -230,6 +243,19 @@ func (l *targetList) scan(s string) {
 		return found
 	})
 	each(reBracketed, func(m []int) bool {
+		if m[0] > 0 && (isWord(orig[m[0]-1]) || orig[m[0]-1] == ']' || orig[m[0]-1] == ')') {
+			// Not a bracketed address: a subscript glued to an expression.
+			// A bracketed IPv6 stands at the edge of a token or follows `:`,
+			// `/` or `@` in a URL; it is never glued to a word character, and
+			// never glued to the `]` or `)` that close a subscript or a call.
+			// `d[::2][::-1]` is a Python step slice, `a[1][::2]` a chained
+			// subscript and `f()[::2]` a subscript on a call result: the
+			// brackets hold slice bounds that happen to read as a valid
+			// address. Consume the subscript, so the IPv6 rule below does not
+			// read the same bounds again.
+			blank(m[0], m[1])
+			return false
+		}
 		a, err := netip.ParseAddr(string(b[m[2]:m[3]]))
 		if err != nil {
 			return false
@@ -259,6 +285,11 @@ func (l *targetList) scan(s string) {
 		if start > 0 && (isWord(b[start-1]) || b[start-1] == '.') {
 			return false
 		}
+		// A port or a prefix length makes the quad a target, not a version
+		// token: a name/version component has neither.
+		if bytes.IndexAny(b[start:end], "/:") < 0 && hasVersionPrefix(b, start) {
+			return false
+		}
 		// The address alone, when what follows it is not a port or a prefix length.
 		addrEnd := start + bytes.IndexAny(b[start:end], "/:")
 		if addrEnd < start {
@@ -283,6 +314,67 @@ func (l *targetList) scan(s string) {
 				}
 			case ':':
 				t.Port = validPort(suffix)
+			}
+		}
+		l.add(t)
+		return true
+	})
+	each(reDevTCP, func(m []int) bool {
+		port := validPort(string(b[m[4]:m[5]]))
+		if port == 0 {
+			return false
+		}
+		kind, host, ok := normalizeHost(string(b[m[2]:m[3]]), true)
+		if !ok || kind == TargetIP && strings.HasPrefix(host, "0.") {
+			return false
+		}
+		l.add(Target{Kind: kind, Host: host, Port: port})
+		return true
+	})
+	// The other forms of an IPv4 address, which a client given no scheme parses
+	// as it parses a URL host. They follow the rule for names: a form that is
+	// not four parts is a host only with a port, as name:port is, so a number,
+	// a version (1.2.3) or a file name (file.0x1) is not read. Four parts are an
+	// address with or without a port, as a dotted quad is. A form in 0.0.0.0/8
+	// is not read: no client connects there, and 8080:80, 12:30 or a slice
+	// bound a[1:3] read that way.
+	each(reIPv4Forms, func(m []int) bool {
+		start, end := m[0], m[1]
+		if start > 0 {
+			switch prev := b[start-1]; {
+			case isWord(prev), prev == '.', prev == ':', prev == '\\':
+				return false
+			case prev == '-':
+				// A name-version token (app-1.2.3.4) is not an address; a shell
+				// expansion (${x-127.1:8080}) is. A name that starts at shell
+				// punctuation is not a version prefix, which is the same guard
+				// the dotted-quad rule uses.
+				if hasVersionPrefix(b, start) {
+					return false
+				}
+			case prev == '/':
+				// //host is a protocol-relative URL; a single / starts a path.
+				// A /dev/tcp path is read by its own rule above.
+				if start < 2 || b[start-2] != '/' {
+					return false
+				}
+			}
+		}
+		if !endsToken(b, end) || end < len(b) && b[end] == ':' {
+			return false
+		}
+		host, port, hasPort := strings.Cut(string(b[start:end]), ":")
+		if !hasPort && strings.Count(host, ".") != 3 {
+			return false
+		}
+		kind, addr, ok := normalizeHost(host, true)
+		if !ok || kind != TargetIP || strings.HasPrefix(addr, "0.") {
+			return false
+		}
+		t := Target{Kind: TargetIP, Host: addr}
+		if hasPort {
+			if t.Port = validPort(port); t.Port == 0 {
+				return false
 			}
 		}
 		l.add(t)
@@ -324,6 +416,57 @@ func endsToken(b []byte, i int) bool {
 
 func isWord(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+}
+
+// hasVersionPrefix reports whether a dotted-quad at b[start:] is the version
+// component of a name/version or name-version token (such as Chrome/156.0.0.0,
+// Edg/156.0.0.0, or app-1.2.3.4).
+//
+// The name before the separator must start at a plain word boundary. Text that
+// shell syntax or quoting can make the shell read differently is not a version
+// prefix: ${x-192.0.2.10} and $x-192.0.2.10 are expansions whose value is the
+// address, and a quoted /dev/tcp path (a quote between /dev/ and tcp) is still
+// the /dev/tcp path, so the address stays a target there.
+func hasVersionPrefix(b []byte, start int) bool {
+	if start < 2 {
+		return false
+	}
+	sep := b[start-1]
+	if sep != '/' && sep != '-' {
+		return false
+	}
+	i := start - 2
+	hasLetter := false
+	for i >= 0 && (isWord(b[i]) || b[i] == '-' || b[i] == '.') {
+		if b[i] >= 'a' && b[i] <= 'z' || b[i] >= 'A' && b[i] <= 'Z' {
+			hasLetter = true
+		}
+		i--
+	}
+	if !hasLetter {
+		return false
+	}
+	return versionBoundaryOK(b, i)
+}
+
+// versionBoundaryOK reports whether the name/version token starts at a plain
+// text boundary. A quote is accepted only when the token it opens also starts
+// at such a boundary, so a quoted /dev/tcp path still resolves to the /dev/tcp
+// word. Shell punctuation such as !, *, ?, +, @, ~, {, }, $, (, ), [, ], a
+// backtick or a backslash is not a boundary: the text after it can be expanded
+// into a different word, so the quad must stay a target.
+func versionBoundaryOK(b []byte, i int) bool {
+	for i >= 0 && (b[i] == '\'' || b[i] == '"') {
+		i--
+	}
+	if i < 0 {
+		return true
+	}
+	switch b[i] {
+	case ' ', '\t', '\n', '\r', '\v', '\f', '=', ',', ';':
+		return true
+	}
+	return false
 }
 
 // validPort returns the port s names, 0 when it is not one.
