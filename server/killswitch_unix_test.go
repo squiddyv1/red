@@ -74,3 +74,48 @@ func TestKillLocalTaskProcesses(t *testing.T) {
 		t.Fatalf("kill switch terminated an unrelated same-group process: %v", err)
 	}
 }
+
+// A task process that leaves the task directory (cd /; setsid daemon) is still
+// selected through the ARTEX_EXEC_TASK variable the planner and the worker put
+// in every Bash environment, and another task's process is left alone.
+func TestKillLocalTaskProcessesMatchesExecTaskEnv(t *testing.T) {
+	enableLocalKillSubreaper()
+	taskDir := filepath.Join(t.TempDir(), "tasks", "42")
+	if err := os.MkdirAll(taskDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	start := func(envValue string) *exec.Cmd {
+		t.Helper()
+		cmd := exec.Command("sleep", "60")
+		cmd.Dir = "/"
+		cmd.Env = append(os.Environ(), "ARTEX_EXEC_TASK="+envValue)
+		if err := cmd.Start(); err != nil {
+			t.Fatalf("start helper: %v", err)
+		}
+		return cmd
+	}
+	mine := start("42")
+	other := start("43")
+	t.Cleanup(func() {
+		for _, cmd := range []*exec.Cmd{mine, other} {
+			_ = cmd.Process.Kill()
+			_, _ = cmd.Process.Wait()
+		}
+	})
+	done := make(chan struct{})
+	go func() {
+		_ = mine.Wait()
+		close(done)
+	}()
+	if err := KillLocalTaskProcesses(taskDir); err != nil {
+		t.Fatalf("KillLocalTaskProcesses: %v", err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a process named by ARTEX_EXEC_TASK survived the task kill switch")
+	}
+	if err := other.Process.Signal(syscall.Signal(0)); err != nil {
+		t.Fatalf("kill switch terminated another task's process: %v", err)
+	}
+}
