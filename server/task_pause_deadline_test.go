@@ -114,11 +114,15 @@ func pausedPastDeadlineTask(t *testing.T, s *Server) (*Task, int64) {
 }
 
 // countPlannerResolves makes the engine resolve no planner and counts the
-// lookups: the settle sequence resolves the planner for its final round.
-func countPlannerResolves(s *Server) *atomic.Int32 {
+// lookups for the task under test: the settle sequence resolves the planner for
+// its final round. Other tasks restored from PG resolve too, so they must not
+// count here.
+func countPlannerResolves(s *Server, taskID string) *atomic.Int32 {
 	var n atomic.Int32
-	s.engine.SetAuthoritativeAgentResolver(func(*Task) (*agent.Planner, *agent.Worker) {
-		n.Add(1)
+	s.engine.SetAuthoritativeAgentResolver(func(t *Task) (*agent.Planner, *agent.Worker) {
+		if t.ID == taskID {
+			n.Add(1)
+		}
 		return nil, nil
 	})
 	return &n
@@ -138,7 +142,7 @@ func taskDBStatus(t *testing.T, s *Server, id int64) string {
 func TestDeadlineCoordinatorDoesNotSettlePausedTask(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
 	task, id := pausedPastDeadlineTask(t, s)
-	resolves := countPlannerResolves(s)
+	resolves := countPlannerResolves(s, task.ID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2500*time.Millisecond)
 	defer cancel()
@@ -162,7 +166,7 @@ func TestRestoredPausedTaskPastDeadlineIsNotSettled(t *testing.T) {
 	task, id := pausedPastDeadlineTask(t, s)
 	// The restored loops resolve agents for readiness checks; only the settle
 	// state and the persisted status tell whether a final round ran.
-	countPlannerResolves(s)
+	countPlannerResolves(s, task.ID)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -239,7 +243,7 @@ func TestResumedTaskSettlesAtCreditedDeadline(t *testing.T) {
 		t.Fatalf("engine deadline after resume = %d, want the credited %d (original %d)", got, credited.Unix(), orig.Unix())
 	}
 
-	countPlannerResolves(s)
+	countPlannerResolves(s, task.ID)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	done := make(chan struct{})
 	go func() {
