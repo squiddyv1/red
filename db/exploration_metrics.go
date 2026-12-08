@@ -145,6 +145,24 @@ func (d *DB) LastActivityAll() (map[int64]int64, error) {
 // GoalCounts is the goal summary for one exploration.
 type GoalCounts struct{ Total, Met int }
 
+// IntentCounts counts this exploration's intent nodes by state. It reads the
+// state column only, instead of materialising every intent payload just to look
+// at State (the /api/stats poll does this every few seconds).
+func (s *ExplorationStore) IntentCounts() (running, total int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE state='running'), COUNT(*)
+		FROM exploration_nodes WHERE exploration_id=$1 AND kind='intent'`, s.expID).
+		Scan(&running, &total)
+	return running, total, err
+}
+
+// GoalCounts returns the goal total and how many are met, one indexed count.
+func (s *ExplorationStore) GoalCounts() (total, met int, err error) {
+	err = s.db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE state='met')
+		FROM exploration_nodes WHERE exploration_id=$1 AND kind='goal'`, s.expID).
+		Scan(&total, &met)
+	return total, met, err
+}
+
 // FindingSeverityCounts breaks a task's findings down by severity for the task
 // list (records outside the severity whitelist or with an empty severity are
 // not counted in any bucket).
