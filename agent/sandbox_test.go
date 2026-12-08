@@ -355,3 +355,20 @@ func TestTaskBashEnvNamesTask(t *testing.T) {
 		}
 	}
 }
+
+// A run without task sandbox metadata is a programming/run-state error, not a
+// runner outage: the operator must not be sent to debug a healthy runner.
+func TestExecInSandboxMissingContextIsNotUnavailable(t *testing.T) {
+	fr := &fakeRunner{}
+	withRequiredSandbox(t, fr, func(string, error) { t.Error("missing context paused the task") })
+	_, err := ExecInSandbox(context.Background(), []string{"true"}, "", 1000, nil)
+	if err == nil || !strings.Contains(err.Error(), "missing task sandbox context") {
+		t.Fatalf("ExecInSandbox error = %v, want the missing-context error", err)
+	}
+	if sandbox.IsUnavailable(err) {
+		t.Fatalf("missing sandbox context reported as a runner outage: %v", err)
+	}
+	if len(fr.reqs) != 0 {
+		t.Fatal("a run without sandbox context reached the runner")
+	}
+}
