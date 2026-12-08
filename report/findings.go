@@ -20,9 +20,9 @@ import (
 // sortFindingsForExport sorts by severity descending, then by time descending, consistent with the summary report's grouping.
 func sortFindingsForExport(fs []*db.DBFinding) {
 	sort.SliceStable(fs, func(i, j int) bool {
-		ri, rj := sevRank[fs[i].Severity], sevRank[fs[j].Severity]
+		ri, rj := severityRank(fs[i].Severity), severityRank(fs[j].Severity)
 		if ri != rj {
-			return ri < rj // smaller sevRank means more severe
+			return ri < rj // smaller rank means more severe
 		}
 		return fs[i].CreatedAt.After(fs[j].CreatedAt)
 	})
@@ -120,9 +120,9 @@ func findingBody(b *strings.Builder, f *db.DBFinding, mode findingBodyMode, gene
 	}
 	if e := strings.TrimSpace(f.Evidence); e != "" {
 		if single {
-			fmt.Fprintf(b, "## Evidence\n\n```\n%s\n```\n\n", e)
+			fmt.Fprintf(b, "## Evidence\n\n%s\n", fencedBlock(e))
 		} else {
-			fmt.Fprintf(b, "**Evidence:**\n\n```\n%s\n```\n\n", e)
+			fmt.Fprintf(b, "**Evidence:**\n\n%s\n", fencedBlock(e))
 		}
 	}
 	b.WriteString(qualityNarrative(q))
@@ -225,4 +225,23 @@ func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 	}
 	out.WriteString("\n")
 	return out.String()
+}
+
+// fencedBlock wraps s in a code fence longer than any run of backticks inside
+// it, so evidence cannot close the block early and turn the rest into live
+// Markdown.
+func fencedBlock(s string) string {
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			if run > longest {
+				longest = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	return fence + "\n" + s + "\n" + fence + "\n"
 }

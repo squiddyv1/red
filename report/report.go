@@ -47,6 +47,7 @@ type findingView struct {
 	Severity  string
 	Summary   string
 	PoC       string
+	Status    string  // triage label mirrored onto the node ("" when never triaged)
 	Q         Quality // proof-strength fields grafted from the standalone row
 }
 
@@ -56,15 +57,36 @@ func parseFinding(n *db.Node) findingView {
 		Name      string `json:"name"`
 		Severity  string `json:"severity"`
 		Summary   string `json:"summary"`
+		Status    string `json:"status"`
 		Evidence  struct {
 			PoC string `json:"poc"`
 		} `json:"evidence"`
 	}
 	_ = json.Unmarshal(n.Payload, &p)
-	return findingView{VulnClass: p.VulnClass, Name: p.Name, Severity: p.Severity, Summary: p.Summary, PoC: p.Evidence.PoC}
+	return findingView{VulnClass: p.VulnClass, Name: p.Name, Severity: p.Severity, Summary: p.Summary, PoC: p.Evidence.PoC, Status: p.Status}
 }
 
-var sevRank = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3, "": 4}
+var sevRank = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
+
+// severityRank orders severities for the report and the exports. Unknown labels
+// (empty, free text the model wrote) sort after low, never as critical.
+func severityRank(s string) int {
+	if r, ok := sevRank[strings.ToLower(strings.TrimSpace(s))]; ok {
+		return r
+	}
+	return len(sevRank)
+}
+
+// findingTriagedAway reports whether a triage label means the finding is not a
+// vulnerability of the task: false positive, duplicate or ignored, the same set
+// the outcome card's confirmed count drops.
+func findingTriagedAway(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case db.FindingFalsePositive, db.FindingDuplicate, db.FindingIgnored:
+		return true
+	}
+	return false
+}
 
 // Markdown renders the report.
 func Markdown(in Input) string {
@@ -75,7 +97,25 @@ func Markdown(in Input) string {
 
 	// summary
 	fmt.Fprintf(&b, "## Summary\n\n")
-	fmt.Fprintf(&b, "- Confirmed findings: **%d**\n", len(in.Findings))
+	fs := make([]findingView, 0, len(in.Findings))
+	excluded := 0
+	for _, n := range in.Findings {
+		v := parseFinding(n)
+		v.Q = qualityFromRows(n.ID, in.Quality)
+		status := v.Status
+		if row, ok := in.Quality[n.ID]; ok && strings.TrimSpace(status) == "" {
+			status = row.Status
+		}
+		if findingTriagedAway(status) {
+			excluded++
+			continue
+		}
+		fs = append(fs, v)
+	}
+	fmt.Fprintf(&b, "- Confirmed findings: **%d**\n", len(fs))
+	if excluded > 0 {
+		fmt.Fprintf(&b, "- Left out after triage (false positive, duplicate or ignored): %d\n", excluded)
+	}
 	fmt.Fprintf(&b, "- Assets: ")
 	var types []string
 	for t := range in.AssetCounts {
@@ -92,22 +132,16 @@ func Markdown(in Input) string {
 
 	// findings
 	fmt.Fprintf(&b, "## Findings\n\n")
-	if len(in.Findings) == 0 {
+	if len(fs) == 0 {
 		b.WriteString("_No vulnerabilities confirmed this time._\n\n")
 	} else {
-		fs := make([]findingView, 0, len(in.Findings))
-		for _, n := range in.Findings {
-			v := parseFinding(n)
-			v.Q = qualityFromRows(n.ID, in.Quality)
-			fs = append(fs, v)
-		}
-		sort.SliceStable(fs, func(i, j int) bool { return sevRank[fs[i].Severity] < sevRank[fs[j].Severity] })
+		sort.SliceStable(fs, func(i, j int) bool { return severityRank(fs[i].Severity) < severityRank(fs[j].Severity) })
 		for i, f := range fs {
 			fmt.Fprintf(&b, "### %d. [%s] %s\n\n", i+1, strings.ToUpper(nz(f.Severity, "info")), nz(f.Name, nz(f.VulnClass, "Uncategorized")))
 			fmt.Fprintf(&b, "%s\n\n", nz(f.Summary, ""))
 			b.WriteString(qualityBullets(f.Q, true)) // honest proof strength, including its gaps
 			if f.PoC != "" {
-				fmt.Fprintf(&b, "**PoC / Evidence:**\n\n```\n%s\n```\n\n", f.PoC)
+				fmt.Fprintf(&b, "**PoC / Evidence:**\n\n%s\n", fencedBlock(f.PoC))
 			}
 			b.WriteString(qualityNarrative(f.Q)) // why it holds / what failed, only when written
 			// The same warning, from the same helper, that the findings export prints: a

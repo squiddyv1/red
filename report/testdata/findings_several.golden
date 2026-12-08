@@ -14,20 +14,7 @@
 
 ## Vulnerability Details
 
-### 1. [WEIRD] Unknown severity
-
-- **Class**: weird
-- **Status**: risk_accepted
-- **Report stage**: none
-- **Found at**: 2026-02-02 02:02:02
-- **Finding record**: #106
-- **PoE level**: 0
-- **Verification**: Unverified
-- **Proof**: no bound traffic evidence
-
----
-
-### 2. [CRITICAL] open_redirect
+### 1. [CRITICAL] open_redirect
 
 - **Class**: open_redirect
 - **Status**: confirmed
@@ -40,7 +27,7 @@
 
 ---
 
-### 3. [HIGH] Stored *XSS* in `profile`
+### 2. [HIGH] Stored *XSS* in `profile`
 
 - **Class**: xss
 - **Status**: confirmed
@@ -63,7 +50,7 @@ A report with trailing whitespace.
 
 ---
 
-### 4. [MEDIUM] Stack traces
+### 3. [MEDIUM] Stack traces
 
 - **Class**: info_disclosure
 - **Status**: pending
@@ -76,7 +63,7 @@ A report with trailing whitespace.
 
 ---
 
-### 5. [LOW] SSRF
+### 4. [LOW] SSRF
 
 - **Class**: ssrf
 - **Status**: in_progress
@@ -101,13 +88,26 @@ The evidence has changed; the detailed report needs updating.
 
 ---
 
-### 6. [INFO] Verbose errors
+### 5. [INFO] Verbose errors
 
 - **Class**: misconfig
 - **Status**: pending
 - **Report stage**: none
 - **Found at**: 2026-02-05 04:05:06
 - **Finding record**: #105
+- **PoE level**: 0
+- **Verification**: Unverified
+- **Proof**: no bound traffic evidence
+
+---
+
+### 6. [WEIRD] Unknown severity
+
+- **Class**: weird
+- **Status**: risk_accepted
+- **Report stage**: none
+- **Found at**: 2026-02-02 02:02:02
+- **Finding record**: #106
 - **PoE level**: 0
 - **Verification**: Unverified
 - **Proof**: no bound traffic evidence
