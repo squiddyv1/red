@@ -912,3 +912,108 @@ func TestEgressPolicyPermitsMatchesApprovedScopeOnly(t *testing.T) {
 		t.Fatal("a nil policy must permit nothing")
 	}
 }
+
+// TestDockerBackendWorkerPythonBytecodeEnv pins the worker env and tmpfs that
+// keep Python from loading a __pycache__ or a user-site .pth shipped in the
+// workspace, and the writable pycache subtrees that py_compile still needs.
+func TestDockerBackendWorkerPythonBytecodeEnv(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "docker.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type workerCreate struct {
+		Env        []string `json:"Env"`
+		HostConfig struct {
+			Tmpfs map[string]string `json:"Tmpfs"`
+		} `json:"HostConfig"`
+	}
+	var mu sync.Mutex
+	var worker workerCreate
+	var sawWorker bool
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := r.URL.Path
+		switch {
+		case r.Method == http.MethodGet && p == "/networks":
+			_, _ = w.Write([]byte(`[{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}}]`))
+		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
+			w.WriteHeader(http.StatusNotFound)
+		case r.Method == http.MethodPost && p == "/networks/create":
+			w.WriteHeader(http.StatusCreated)
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/connect"):
+			w.WriteHeader(http.StatusOK)
+		case r.Method == http.MethodGet && strings.HasSuffix(p, "/logs"):
+			_, _ = w.Write(dockerLogFrame(2, EgressProxyReadyMark+"\n"))
+		case r.Method == http.MethodPost && p == "/containers/create":
+			name := r.URL.Query().Get("name")
+			if strings.HasPrefix(name, "artex-worker-") {
+				var spec workerCreate
+				if err := json.NewDecoder(r.Body).Decode(&spec); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				mu.Lock()
+				worker, sawWorker = spec, true
+				mu.Unlock()
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"Id": name + "-id"})
+		case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodDelete && strings.HasPrefix(p, "/containers/"):
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusOK)
+		}
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); _ = ln.Close() })
+
+	b := NewDockerBackend(DockerConfig{
+		SocketPath:        sock,
+		WorkspaceRoot:     t.TempDir(),
+		HostWorkspaceRoot: "/host/tasks",
+		PanelTasksRoot:    "/srv/panel-tasks",
+		AuditRoot:         t.TempDir(),
+		HostAuditRoot:     "/host/audit",
+	})
+	if _, err := b.ensureTask(context.Background(), "tpy", nil, nil); err != nil {
+		t.Fatalf("ensureTask failed: %v", err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawWorker {
+		t.Fatal("worker container was never created")
+	}
+	const prefix = "/usr/local/lib/artex-pycache"
+	for _, want := range []string{
+		"PYTHONPYCACHEPREFIX=" + prefix,
+		"PYTHONDONTWRITEBYTECODE=1",
+		"PYTHONNOUSERSITE=1",
+	} {
+		found := false
+		for _, kv := range worker.Env {
+			if kv == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("worker env missing %q: %v", want, worker.Env)
+		}
+	}
+	for _, kv := range worker.Env {
+		if strings.HasPrefix(kv, "PYTHONSAFEPATH=") {
+			t.Fatalf("worker env sets %q; sibling imports from /workspace would break", kv)
+		}
+	}
+	for _, dir := range []string{"/workspace", "/tmp", "/home/exec"} {
+		spec, ok := worker.HostConfig.Tmpfs[prefix+dir]
+		if !ok {
+			t.Fatalf("worker tmpfs missing %q: %v", prefix+dir, worker.HostConfig.Tmpfs)
+		}
+		if !strings.Contains(spec, "noexec") || !strings.Contains(spec, "size=64m") {
+			t.Fatalf("pycache tmpfs %q = %q, want noexec and 64m", prefix+dir, spec)
+		}
+	}
+}
