@@ -59,16 +59,19 @@ func decodeSnapshot(t *testing.T, respHead string, raw []byte) (*evidence.Store,
 }
 
 func TestDecodeEvidenceBodyGzipQuoteFound(t *testing.T) {
-	raw := gzipBody(t, []byte(decodeHTML))
-	if strings.Contains(string(raw), "admin") {
-		t.Fatal("fixture is not compressed")
+	// Repetition makes every Go version emit compressed blocks: Go 1.27 stores
+	// the bare 60-byte page verbatim, which leaves the quote readable in raw.
+	body := decodeHTML + strings.Repeat("\n<p>row</p>", 32)
+	raw := gzipBody(t, []byte(body))
+	if strings.Contains(normalizeEvidenceText(string(raw)), normalizeEvidenceText(decodeQuote)) {
+		t.Fatal("quote is visible without decoding; the fixture proves nothing")
 	}
 	out, truncated, err := decodeEvidenceBody(decodeGzipHead, raw, verificationReadCap)
 	if err != nil || truncated {
 		t.Fatalf("decode: truncated=%v err=%v", truncated, err)
 	}
-	if string(out) != decodeHTML {
-		t.Fatalf("decoded %q, want %q", out, decodeHTML)
+	if string(out) != body {
+		t.Fatalf("decoded %q, want %q", out, body)
 	}
 	if !strings.Contains(normalizeEvidenceText(string(out)), normalizeEvidenceText(decodeQuote)) {
 		t.Fatalf("quote %q not found in decoded body", decodeQuote)
