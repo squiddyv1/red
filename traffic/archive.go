@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -76,6 +75,7 @@ FROM exchanges WHERE host IN (`+strings.Join(placeholders, ",")+`) ORDER BY ts,i
 	defer rows.Close()
 	snapshot := ArchiveSnapshot{Version: archiveVersionV2}
 	blobs := map[string]struct{}{}
+	var legacyPaths []string
 	for rows.Next() {
 		var item ArchiveExchange
 		var legacyPath string
@@ -83,11 +83,32 @@ FROM exchanges WHERE host IN (`+strings.Join(placeholders, ",")+`) ORDER BY ts,i
 			&item.URL, &item.Status, &item.ContentType, &item.ReqLen, &item.RespLen, &legacyPath); err != nil {
 			return 0, err
 		}
-		var reqBlob, respBlob sql.NullString
-		err := t.db.QueryRow(`SELECT req_head,req_body,req_blob,resp_head,resp_body,resp_blob
-FROM exchange_bodies WHERE id=?`, item.ID).Scan(&item.ReqHead, &item.ReqBody, &reqBlob, &item.RespHead, &item.RespBody, &respBlob)
-		if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(legacyPath) != "" {
-			if legacyDir, ok := t.legacyExchangePath(legacyPath); ok {
+		legacyPaths = append(legacyPaths, legacyPath)
+		snapshot.Exchanges = append(snapshot.Exchanges, item)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	_ = rows.Close()
+
+	ids := make([]string, len(snapshot.Exchanges))
+	for i := range snapshot.Exchanges {
+		ids[i] = snapshot.Exchanges[i].ID
+	}
+	// One body query for the whole export, and one for its rewrite provenance:
+	// this used to be a query (plus two more) per exchange.
+	bodies, err := t.loadExchangeBodies(ids)
+	if err != nil {
+		return 0, err
+	}
+	for i := range snapshot.Exchanges {
+		item := &snapshot.Exchanges[i]
+		if b, ok := bodies[item.ID]; ok {
+			item.ReqHead, item.ReqBody = b.reqHead, b.reqBody
+			item.ReqBlob, item.RespBlob = b.reqBlob, b.respBlob
+			item.RespHead, item.RespBody = b.respHead, b.respBody
+		} else if strings.TrimSpace(legacyPaths[i]) != "" {
+			if legacyDir, ok := t.legacyExchangePath(legacyPaths[i]); ok {
 				req, readErr := os.ReadFile(filepath.Join(legacyDir, "request.http"))
 				if readErr != nil && !os.IsNotExist(readErr) {
 					return 0, readErr
@@ -98,29 +119,21 @@ FROM exchange_bodies WHERE id=?`, item.ID).Scan(&item.ReqHead, &item.ReqBody, &r
 				}
 				item.ReqHead, item.RespHead = string(req), string(resp)
 			}
-		} else if err != nil {
-			return 0, err
 		}
-		item.ReqBlob, item.RespBlob = reqBlob.String, respBlob.String
 		for _, hash := range []string{item.ReqBlob, item.RespBlob} {
 			if hash != "" {
 				blobs[hash] = struct{}{}
 			}
 		}
-		snapshot.Exchanges = append(snapshot.Exchanges, item)
 	}
-	if err := rows.Err(); err != nil {
+	provenance, err := t.rewriteInfoBatch(ids)
+	if err != nil {
 		return 0, err
 	}
-	_ = rows.Close()
 	for i := range snapshot.Exchanges {
-		rewritten, ruleIDs, err := t.RewriteInfo(snapshot.Exchanges[i].ID)
-		if err != nil {
-			return 0, err
-		}
-		if rewritten {
+		if p, ok := provenance[snapshot.Exchanges[i].ID]; ok && p.rewritten {
 			snapshot.Exchanges[i].Rewritten = true
-			snapshot.Exchanges[i].RewriteRuleIDs = ruleIDs
+			snapshot.Exchanges[i].RewriteRuleIDs = p.ruleIDs
 		}
 	}
 	if len(blobs) > 0 {
@@ -288,6 +301,109 @@ func normalizeArchiveRuleIDs(ids []int64) []int64 {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// exportQueryChunk bounds one IN (...) lookup. SQLite limits a statement's
+// bound parameters, and an export can ask for thousands of ids.
+const exportQueryChunk = 500
+
+// exchangeBodies is one exchange's stored heads and bodies as read back for
+// export, before spilled blobs and the legacy tree are resolved.
+type exchangeBodies struct {
+	reqHead, respHead string
+	reqBody, respBody []byte
+	reqBlob, respBlob string
+}
+
+// loadExchangeBodies reads the body rows of many exchanges with one query per
+// chunk of ids instead of one query per exchange. An exchange missing from the
+// result has no body row: it was recorded before bodies moved into SQLite.
+func (t *Traffic) loadExchangeBodies(ids []string) (map[string]exchangeBodies, error) {
+	out := make(map[string]exchangeBodies, len(ids))
+	for start := 0; start < len(ids); start += exportQueryChunk {
+		end := start + exportQueryChunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		part := ids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		rows, err := t.db.Query(`SELECT id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob
+FROM exchange_bodies WHERE id IN (`+placeholders+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var b exchangeBodies
+			var reqBlob, respBlob sql.NullString
+			if err := rows.Scan(&id, &b.reqHead, &b.reqBody, &reqBlob, &b.respHead, &b.respBody, &respBlob); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			b.reqBlob, b.respBlob = reqBlob.String, respBlob.String
+			out[id] = b
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// rewriteProvenance is one exchange's applied rewrite rules, deduplicated and in
+// ascending rule-id order — exactly what RewriteInfo reports for one exchange.
+type rewriteProvenance struct {
+	rewritten bool
+	ruleIDs   []int64
+}
+
+// rewriteInfoBatch reads the rewrite provenance of many exchanges with one query
+// per chunk; RewriteInfo per exchange was two queries per exported row.
+func (t *Traffic) rewriteInfoBatch(ids []string) (map[string]rewriteProvenance, error) {
+	out := make(map[string]rewriteProvenance, len(ids))
+	for start := 0; start < len(ids); start += exportQueryChunk {
+		end := start + exportQueryChunk
+		if end > len(ids) {
+			end = len(ids)
+		}
+		part := ids[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(part)), ",")
+		args := make([]any, len(part))
+		for i, id := range part {
+			args[i] = id
+		}
+		rows, err := t.db.Query(`SELECT DISTINCT exchange_id,rule_id FROM exchange_rewrites
+WHERE outcome='applied' AND exchange_id IN (`+placeholders+`) ORDER BY exchange_id,rule_id`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			var ruleID sql.NullInt64
+			if err := rows.Scan(&id, &ruleID); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			p := out[id]
+			p.rewritten = true
+			if ruleID.Valid {
+				p.ruleIDs = append(p.ruleIDs, ruleID.Int64)
+			}
+			out[id] = p
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func uniqueArchiveHosts(hosts []string) []string {

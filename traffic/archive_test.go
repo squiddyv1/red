@@ -2,7 +2,9 @@ package traffic
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -371,5 +373,112 @@ func TestTrafficArchiveUnknownVersionRefused(t *testing.T) {
 		if _, err := tr.ImportArchive(dir); err == nil || !strings.Contains(err.Error(), "unsupported traffic archive version") {
 			t.Fatalf("ImportArchive(version=%d) err = %v", ver, err)
 		}
+	}
+}
+
+// TestExportHostsOrderBodiesAndRewrite pins the archive export's observable
+// output while the per-exchange body lookup becomes one batched query: order
+// (ts, id), inline and spilled bodies, legacy-tree rows and rewrite provenance
+// all have to come back exactly as before.
+func TestExportHostsOrderBodiesAndRewrite(t *testing.T) {
+	tr, dir := openTraffic(t)
+	const host = "archive-order.example"
+	insertEx := func(id string, ts int64, legacyPath string) {
+		t.Helper()
+		if _, err := tr.DB().Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
+VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, ts, host, "GET", "/p", "http://"+host+"/p", 200, "application/json", 0, 0, legacyPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertBody := func(id string, reqBody, respBody []byte, respBlob string) {
+		t.Helper()
+		if _, err := tr.DB().Exec(`INSERT INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
+VALUES(?,?,?,?,?,?,?)`, id, "GET /p HTTP/1.1\nHost: "+host+"\n", reqBody, nil, "HTTP/1.1 200 OK\n", respBody, nullIfEmpty(respBlob)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	insertEx("arch-b", 2, "")
+	insertBody("arch-b", []byte("req-b"), []byte("resp-b"), "")
+	insertEx("arch-a", 2, "")
+	insertBody("arch-a", []byte("req-a"), []byte("resp-a"), "")
+	for seq, row := range []struct {
+		ruleID  int64
+		outcome string
+	}{{7, "applied"}, {3, "applied"}, {9, "skipped"}} {
+		if _, err := tr.DB().Exec(`INSERT INTO exchange_rewrites(exchange_id,seq,phase,rule_id,outcome,reason)
+VALUES(?,?,'request',?,?,'')`, "arch-a", seq, row.ruleID, row.outcome); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bigResp := bytes.Repeat([]byte("Q"), maxInlineBody+16)
+	sum := sha256.Sum256(bigResp)
+	hash := hex.EncodeToString(sum[:])
+	blobFile := filepath.Join(dir, "_blobs", "sha256", hash[:2], hash+".bin")
+	if err := os.MkdirAll(filepath.Dir(blobFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blobFile, bigResp, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	insertEx("arch-spill", 3, "")
+	insertBody("arch-spill", nil, []byte("preview"), hash)
+	insertEx("arch-old", 1, filepath.Join(host, "GET", "arch-old"))
+	legacyDir := filepath.Join(dir, host, "GET", "arch-old")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	legacyReq := "GET /old HTTP/1.1\nHost: " + host + "\n\nlegacy-req"
+	if err := os.WriteFile(filepath.Join(legacyDir, "request.http"), []byte(legacyReq), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "response.http"), []byte("HTTP/1.1 200 OK\n\nlegacy-resp"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out := t.TempDir()
+	if n, err := tr.ExportHosts([]string{host}, out); err != nil || n != 4 {
+		t.Fatalf("ExportHosts = (%d, %v), want (4, nil)", n, err)
+	}
+	raw, err := os.ReadFile(filepath.Join(out, "traffic.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap ArchiveSnapshot
+	if err := json.Unmarshal(raw, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Version != archiveVersionV2 {
+		t.Fatalf("snapshot version = %d, want %d", snap.Version, archiveVersionV2)
+	}
+	ids := make([]string, len(snap.Exchanges))
+	for i, ex := range snap.Exchanges {
+		ids[i] = ex.ID
+	}
+	wantIDs := []string{"arch-old", "arch-a", "arch-b", "arch-spill"}
+	if !slices.Equal(ids, wantIDs) {
+		t.Fatalf("archive order = %v, want %v", ids, wantIDs)
+	}
+	if got := snap.Exchanges[0].ReqHead; got != legacyReq {
+		t.Fatalf("legacy request head = %q, want the whole legacy file %q", got, legacyReq)
+	}
+	if got := snap.Exchanges[1]; string(got.ReqBody) != "req-a" || string(got.RespBody) != "resp-a" {
+		t.Fatalf("inline bodies = %q / %q", got.ReqBody, got.RespBody)
+	}
+	if ex := snap.Exchanges[1]; !ex.Rewritten || !slices.Equal(ex.RewriteRuleIDs, []int64{3, 7}) {
+		t.Fatalf("rewrite provenance = %+v, want rewritten with rules [3 7]", ex)
+	}
+	if ex := snap.Exchanges[2]; ex.Rewritten || len(ex.RewriteRuleIDs) != 0 {
+		t.Fatalf("unrewritten exchange carries provenance: %+v", ex)
+	}
+	if ex := snap.Exchanges[3]; ex.RespBlob != hash || string(ex.RespBody) != "preview" {
+		t.Fatalf("spilled exchange = blob %q body %q, want the inline preview and the blob hash", ex.RespBlob, ex.RespBody)
+	}
+	if !slices.Contains(snap.Blobs, hash) {
+		t.Fatalf("snapshot blobs = %v, want %q", snap.Blobs, hash)
+	}
+	copied, err := os.ReadFile(filepath.Join(out, "blobs", hash+".bin"))
+	if err != nil || !bytes.Equal(copied, bigResp) {
+		t.Fatalf("copied blob = %d bytes, err %v", len(copied), err)
 	}
 }

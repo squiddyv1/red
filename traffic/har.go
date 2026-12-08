@@ -45,6 +45,10 @@ const (
 
 	maxHARImportErrors = 50
 	maxArtexIDLen      = 128
+
+	// harBodyChunk bounds how many exchanges one export body query covers, so a
+	// truncated export never holds a whole document's bodies in memory.
+	harBodyChunk = 100
 )
 
 // ErrInvalidHAR marks a malformed or unsupported HAR document (mapped to HTTP 400).
@@ -322,6 +326,7 @@ func (t *Traffic) importHARPrepared(prep []preparedHAREntry, opts HARImportOptio
 	}
 	return res
 }
+
 func decodeHARDocument(raw []byte) (HAR, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return HAR{}, fmt.Errorf("%w: empty HAR document", ErrInvalidHAR)
@@ -793,83 +798,108 @@ func (t *Traffic) ExportHAR(f PageQuery, opts HARExportOptions) (HAR, HARExportM
 	var encodedJSONBytes int64 = harEnvelopeMargin
 
 	entries := make([]HAREntry, 0, len(matched))
-	for _, r := range matched {
-		reqHead, reqBytes, respHead, respBytes, err := t.loadFullExchange(r.id, r.legacyPath)
+	// Bodies are read a chunk at a time: one query per chunk instead of one per
+	// entry, while a truncated export never holds more than one chunk of bodies
+	// it does not emit. Spilled blobs are still read as the walk reaches them.
+	for start := 0; start < len(matched); start += harBodyChunk {
+		end := start + harBodyChunk
+		if end > len(matched) {
+			end = len(matched)
+		}
+		part := matched[start:end]
+		ids := make([]string, len(part))
+		for i, r := range part {
+			ids[i] = r.id
+		}
+		bodies, err := t.loadExchangeBodies(ids)
 		if err != nil {
 			return HAR{}, HARExportMeta{}, err
 		}
-		entryRawBytes := int64(len(reqHead) + len(reqBytes) + len(respHead) + len(respBytes))
-		if meta.TotalBytes+entryRawBytes > opts.MaxTotalBytes {
-			meta.Truncated = true
-			meta.TruncatedReason = "max_bytes"
-			break
-		}
-
-		reqProto, reqHeaders := parseStoredRequestHead(reqHead)
-		respProto, respStatusText, respHeaders := parseStoredResponseHead(respHead)
-
-		harReq := HARRequest{
-			Method:      r.method,
-			URL:         redactURLUserinfo(r.rawURL),
-			HTTPVersion: reqProto,
-			Cookies:     []HARCookie{},
-			Headers:     reqHeaders,
-			QueryString: []HARParam{},
-			HeadersSize: -1,
-			BodySize:    len(reqBytes),
-		}
-		if len(reqBytes) > 0 {
-			text, enc := encodeHARBody(reqBytes)
-			harReq.PostData = &HARPostData{
-				MimeType: findHeaderValue(reqHeaders, "Content-Type"),
-				Text:     text,
-				Encoding: enc,
+		stop := false
+		for _, r := range part {
+			body, hasBody := bodies[r.id]
+			reqHead, reqBytes, respHead, respBytes, err := t.resolveFullExchange(r.legacyPath, body, hasBody)
+			if err != nil {
+				return HAR{}, HARExportMeta{}, err
 			}
-		}
+			entryRawBytes := int64(len(reqHead) + len(reqBytes) + len(respHead) + len(respBytes))
+			if meta.TotalBytes+entryRawBytes > opts.MaxTotalBytes {
+				meta.Truncated = true
+				meta.TruncatedReason = "max_bytes"
+				stop = true
+				break
+			}
 
-		harContent := HARContent{
-			Size:     len(respBytes),
-			MimeType: r.contentType,
-		}
-		if len(respBytes) > 0 {
-			harContent.Text, harContent.Encoding = encodeHARBody(respBytes)
-		}
+			reqProto, reqHeaders := parseStoredRequestHead(reqHead)
+			respProto, respStatusText, respHeaders := parseStoredResponseHead(respHead)
 
-		harResp := HARResponse{
-			Status:      r.status,
-			StatusText:  respStatusText,
-			HTTPVersion: respProto,
-			Cookies:     []HARCookie{},
-			Headers:     respHeaders,
-			Content:     harContent,
-			RedirectURL: "",
-			HeadersSize: -1,
-			BodySize:    len(respBytes),
-		}
+			harReq := HARRequest{
+				Method:      r.method,
+				URL:         redactURLUserinfo(r.rawURL),
+				HTTPVersion: reqProto,
+				Cookies:     []HARCookie{},
+				Headers:     reqHeaders,
+				QueryString: []HARParam{},
+				HeadersSize: -1,
+				BodySize:    len(reqBytes),
+			}
+			if len(reqBytes) > 0 {
+				text, enc := encodeHARBody(reqBytes)
+				harReq.PostData = &HARPostData{
+					MimeType: findHeaderValue(reqHeaders, "Content-Type"),
+					Text:     text,
+					Encoding: enc,
+				}
+			}
 
-		entry := HAREntry{
-			StartedDateTime: time.Unix(r.ts, 0).UTC().Format(time.RFC3339),
-			Time:            0,
-			Request:         harReq,
-			Response:        harResp,
-			Cache:           HARCache{},
-			Timings:         HARTimings{Send: -1, Wait: -1, Receive: -1},
-			ArtexExchangeID: r.id,
-		}
+			harContent := HARContent{
+				Size:     len(respBytes),
+				MimeType: r.contentType,
+			}
+			if len(respBytes) > 0 {
+				harContent.Text, harContent.Encoding = encodeHARBody(respBytes)
+			}
 
-		entryJSON, err := json.Marshal(entry)
-		if err != nil {
-			return HAR{}, HARExportMeta{}, err
+			harResp := HARResponse{
+				Status:      r.status,
+				StatusText:  respStatusText,
+				HTTPVersion: respProto,
+				Cookies:     []HARCookie{},
+				Headers:     respHeaders,
+				Content:     harContent,
+				RedirectURL: "",
+				HeadersSize: -1,
+				BodySize:    len(respBytes),
+			}
+
+			entry := HAREntry{
+				StartedDateTime: time.Unix(r.ts, 0).UTC().Format(time.RFC3339),
+				Time:            0,
+				Request:         harReq,
+				Response:        harResp,
+				Cache:           HARCache{},
+				Timings:         HARTimings{Send: -1, Wait: -1, Receive: -1},
+				ArtexExchangeID: r.id,
+			}
+
+			entryJSON, err := json.Marshal(entry)
+			if err != nil {
+				return HAR{}, HARExportMeta{}, err
+			}
+			// +1 for the separating comma inside the JSON array.
+			if encodedJSONBytes+int64(len(entryJSON))+1 > opts.MaxJSONBytes {
+				meta.Truncated = true
+				meta.TruncatedReason = "max_bytes"
+				stop = true
+				break
+			}
+			encodedJSONBytes += int64(len(entryJSON)) + 1
+			meta.TotalBytes += entryRawBytes
+			entries = append(entries, entry)
 		}
-		// +1 for the separating comma inside the JSON array.
-		if encodedJSONBytes+int64(len(entryJSON))+1 > opts.MaxJSONBytes {
-			meta.Truncated = true
-			meta.TruncatedReason = "max_bytes"
+		if stop {
 			break
 		}
-		encodedJSONBytes += int64(len(entryJSON)) + 1
-		meta.TotalBytes += entryRawBytes
-		entries = append(entries, entry)
 	}
 
 	if !meta.Truncated && hitEntryCap {
@@ -897,11 +927,25 @@ func (t *Traffic) ExportHAR(f PageQuery, opts HARExportOptions) (HAR, HARExportM
 // inline columns or the blob store, falling back to the legacy on-disk tree for
 // rows recorded before bodies moved into SQLite. It is the full-body counterpart
 // of Get, which shows a spilled body as its inline preview plus a blob pointer.
+// Exports read their body rows in one batch instead (loadExchangeBodies).
 func (t *Traffic) loadFullExchange(id, legacyPath string) (reqHead string, reqBody []byte, respHead string, respBody []byte, err error) {
-	var reqBlob, respBlob sql.NullString
-	err = t.db.QueryRow(`SELECT req_head,req_body,req_blob,resp_head,resp_body,resp_blob
-FROM exchange_bodies WHERE id=?`, id).Scan(&reqHead, &reqBody, &reqBlob, &respHead, &respBody, &respBlob)
-	if errors.Is(err, sql.ErrNoRows) && strings.TrimSpace(legacyPath) != "" {
+	bodies, err := t.loadExchangeBodies([]string{id})
+	if err != nil {
+		return "", nil, "", nil, err
+	}
+	body, ok := bodies[id]
+	return t.resolveFullExchange(legacyPath, body, ok)
+}
+
+// resolveFullExchange turns one exchange's stored body row into complete heads
+// and bodies: spilled payloads are read from the blob store, and a row that has
+// no body row falls back to the legacy tree. hasBody distinguishes "no body row"
+// from a row with empty columns.
+func (t *Traffic) resolveFullExchange(legacyPath string, body exchangeBodies, hasBody bool) (reqHead string, reqBody []byte, respHead string, respBody []byte, err error) {
+	if !hasBody {
+		if strings.TrimSpace(legacyPath) == "" {
+			return "", nil, "", nil, sql.ErrNoRows
+		}
 		dir, ok := t.legacyExchangePath(legacyPath)
 		if !ok {
 			return "", nil, "", nil, nil
@@ -918,11 +962,10 @@ FROM exchange_bodies WHERE id=?`, id).Scan(&reqHead, &reqBody, &reqBlob, &respHe
 		respHead, respBody = splitLegacyHTTP(pb)
 		return reqHead, reqBody, respHead, respBody, nil
 	}
-	if err != nil {
-		return "", nil, "", nil, err
-	}
-	if reqBlob.Valid && reqBlob.String != "" {
-		p, err := t.blobPath(reqBlob.String)
+	reqHead, respHead = body.reqHead, body.respHead
+	reqBody, respBody = body.reqBody, body.respBody
+	if body.reqBlob != "" {
+		p, err := t.blobPath(body.reqBlob)
 		if err != nil {
 			return "", nil, "", nil, err
 		}
@@ -931,8 +974,8 @@ FROM exchange_bodies WHERE id=?`, id).Scan(&reqHead, &reqBody, &reqBlob, &respHe
 			return "", nil, "", nil, err
 		}
 	}
-	if respBlob.Valid && respBlob.String != "" {
-		p, err := t.blobPath(respBlob.String)
+	if body.respBlob != "" {
+		p, err := t.blobPath(body.respBlob)
 		if err != nil {
 			return "", nil, "", nil, err
 		}
