@@ -138,7 +138,7 @@ func (s *Server) applyTaskControlWithCause(t *Task, action string, pauseCause er
 		// compensated and does not lose an otherwise valid conversation turn.
 		s.cancelTaskChat(t.ID, agent.AbortChatPausedWithTask)
 		out.Paused, out.Status = true, "paused"
-		go s.reconcileConcurrency()
+		s.goRun(s.reconcileConcurrency)
 	case "resume":
 		// Admission lifts the pause through Engine.Resume, or keeps it as the
 		// queue barrier until the task is dequeued. Then the operator's resume

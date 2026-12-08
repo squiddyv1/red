@@ -124,7 +124,7 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 		// a page reload / proxy timeout cancelled it mid-run ("context canceled"). The
 		// steps + final answer stream back live via SSE (worker="mainagent"), so the
 		// handler returns immediately and the browser never needs to hold the request.
-		go func() {
+		started := s.goRun(func() {
 			defer func() {
 				s.finishTaskChat(t.ID, cancel)
 			}()
@@ -154,7 +154,12 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			if err != nil && ctx.Err() == nil {
 				s.engine.emitActivity(t, db.Activity{Worker: "mainagent", Kind: "text", IsError: true, Summary: "(main agent error: " + err.Error() + ")", MainSeg: segPtr})
 			}
-		}()
+		})
+		if !started {
+			s.finishTaskChat(t.ID, cancel)
+			writeErr(w, 503, "server is shutting down")
+			return
+		}
 		writeJSON(w, 202, map[string]any{"status": "accepted", "mode": "llm"})
 		return
 	}

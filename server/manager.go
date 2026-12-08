@@ -301,6 +301,41 @@ type Manager struct {
 	// capture is on it becomes the MITM's upstream; when capture is off it is
 	// injected into agent bash env / WebFetch directly. See ProxyAddr.
 	globalProxy string
+
+	// servers are the Server instances built on this manager. Close stops and
+	// drains them before it closes the pool and the data directory, so no agent
+	// run can write a transcript (or a row) after shutdown returned.
+	serversMu sync.Mutex
+	servers   map[*Server]struct{}
+}
+
+// attachServer registers s so Manager.Close shuts it down first. Called by New.
+func (m *Manager) attachServer(s *Server) {
+	if m == nil || s == nil {
+		return
+	}
+	m.serversMu.Lock()
+	if m.servers == nil {
+		m.servers = map[*Server]struct{}{}
+	}
+	m.servers[s] = struct{}{}
+	m.serversMu.Unlock()
+}
+
+// shutdownServers stops every server built on this manager and waits for its
+// background work. The registry is cleared first so a server shutting down (or a
+// second Close) never re-enters.
+func (m *Manager) shutdownServers() {
+	m.serversMu.Lock()
+	servers := make([]*Server, 0, len(m.servers))
+	for s := range m.servers {
+		servers = append(servers, s)
+	}
+	m.servers = nil
+	m.serversMu.Unlock()
+	for _, s := range servers {
+		s.Shutdown()
+	}
 }
 
 // Settings keys the UI toggles at runtime.
@@ -949,6 +984,9 @@ func (m *Manager) SetGlobalProxy(raw string) error {
 }
 
 func (m *Manager) Close() error {
+	// Stop every server built on this manager first: its agent runs write
+	// transcripts under m.dir and rows into m.pg, and must not outlive the close.
+	m.shutdownServers()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.traffic != nil {
