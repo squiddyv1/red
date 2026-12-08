@@ -1,11 +1,14 @@
 package intercept
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -136,5 +139,215 @@ func TestApprovedNamesStillResolveAndCompare(t *testing.T) {
 	g.expire()
 	if req := g.requests("void exemption", g.fetch("https://pypi.org/simple/")); !req.ExemptVoid || !slices.Equal(req.ResolvedIPs, []string{"10.0.0.9"}) {
 		t.Fatalf("request = %+v, want a void exemption with the address", req)
+	}
+}
+
+// Approving a request raised by name resolves the name then, pins what it
+// answers, and the waiting call passes. A later answer outside the pin is
+// asked again at the next check and refused at the dial. A name that does not
+// resolve on approval is refused, and the request stays open.
+func TestApprovingNameRequestPinsResolvedAddresses(t *testing.T) {
+	d := targetTestDB(t)
+	ic := New(d)
+	res := newFakeResolver()
+	ic.SetResolver(res)
+	rec := newDialRecorder()
+	ic.SetBaseDialer(rec.dial)
+	scope := taskScope(t, d, ic, time.Minute)
+	ctx := WithTargetScope(context.Background(), scope)
+	res.set("fresh.example.com", "203.0.113.7")
+	input := []byte(`{"url":"https://fresh.example.com/"}`)
+
+	reqs, out := ic.CheckTargets(ctx, scope, "WebFetch", input)
+	if out.Code != "" || len(reqs) != 1 || len(reqs[0].ResolvedIPs) != 0 || res.total() != 0 {
+		t.Fatalf("check: %+v %+v after %d lookups, want one request by name and no lookup", reqs, out, res.total())
+	}
+	waiting := make(chan TargetResult, 1)
+	go func() { waiting <- ic.RequestTargets(ctx, scope, "WebFetch", input, reqs, nil) }()
+	id := oneOpenRow(t, d, scope)
+	shown, err := d.GetInterceptDetail(id)
+	if err != nil || shown == nil || len(shown.Audit.Targets) != 1 || len(shown.Audit.Targets[0].ResolvedIPs) != 0 ||
+		!strings.Contains(shown.Reason, "has not resolved it") {
+		t.Fatalf("displayed request = %+v, %v; want the name only", shown, err)
+	}
+	if res.total() != 0 {
+		t.Fatalf("%d lookups before the approval, want none", res.total())
+	}
+	if err := ic.Decide(id, true, "ARTEX", "198.51.100.9"); err != nil {
+		t.Fatal(err)
+	}
+	if got := result(t, waiting); got.Code != "" {
+		t.Fatalf("waiting call: %+v", got)
+	}
+	got := pins(t, d, scope)
+	if len(got) != 1 || !slices.Equal(got[0].PinnedIPs, []string{"203.0.113.7"}) || got[0].Resolver != "fake" {
+		t.Fatalf("pins = %+v, want the address resolved on approval", got)
+	}
+	if res.lookups("fresh.example.com") != 1 {
+		t.Fatalf("%d lookups, want one on approval", res.lookups("fresh.example.com"))
+	}
+	decided, _ := d.GetInterceptDetail(id)
+	if decided == nil || !slices.Equal(decided.Audit.Targets[0].ResolvedIPs, []string{"203.0.113.7"}) || decided.Audit.Targets[0].Outcome != "pinned" {
+		t.Fatalf("decided row = %+v", decided)
+	}
+	if reqs, out := ic.CheckTargets(ctx, scope, "WebFetch", input); out.Code != "" || len(reqs) != 0 {
+		t.Fatalf("after the approval: %+v %+v, want the call to pass", reqs, out)
+	}
+
+	// Rebinding: the name now answers a private address. The dial resolves
+	// afresh, finds it outside the pin, and connects nowhere.
+	res.set("fresh.example.com", "10.0.0.5")
+	_, err = PinnedDialer("WebFetch", true)(ctx, "tcp", "fresh.example.com:443")
+	var blocked *dialError
+	if !errors.As(err, &blocked) || blocked.code != TargetApprovalPending {
+		t.Fatalf("rebound dial: %v, want %s", err, TargetApprovalPending)
+	}
+	if calls := rec.calls(); len(calls) != 0 {
+		t.Fatalf("dialled %v, want nothing", calls)
+	}
+
+	// A name that does not resolve on approval: refused, the row stays open.
+	res.errs["gone.example.com"] = errors.New("no such host")
+	gone := []byte(`{"url":"https://gone.example.com/"}`)
+	reqs, out = ic.CheckTargets(ctx, scope, "WebFetch", gone)
+	if out.Code != "" || len(reqs) != 1 {
+		t.Fatalf("check: %+v %+v, want one request by name", reqs, out)
+	}
+	noWait := scope
+	noWait.WaitBound = 0
+	r := ic.RequestTargets(ctx, noWait, "WebFetch", gone, reqs, nil)
+	if r.Code != TargetApprovalPending || r.PendingID == 0 {
+		t.Fatalf("request: %+v", r)
+	}
+	pendingID := r.PendingID
+	if err := ic.Decide(pendingID, true, "ARTEX", "198.51.100.9"); !errors.Is(err, db.ErrTargetPinEmpty) {
+		t.Fatalf("approving an unresolvable name: %v, want %v", err, db.ErrTargetPinEmpty)
+	}
+	if row, err := d.GetInterceptPending(pendingID); err != nil || row == nil || row.Status != "pending" {
+		t.Fatalf("row after the refused approval = %+v, %v; want it still pending", row, err)
+	}
+}
+
+// A name approved by name meets the asset block rules on the addresses it
+// resolves to on approval, before anything is pinned. One blocked address (here
+// inside a blocked range, next to a clean one) refuses the whole approval: no
+// pin, the request closed as denied by the system, the waiting call refused,
+// and no dial reaches the address. A clean name pins and dials as before, and
+// a pinned name that later answers a blocked address is refused at the check
+// and at the dial.
+func TestApprovedNameResolvingToBlockedAddressIsNotPinned(t *testing.T) {
+	d := targetTestDB(t)
+	ic := New(d)
+	res := newFakeResolver()
+	ic.SetResolver(res)
+	rec := newDialRecorder()
+	ic.SetBaseDialer(rec.dial)
+	clock := time.Now()
+	ic.resolve.now = func() time.Time { return clock }
+	scope := taskScope(t, d, ic, time.Minute)
+	ref := scope.dbRef(t)
+	if _, err := d.Assets().CreateTaskInterceptRule(ref.TaskID, "block", "cidr", "10.0.0.0/8", "target gate test", true); err != nil {
+		t.Fatal(err)
+	}
+	ctx := WithTargetScope(context.Background(), scope)
+	srv, hits, port := pinnedServer(t, "reached")
+	for _, ip := range []string{"10.0.0.5", "203.0.113.7", "203.0.113.8"} {
+		rec.route(ip+":"+port, srv.Listener.Addr().String())
+	}
+	rec.route("blocked.example.com:"+port, srv.Listener.Addr().String())
+
+	approve := func(host string) (TargetResult, error) {
+		t.Helper()
+		input := fetchInput("http://" + host + ":" + port + "/")
+		reqs, out := ic.CheckTargets(ctx, scope, "WebFetch", input)
+		if out.Code != "" || len(reqs) != 1 || len(reqs[0].ResolvedIPs) != 0 {
+			t.Fatalf("%s: check %+v %+v, want one request by name", host, reqs, out)
+		}
+		waiting := make(chan TargetResult, 1)
+		go func() { waiting <- ic.RequestTargets(ctx, scope, "WebFetch", input, reqs, nil) }()
+		var id int64
+		eventually(t, "the request of "+host, func() bool {
+			for _, open := range openRows(t, d, scope) {
+				if row, _ := d.GetInterceptDetail(open); row != nil && row.Audit.Targets[0].Host == host {
+					id = open
+					return true
+				}
+			}
+			return false
+		})
+		err := ic.Decide(id, true, "ARTEX", "192.0.2.1")
+		return result(t, waiting), err
+	}
+	pinsOf := func(host string) []*db.TargetPin {
+		t.Helper()
+		var out []*db.TargetPin
+		for _, p := range pins(t, d, scope) {
+			if p.Host == host {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+
+	// A name that answers a clean and a blocked address.
+	res.set("blocked.example.com", "203.0.113.7", "10.0.0.5")
+	waited, err := approve("blocked.example.com")
+	if !errors.Is(err, ErrTargetAddressBlocked) || !errors.Is(err, ErrAlreadyDecided) {
+		t.Fatalf("approving a name that answers a blocked address: %v, want %v", err, ErrTargetAddressBlocked)
+	}
+	if p := pinsOf("blocked.example.com"); len(p) != 0 {
+		t.Fatalf("pins = %+v, want none", p)
+	}
+	if waited.Code != TargetDenied {
+		t.Fatalf("waiting call: %+v, want %s", waited, TargetDenied)
+	}
+	for _, open := range openRows(t, d, scope) {
+		if row, _ := d.GetInterceptDetail(open); row != nil && row.Audit.Targets[0].Host == "blocked.example.com" {
+			t.Fatalf("request %d is still open", open)
+		}
+	}
+	// No other path reaches it: the next check asks by name again, and the
+	// dial, with no pin, opens a request and connects nowhere.
+	if reqs, out := ic.CheckTargets(ctx, scope, "WebFetch", fetchInput("http://blocked.example.com:"+port+"/")); out.Code != "" || len(reqs) != 1 || len(reqs[0].ResolvedIPs) != 0 {
+		t.Fatalf("after the refusal: %+v %+v, want a request by name", reqs, out)
+	}
+	if _, err := PinnedDialer("WebFetch", true)(ctx, "tcp", "blocked.example.com:"+port); err == nil {
+		t.Fatal("the dial of the refused name was opened")
+	}
+	if got := rec.calls(); len(got) != 0 || hits.Load() != 0 {
+		t.Fatalf("dialled %v, %d hits; want nothing", got, hits.Load())
+	}
+
+	// Control: a clean name pins what it answered and dials only that.
+	res.set("clean.example.com", "203.0.113.8")
+	if waited, err := approve("clean.example.com"); err != nil || waited.Code != "" {
+		t.Fatalf("clean name: %+v, %v", waited, err)
+	}
+	if p := pinsOf("clean.example.com"); len(p) != 1 || !slices.Equal(p[0].PinnedIPs, []string{"203.0.113.8"}) {
+		t.Fatalf("clean pins = %+v", p)
+	}
+	conn, err := PinnedDialer("WebFetch", true)(ctx, "tcp", "clean.example.com:"+port)
+	if err != nil {
+		t.Fatalf("clean dial: %v", err)
+	}
+	conn.Close()
+	if got := rec.calls(); !slices.Equal(got, []string{"203.0.113.8:" + port}) {
+		t.Fatalf("dialled %v, want the pinned address", got)
+	}
+
+	// The clean name later answers a blocked address: the check, once the
+	// cached answer runs out, and the dial, with a fresh lookup, both refuse.
+	res.set("clean.example.com", "10.0.0.5")
+	clock = clock.Add(resolveCacheTTL + time.Second)
+	if _, out := ic.CheckTargets(ctx, scope, "WebFetch", fetchInput("http://clean.example.com:"+port+"/")); out.Code != TargetRuleBlocked {
+		t.Fatalf("check after the rebind: %+v, want %s", out, TargetRuleBlocked)
+	}
+	_, err = PinnedDialer("WebFetch", true)(ctx, "tcp", "clean.example.com:"+port)
+	var dialed *dialError
+	if !errors.As(err, &dialed) || dialed.code != TargetRuleBlocked {
+		t.Fatalf("dial after the rebind: %v, want %s", err, TargetRuleBlocked)
+	}
+	if got := rec.calls(); len(got) != 1 || hits.Load() != 0 {
+		t.Fatalf("dialled %v, %d requests; want only the clean dial", got, hits.Load())
 	}
 }
