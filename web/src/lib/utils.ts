@@ -5,6 +5,37 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+// A card that stays mounted while its task changes cannot trust an async response
+// that arrives later: a late read for the previous task would paint that task's
+// rules into the new card, and a late write could clear its half-typed form.
+// createTaskRequestGuard names the task the card shows now (begin() fails to stay
+// current once it moved) and drops a response a newer request has replaced.
+export interface TaskRequestTicket {
+  task: string;
+  request: number;
+}
+
+export function createTaskRequestGuard(initialTask: string) {
+  let task = initialTask;
+  let request = 0;
+  return {
+    show(next: string) {
+      task = next;
+    },
+    begin(): TaskRequestTicket {
+      return { task, request: ++request };
+    },
+    // current: the ticket belongs to the task shown now and no newer request exists.
+    current(ticket: TaskRequestTicket): boolean {
+      return ticket.task === task && ticket.request === request;
+    },
+    // sameTask: the ticket belongs to the task shown now, whatever newer requests exist.
+    sameTask(ticket: TaskRequestTicket): boolean {
+      return ticket.task === task;
+    },
+  };
+}
+
 // Helper for onInteractOutside close decisions in sheets/dialogs (Sheet/Dialog).
 //
 // Background: Radix popovers inside a sheet (Select dropdowns, DropdownMenu, Popover, etc.)

@@ -40,6 +40,7 @@ import type {
   TaskNode,
   TaskScopeRow,
 } from "@/lib/types";
+import { createTaskRequestGuard } from "@/lib/utils";
 
 // Compact token count formatting (12345 → 12.3k, 2000000 → 2M).
 function fmtTokens(n: number): string {
@@ -1191,9 +1192,18 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
   const [editPattern, setEditPattern] = React.useState("");
   const [editNote, setEditNote] = React.useState("");
 
+  // Switching between two task details keeps this card mounted, so a response can
+  // arrive after the operator moved to another task. The guard names the task shown
+  // now, and drops a response that a newer request for that task has replaced.
+  const requestGuard = React.useRef(createTaskRequestGuard(taskId));
+  requestGuard.current.show(taskId);
+
   const load = React.useCallback(async () => {
+    const ticket = requestGuard.current.begin();
     try {
-      setRules(await api.taskInterceptRules(taskId));
+      const list = await api.taskInterceptRules(taskId);
+      if (!requestGuard.current.current(ticket)) return;
+      setRules(list);
     } catch {
       // Ignore transient errors
     }
@@ -1205,6 +1215,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
 
   async function add() {
     if (!newPattern.trim()) return;
+    const ticket = requestGuard.current.begin();
     setBusy(true);
     setErr("");
     try {
@@ -1215,13 +1226,15 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
         note: newNote.trim(),
         enabled: true,
       });
+      if (!requestGuard.current.sameTask(ticket)) return;
       setNewPattern("");
       setNewNote("");
       await load();
     } catch (e) {
+      if (!requestGuard.current.sameTask(ticket)) return;
       setErr((e as Error).message);
     } finally {
-      setBusy(false);
+      if (requestGuard.current.sameTask(ticket)) setBusy(false);
     }
   }
 
@@ -1236,6 +1249,7 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
 
   async function saveEdit(r: AssetInterceptRule) {
     if (!editPattern.trim()) return;
+    const ticket = requestGuard.current.begin();
     setBusy(true);
     setErr("");
     try {
@@ -1246,12 +1260,14 @@ function TaskInterceptRulesCard({ taskId }: { taskId: string }) {
         note: editNote.trim(),
         enabled: r.enabled,
       });
+      if (!requestGuard.current.sameTask(ticket)) return;
       setEditId(null);
       await load();
     } catch (e) {
+      if (!requestGuard.current.sameTask(ticket)) return;
       setErr((e as Error).message);
     } finally {
-      setBusy(false);
+      if (requestGuard.current.sameTask(ticket)) setBusy(false);
     }
   }
 
