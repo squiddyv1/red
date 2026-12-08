@@ -9,9 +9,9 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// A finding the operator triaged as false positive, duplicate or ignored is not
-// a vulnerability of the task: the report neither counts nor lists it, whether
-// the label is read from the node payload or only from the standalone row.
+// A finding triaged as false positive, duplicate or ignored is not a
+// vulnerability of the task: the report neither counts nor lists it, whether the
+// label is read from the node payload or only from the standalone row.
 func TestReportExcludesTriagedAwayFindings(t *testing.T) {
 	triaged := func(id int64, name, status string) *db.Node {
 		n := reportNode(id, "high", name)
@@ -48,7 +48,6 @@ func TestReportExcludesTriagedAwayFindings(t *testing.T) {
 	}
 }
 
-// pocNode builds a finding node whose evidence PoC is the given text.
 func pocNode(id int64, poc string) *db.Node {
 	payload, err := json.Marshal(map[string]any{
 		"vulnclass": "cwe-79",
@@ -63,9 +62,9 @@ func pocNode(id int64, poc string) *db.Node {
 	return &db.Node{ID: id, Kind: db.KindFinding, Payload: payload}
 }
 
-// Evidence is agent- and target-controlled. A PoC that contains its own ``` line
-// must be wrapped in a longer fence, or the fence closes early and the rest of
-// the PoC renders as live Markdown (a forged section, a phishing link).
+// Evidence is agent- and target-controlled: a PoC holding its own ``` line must
+// get a longer fence, or the fence closes early and the rest renders as live
+// Markdown (a forged section, a phishing link).
 func TestFencedBlockOutgrowsInnerFences(t *testing.T) {
 	cases := []struct {
 		name string
@@ -110,8 +109,8 @@ func TestReportPoCFenceGolden(t *testing.T) {
 }
 
 // Severity is free text from the model. A label outside critical/high/medium/low
-// ("info", "informational", a legacy capitalised "High") must not sort ahead of
-// critical, as a missing map hit would; everything unknown goes after low.
+// ("info", a legacy capitalised "High") must not sort ahead of critical;
+// everything unknown goes after low.
 func TestSortFindingsUnknownSeverityLast(t *testing.T) {
 	md := Markdown(Input{Title: "t", Findings: []*db.Node{
 		reportNode(1, "info", "banner-disclosure"),

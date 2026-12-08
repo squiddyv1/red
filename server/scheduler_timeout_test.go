@@ -56,9 +56,9 @@ func TestSchedulerTaskTimeoutsFireOutOfIDOrder(t *testing.T) {
 	}
 }
 
-// A timed-out task can be revived (rerun, follow-up) and time out again. The
-// second timeout is a new event and must fire on_task_timeout again; a scan
-// while the task is still timed out must not.
+// A timed-out task can be revived (rerun, follow-up) and time out again: the
+// second timeout is a new event and must fire on_task_timeout again, while a scan
+// during the same timeout must not.
 func TestOnTaskTimeoutFiresAgainAfterRevive(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {

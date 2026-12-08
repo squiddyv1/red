@@ -106,21 +106,15 @@ func CollectKindPages(fetch func(before int64) ([]*Node, bool, error)) ([]*Node,
 			return nil, err
 		}
 		all = append(all, page...)
-		if !hasMore || len(page) == 0 {
+		if !hasMore {
 			return all, nil
 		}
-		nextBefore := page[len(page)-1].ID
-		if nextBefore <= 0 || (before > 0 && nextBefore >= before) {
-			return all, nil
-		}
-		before = nextBefore
+		before = page[len(page)-1].ID
 	}
 }
 
-// ListAllByKind returns every node of a kind (newest-first) by paging through
-// ListByKindPage instead of stopping at a single fixed limit, so a consumer
-// that needs the whole set (the task report) never silently loses the oldest
-// records.
+// ListAllByKind returns every node of a kind, newest-first, by paging through
+// ListByKindPage.
 func (s *ExplorationStore) ListAllByKind(kind string, pageSize int) ([]*Node, error) {
 	return CollectKindPages(func(before int64) ([]*Node, bool, error) {
 		return s.ListByKindPage(kind, before, pageSize)

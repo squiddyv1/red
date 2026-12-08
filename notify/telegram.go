@@ -164,17 +164,13 @@ func telegramHTML(m Message) (string, int) {
 const telegramReservedRunes = 160
 
 // telegramBatchLine renders one entry of a digest (unescaped; the caller escapes
-// it uniformly). It is flattened to one line, so a newline in an untrusted title
-// or asset cannot forge another digest entry.
+// it uniformly), flattened to one line so a newline in an untrusted title or
+// asset cannot forge another digest entry.
 func telegramBatchLine(it Item, idx int) string {
-	return OneLine(telegramBatchLineRaw(it, idx), 0)
-}
-
-func telegramBatchLineRaw(it Item, idx int) string {
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {
-		return fmt.Sprintf("%d. %s · %s — %s", idx, SeverityLabel(it.Severity), it.Title(), a)
+		return OneLine(fmt.Sprintf("%d. %s · %s — %s", idx, SeverityLabel(it.Severity), it.Title(), a), 0)
 	}
-	return fmt.Sprintf("%d. %s · %s", idx, SeverityLabel(it.Severity), it.Title())
+	return OneLine(fmt.Sprintf("%d. %s · %s", idx, SeverityLabel(it.Severity), it.Title()), 0)
 }
 
 // telegramBatchTitle renders the title line of a digest message. The count is

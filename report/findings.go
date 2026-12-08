@@ -227,10 +227,9 @@ func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 	return out.String()
 }
 
-// fencedBlock wraps s in a Markdown code fence that is longer than any run of
-// backticks inside s, so evidence that itself contains a ``` line (a captured
-// response body, a README, a prompt) cannot close the block early and turn the
-// rest of the text into live Markdown. The result ends with a newline.
+// fencedBlock wraps s in a code fence longer than any run of backticks inside
+// it, so evidence cannot close the block early and turn the rest into live
+// Markdown.
 func fencedBlock(s string) string {
 	longest, run := 0, 0
 	for _, r := range s {

@@ -68,10 +68,8 @@ func parseFinding(n *db.Node) findingView {
 
 var sevRank = map[string]int{"critical": 0, "high": 1, "medium": 2, "low": 3}
 
-// severityRank orders a severity for the report and the exports: critical
-// first, then high, medium and low. Anything else (empty, "info", a legacy
-// capitalised label or other free text the model wrote) goes after low, as the
-// findings list orders it in SQL — a missing map hit must never read as critical.
+// severityRank orders severities for the report and the exports. Unknown labels
+// (empty, free text the model wrote) sort after low, never as critical.
 func severityRank(s string) int {
 	if r, ok := sevRank[strings.ToLower(strings.TrimSpace(s))]; ok {
 		return r
@@ -80,8 +78,8 @@ func severityRank(s string) int {
 }
 
 // findingTriagedAway reports whether a triage label means the finding is not a
-// vulnerability of the task: false positive, duplicate or ignored. It is the
-// same set the task outcome card leaves out of its confirmed count.
+// vulnerability of the task: false positive, duplicate or ignored, the same set
+// the outcome card's confirmed count drops.
 func findingTriagedAway(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case db.FindingFalsePositive, db.FindingDuplicate, db.FindingIgnored:
@@ -99,10 +97,6 @@ func Markdown(in Input) string {
 
 	// summary
 	fmt.Fprintf(&b, "## Summary\n\n")
-	// A finding triaged as false positive, duplicate or ignored is not a
-	// vulnerability of this task (the same rule as the task outcome card's
-	// confirmed count and goal proof), so the deliverable neither counts nor
-	// lists it.
 	fs := make([]findingView, 0, len(in.Findings))
 	excluded := 0
 	for _, n := range in.Findings {

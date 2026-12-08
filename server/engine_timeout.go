@@ -80,8 +80,8 @@ func (e *Engine) taskDeadline(t *Task) int64 {
 	return 0
 }
 
-// refreshTaskDeadline re-seeds the cached deadline from the live handle after an
-// admission moved deadline_at (the paused interval credited back on resume).
+// refreshTaskDeadline re-seeds the cached deadline from the live handle after a
+// resume credits the paused interval onto deadline_at.
 func (e *Engine) refreshTaskDeadline(t *Task) {
 	if dl := t.lifecycleSnapshot().DeadlineAt; dl > 0 {
 		e.deadline.Store(t.ID, dl)
@@ -174,9 +174,8 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 }
 
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
-// sequence. The budget counts running time only: it never settles while the task
-// is user-paused, and resuming credits the paused interval back onto deadline_at,
-// so the deadline is re-read once the pause ends.
+// sequence. The budget counts running time only: it never settles while the task is
+// user-paused, and a resume re-reads the credited deadline.
 func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 	for {
 		select {

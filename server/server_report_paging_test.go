@@ -10,8 +10,7 @@ import (
 )
 
 // A task with more than 1,000 findings must not lose the oldest ones from the
-// deliverable: GET /api/report pages through them instead of stopping at the
-// first fixed-limit page.
+// deliverable: GET /api/report pages through them.
 func TestTaskReportIncludesFindingsPastTheThousandCap(t *testing.T) {
 	s, f, request := trafficEvidenceServer(t)
 	var taskID int64

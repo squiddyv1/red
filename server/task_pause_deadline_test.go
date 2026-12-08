@@ -115,8 +115,7 @@ func pausedPastDeadlineTask(t *testing.T, s *Server) (*Task, int64) {
 
 // countPlannerResolves makes the engine resolve no planner and counts the
 // lookups for the task under test: the settle sequence resolves the planner for
-// its final round. Other tasks restored from PG resolve too, so they must not
-// count here.
+// its final round. Tasks restored from PG resolve too, so they must not count.
 func countPlannerResolves(s *Server, taskID string) *atomic.Int32 {
 	var n atomic.Int32
 	s.engine.SetAuthoritativeAgentResolver(func(t *Task) (*agent.Planner, *agent.Worker) {
@@ -194,9 +193,8 @@ func TestRestoredPausedTaskPastDeadlineIsNotSettled(t *testing.T) {
 	}
 }
 
-// After pause + resume the engine must use the credited deadline: the cached
-// deadline follows deadline_at, and the coordinator settles at the new
-// deadline, not the original one.
+// After pause + resume the engine must use the credited deadline: the cache
+// follows deadline_at, and the coordinator settles at the new deadline.
 func TestResumedTaskSettlesAtCreditedDeadline(t *testing.T) {
 	s, _, _ := trafficEvidenceServer(t)
 	m, pg := s.m, s.m.pg

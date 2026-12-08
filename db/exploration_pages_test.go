@@ -4,8 +4,8 @@ import (
 	"testing"
 )
 
-// TestCollectKindPagesPastCap verifies multi-page accumulation past the old 1,000 cap
-// preserves every record including the oldest item.
+// TestCollectKindPagesPastCap verifies multi-page accumulation preserves every
+// record including the oldest item.
 func TestCollectKindPagesPastCap(t *testing.T) {
 	const total = 1001
 	const pageSize = 1000
@@ -42,7 +42,7 @@ func TestCollectKindPagesPastCap(t *testing.T) {
 	}
 }
 
-// TestListAllByKind verifies ListAllByKind fetches every finding across pages in PG.
+// TestListAllByKind verifies every finding is fetched across pages in PG.
 func TestListAllByKind(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
