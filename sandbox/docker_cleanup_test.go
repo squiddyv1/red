@@ -526,13 +526,13 @@ func (f *fakeRecoveredDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	case r.Method == http.MethodPost && r.URL.Path == "/containers/worker-old/start":
 		f.workerStarted = true
 		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && r.URL.Path == "/exec/exec-1/start":
+		f.execStarted = true
+		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
 		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/logs"):
 		_, _ = w.Write(dockerLogFrame(2, EgressProxyReadyMark+"\n"))
-	case r.Method == http.MethodPost && r.URL.Path == "/exec/exec-1/start":
-		f.execStarted = true
-		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodGet && r.URL.Path == "/exec/exec-1/json":
 		_, _ = w.Write([]byte(`{"ExitCode":0,"Running":false}`))
 	case r.Method == http.MethodDelete:
