@@ -1071,11 +1071,9 @@ func TestSystemResolverAndLimits(t *testing.T) {
 	}
 }
 
-// TestTargetGateScopeGrants checks that an operator-approved egress grant
-// covers the targets it grants, exactly as far as the sandbox proxy allows
-// them: every port of a granted CIDR, a granted host alone, a granted domain
-// and its subdomains, and only ranges fully inside a grant. Outside a grant
-// the old pin behaviour stands: the request is raised as before.
+// TestTargetGateScopeGrants: a grant covers exactly what the sandbox proxy
+// allows: every port of a granted CIDR, a granted host or domain and its
+// subdomains, and only ranges fully inside a grant. Outside one, pins decide.
 func TestTargetGateScopeGrants(t *testing.T) {
 	g := newGate(t)
 	g.store.grants = []db.ScopeEgress{
@@ -1114,10 +1112,8 @@ func TestTargetGateScopeGrants(t *testing.T) {
 	}
 }
 
-// TestTargetGateGrantDoesNotMaskResolveFailure is the reviewer's probe: a
-// granted name that does not resolve must fail closed, not pass on the grant
-// alone. Nothing resolved means no address ever met the IP block rules and an
-// approval could pin nothing, so the resolver error outranks the cover.
+// TestTargetGateGrantDoesNotMaskResolveFailure: a granted name that does not
+// resolve fails closed; the resolver error outranks the cover.
 func TestTargetGateGrantDoesNotMaskResolveFailure(t *testing.T) {
 	g := newGate(t)
 	g.store.grants = []db.ScopeEgress{{Kind: "domain", Value: "lab.test"}}
@@ -1131,10 +1127,8 @@ func TestTargetGateGrantDoesNotMaskResolveFailure(t *testing.T) {
 	}
 }
 
-// TestTargetGateGrantChangeReaudits is the reviewer's dedupe probe: grant a
-// /32, revoke it, grant a /24. The second use of the same target reflects a
-// different operator decision and is recorded again; repeats under one grant
-// set still record once.
+// TestTargetGateGrantChangeReaudits: a use re-audits when the grant set that
+// covered it changes, and stays recorded once under one grant set.
 func TestTargetGateGrantChangeReaudits(t *testing.T) {
 	g := newGate(t)
 	g.store.grants = []db.ScopeEgress{{Kind: "cidr", Value: "192.0.2.5/32"}}
@@ -1154,8 +1148,7 @@ func TestTargetGateGrantChangeReaudits(t *testing.T) {
 	}
 }
 
-// TestTargetGateNoGrantsKeepsPinBehaviour checks that an empty grant set (the
-// default, and every conversation scope) changes nothing: targets need pins.
+// TestTargetGateNoGrantsKeepsPinBehaviour: an empty grant set changes nothing.
 func TestTargetGateNoGrantsKeepsPinBehaviour(t *testing.T) {
 	g := newGate(t)
 	g.requests("no grants, no pins", g.check("Bash", `{"command":"curl http://192.0.2.5:8095/api"}`))

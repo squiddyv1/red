@@ -317,8 +317,7 @@ func (s *Server) syncSSRun(w http.ResponseWriter, r *http.Request) {
 						companies = append(companies, name)
 						madeCompany = true
 						if len(roots) > 0 {
-							// Imported from ScopeSentry, not entered by the operator:
-							// attributes assets but grants no sandbox egress.
+							// Imported, not operator-entered: attributes assets, grants no egress.
 							cs.AddScope(cid, roots, "scopesentry:"+name, false)
 						}
 					}

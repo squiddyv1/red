@@ -467,8 +467,7 @@ func (t *ToolSet) addCompanyScope() actool.CoreTool {
 				return actool.Errorf("failed to create/get company: " + err.Error()), nil
 			}
 			lines := splitLines(a.Scope)
-			// Agent-written rules attribute assets but are never copied into a
-			// task's sandbox egress by an operator company approval.
+			// Agent-written rules attribute assets but never grant sandbox egress.
 			added, skipped, invalid, errMsgs := t.cs.AddScope(companyID, lines, a.Reason, false)
 			out := map[string]any{
 				"company_id": companyID,

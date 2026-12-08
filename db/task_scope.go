@@ -208,8 +208,8 @@ func (s *AssetStore) AddAutoScope(taskID int64, assetType, domain, rawURL, ip st
 // AddOperatorScope parses a (kind,value) pair and records it as
 // operator-approved task scope. This is the only scope-addition helper (besides
 // operator-selected CompanyIDs at task creation) that sets
-// approved_by_operator=true; AddAgentScope and AddAutoScope leave it false.
-// The task_scope row and a company grant's egress snapshot commit together.
+// approved_by_operator=true; AddAgentScope and AddAutoScope leave it false. A
+// company grant's egress snapshot commits with the task_scope row.
 func (s *AssetStore) AddOperatorScope(taskID int64, kind, value, reason string) (TaskScope, error) {
 	if s.tx != nil {
 		return s.addScope(taskID, kind, value, reason, "manual", true)

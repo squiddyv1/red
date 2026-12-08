@@ -20,12 +20,10 @@ type ScopeEgress struct {
 }
 
 // snapshotCompanyEgressSQL freezes the domains and CIDRs a company grant covers
-// right now: its operator-approved company_scope domain and IP/CIDR rules. The
-// sandbox proxy reads task_scope_egress, so inventory written after this point
-// (add_company_scope, ScopeSentry sync, new attributed assets) cannot widen an
-// approved task. Assets and agent-written company_scope rows are never copied: a
+// right now: its operator-approved company_scope domain and IP/CIDR rules.
+// Attributed assets and agent-written company_scope rows are never copied: a
 // worker controls both, and the next operator approval would otherwise promote
-// them.
+// them into an approved task's egress.
 const snapshotCompanyEgressSQL = `
 INSERT INTO task_scope_egress(task_id, kind, value, company_id)
 SELECT $1, e.kind, e.value, e.company_id
@@ -80,13 +78,10 @@ ORDER BY kind, value`, taskID, companyID)
 }
 
 // TaskEgressGrants returns the normalized egress entries an operator approved
-// for this task: the task's own approved task_scope rows and the entries frozen
-// into task_scope_egress by approved company grants (the same rows, normalized
-// the same way, that feed the sandbox proxy's allowlist). Unapproved rows
-// (agent-written, auto-inserted) grant nothing, and task allow interception
-// rules play no role here either: they satisfy neither the network nor the
-// gate. The target gate consults this set so it cannot demand an approval for a
-// target whose address space the operator already granted.
+// for this task: its approved task_scope rows and the entries approved company
+// grants froze into task_scope_egress. Unapproved rows grant nothing, and task
+// allow rules do not count: the target gate consults this set so it never demands
+// an approval for address space the operator already granted.
 func (d *DB) TaskEgressGrants(taskID int64) ([]ScopeEgress, error) {
 	if taskID <= 0 {
 		return nil, nil

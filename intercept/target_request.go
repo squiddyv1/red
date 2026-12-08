@@ -132,9 +132,8 @@ func (i *Interceptor) RequestTargets(ctx context.Context, scope TargetScope, too
 		// A call that never waits cannot own a call-bound row.
 		ask = nil
 	}
-	// The gate is read live: switched off since the call was checked, it no
-	// longer applies, and switched off while the call waits, it releases the
-	// call (#804).
+	// The gate is read live: off since the call was checked, it no longer
+	// applies, and off while the call waits, it releases the call.
 	gateOn := scope.Enabled
 	if gateOn != nil && !gateOn() {
 		return TargetResult{}
@@ -354,8 +353,7 @@ const (
 	waitRuleTimeout = "wait_rule_timeout" // the timeout of a merged ask
 	waitCancelled   = "wait_cancelled"    // the call's context
 	waitGone        = "wait_gone"         // the row no longer exists (its conversation was deleted)
-	// waitGateOff means the scope's target gate was switched off while waiting.
-	waitGateOff = "wait_gate_off"
+	waitGateOff     = "wait_gate_off"     // the scope's target gate was switched off while waiting
 )
 
 // awaitTarget waits for the decision on one request row and returns its status

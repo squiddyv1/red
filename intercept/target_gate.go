@@ -40,10 +40,10 @@ type targetStore interface {
 	// ActivePins returns the active pins that may cover (host, port) in scope,
 	// the pin on the exact port first.
 	ActivePins(scope db.TargetScopeRef, host string, port int) ([]*db.TargetPin, error)
-	// EgressGrants returns the normalized egress entries an operator approved
-	// for the scope's task: its approved task_scope rows and the entries frozen
-	// by approved company grants. Task allow rules play no role in the gate and
-	// are not part of this set. A scope without a task has no grants.
+	// EgressGrants returns the egress entries an operator approved for the
+	// scope's task: its approved task_scope rows and the entries approved company
+	// grants froze. Task allow rules are not part of this set; a scope without a
+	// task has no grants.
 	EgressGrants(scope db.TargetScopeRef) ([]db.ScopeEgress, error)
 	// Exemptions returns the stored exemption list and its digest.
 	Exemptions() ([]db.TargetExemption, string, error)
@@ -246,22 +246,14 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 			ct.exemptVoid = true
 		}
 		if ct.err != nil {
-			// Checked before the grants: a granted name that does not resolve
-			// fails closed like any other name. Nothing was resolved, so no
-			// address ever met the IP block rules, and an approval could pin
-			// nothing; passing on the grant alone would turn a lookup failure
-			// into a silent allow.
+			// A resolve failure outranks a grant: nothing resolved, so nothing
+			// can be checked, and passing on the grant alone would be a silent allow.
 			return c.block(TargetResolveFailed, "resolve_failed", ct, c.resolveFailure(ct))
 		}
 		if scopeGrantCover(grants, ct) {
-			// The operator already approved this address space: the grant is a
-			// standing decision of theirs, recorded once like a pin use, and no
-			// human is asked again for a target inside it.
 			ct.cover = coverScope
 			if nameOnly {
-				// Behind a proxy the proxy picks the address, exactly as for a
-				// pin: the cover is name-only for this call and the dial hands
-				// the connection to the proxy, which holds its own allowlist.
+				// Behind a proxy the proxy picks the address, as for a pin.
 				ct.cover = coverNameOnly
 			}
 			uses = append(uses, func() { c.scopeGrantUsed(ct, grantsDigest) })
@@ -392,12 +384,9 @@ func (c *targetCheck) pinUsed(ct *checkedTarget, pin *db.TargetPin, nameOnly boo
 }
 
 // scopeGrantCover reports whether an operator-approved egress grant covers the
-// target. It mirrors the sandbox proxy's allowlist rules (sandbox/policy.go)
-// exactly: a domain must match a granted domain (exact or subdomain), and an
-// IP literal or a range must fall inside granted CIDRs; a range target is
-// covered only when the whole range sits inside one grant. Ports play no role
-// in a grant, which is why a grant can never be answered by the pin lookup
-// alone: pins are keyed by host and port, grants by address.
+// target, mirroring the sandbox proxy's allowlist (sandbox/policy.go): the
+// domain itself and its subdomains, or an address or whole range inside a
+// granted CIDR. Ports play no role in a grant.
 func scopeGrantCover(grants []db.ScopeEgress, ct *checkedTarget) bool {
 	if len(grants) == 0 {
 		return false
@@ -461,10 +450,8 @@ func scopeGrantCover(grants []db.ScopeEgress, ct *checkedTarget) bool {
 	return false
 }
 
-// canonicalGrantDigest digests a grant set: the normalized entries sorted and
-// joined, so the digest changes exactly when a use covered by the set stops
-// reflecting the operator's current decision. Like an exemption list digest,
-// it lets an audit dedupe key itself on the configuration that was in force.
+// canonicalGrantDigest digests a grant set: its normalized entries sorted and
+// joined, so an audit dedupe key changes when the operator's grants change.
 func canonicalGrantDigest(grants []db.ScopeEgress) string {
 	lines := make([]string, 0, len(grants))
 	for _, g := range grants {
@@ -474,11 +461,9 @@ func canonicalGrantDigest(grants []db.ScopeEgress) string {
 	return digestInput([]byte(strings.Join(lines, "\n")))
 }
 
-// scopeGrantUsed logs the first call of this process that an approved grant
-// covers: the decision is the operator's standing grant, so it records a
-// system-decided allowed row like the pin and exemption paths do. The key and
-// the logged config digest carry the grant-set digest, so a use re-audits when
-// the operator changes the grants.
+// scopeGrantUsed logs the first use of an approved grant that covers a target: a
+// system-decided allowed row like the pin and exemption paths, re-audited when
+// the grant set changes.
 func (c *targetCheck) scopeGrantUsed(ct *checkedTarget, digest string) {
 	key := "scope|" + c.scope.scopeName() + "|" + db.TargetKey(ct.Host, ct.Port) + "|" + digest
 	if _, seen := c.i.firstUse.LoadOrStore(key, true); seen {

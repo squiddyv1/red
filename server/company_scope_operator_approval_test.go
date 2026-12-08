@@ -14,9 +14,8 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// Company egress is promoted into task_scope_egress only from company_scope
-// rules an operator entered. These tests drive the real entry points: the
-// operator company API handlers and the agent add_company_scope and
+// Company egress comes only from company_scope rules an operator entered; these
+// tests drive the operator API handlers and the agent add_company_scope and
 // insert_assets tools.
 
 type companyEgressFixture struct {
@@ -138,7 +137,7 @@ func egressHasAny(list []string, values ...string) string {
 	return ""
 }
 
-// (a) A rule the agent writes with add_company_scope is not promoted by the
+// A rule the agent writes with add_company_scope is not promoted by the
 // operator's next approval of the company.
 func TestAgentCompanyScopeNotPromotedOnOperatorReapproval(t *testing.T) {
 	f := newCompanyEgressFixture(t)
@@ -176,8 +175,8 @@ func TestAgentCompanyScopeNotPromotedOnOperatorReapproval(t *testing.T) {
 	}
 }
 
-// (b) Rules the operator enters through the company API are promoted, including
-// a rule the agent stored first and the operator then entered again.
+// Rules the operator enters through the company API are promoted, including one
+// the agent stored first and the operator then entered again.
 func TestOperatorCompanyScopePromotedOnApproval(t *testing.T) {
 	f := newCompanyEgressFixture(t)
 	sfx := strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -206,9 +205,9 @@ func TestOperatorCompanyScopePromotedOnApproval(t *testing.T) {
 	}
 }
 
-// (c) Hosts a worker registers with insert_assets, attributed to the company by
-// its approved domain or ICP rule, are not promoted by the operator selecting
-// or re-approving the company.
+// Hosts a worker registers with insert_assets, attributed to the company by its
+// approved domain or ICP rule, are not promoted by the operator selecting or
+// re-approving the company.
 func TestInsertAssetsHostsNotPromotedOnOperatorSelection(t *testing.T) {
 	f := newCompanyEgressFixture(t)
 	sfx := strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -275,7 +274,7 @@ WHERE company_id=$1 AND (ip IN ($2,$3) OR domain IN ($4,$5))`,
 	check("operator re-approval", selected)
 }
 
-// (e) Revoking the company grant drops its frozen egress rows.
+// Revoking the company grant drops its frozen egress rows.
 func TestOperatorCompanyRevocationDropsEgress(t *testing.T) {
 	f := newCompanyEgressFixture(t)
 	sfx := strconv.FormatInt(time.Now().UnixNano(), 36)

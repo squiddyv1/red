@@ -96,7 +96,7 @@ func (i *Interceptor) dialTarget(ctx context.Context, scope TargetScope, toolNam
 		scope.WaitBound = 0
 		res = i.RequestTargets(ctx, scope, toolName, input, unpinned, nil)
 		if res.Code == "" {
-			// The gate was switched off meanwhile (#804): dial as with the gate off.
+			// The gate was switched off meanwhile: dial as with the gate off.
 			return i.baseDialer()(ctx, network, addr)
 		}
 		if res.Code == TargetApprovalPending {

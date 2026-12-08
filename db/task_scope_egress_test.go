@@ -90,10 +90,8 @@ func TestTaskScopeEgressRoundTripsThroughTaskArchive(t *testing.T) {
 	}
 }
 
-// TestTaskEgressGrants checks the gate-facing view of a task's approved
-// egress: the task's own operator-approved rows and the entries frozen by
-// approved company grants, normalized as the sandbox proxy builds them.
-// Unapproved rows grant nothing.
+// TestTaskEgressGrants checks the gate-facing view: the task's approved rows plus
+// the entries approved company grants froze, normalized as the proxy builds them.
 func TestTaskEgressGrants(t *testing.T) {
 	dsn, name := scratchDSN(t, "egress_grants")
 	defer dropScratchDB(t, name)

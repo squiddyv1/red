@@ -135,7 +135,6 @@ CREATE TABLE IF NOT EXISTS company_scope (
 );
 -- Existing installations need the new text payload and expanded kind check.
 ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS value TEXT;
--- Operator-only approval flag: only operator-entered rules may grant egress.
 ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE company_scope DROP CONSTRAINT IF EXISTS company_scope_kind_check;
 ALTER TABLE company_scope ADD CONSTRAINT company_scope_kind_check
@@ -368,12 +367,8 @@ CREATE TABLE IF NOT EXISTS settings (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
--- One-time backfill of the operator-approval flag on existing company_scope
--- rows. A rule that predates the column cannot be attributed, so (like the
--- upstream migration) it is treated as operator-approved, preserving what an
--- existing company approval already granted. The settings flag makes this run
--- exactly once: schema.sql runs on every startup, and an agent-written rule
--- after the upgrade must stay unapproved.
+-- Rules predating the column count as operator-approved, preserving their grants.
+-- The settings flag makes this run once, so later agent-written rules stay unapproved.
 DO $$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'company_scope_approved_backfill_v1') THEN

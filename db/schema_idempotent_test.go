@@ -7,13 +7,9 @@ import (
 	"time"
 )
 
-// TestSchemaIsIdempotentOverMainShapedCompanyScope applies schema.sql to a
-// database that still has main's company_scope shape (no approved_by_operator
-// column) and rows in it, then applies it twice more. The column is added
-// without losing a row, pre-existing rules are backfilled as operator-approved
-// once, and an agent-written rule inserted after the upgrade stays unapproved
-// across later starts. schema.sql runs on every boot, so the second part is the
-// property that matters: a restart must not approve what the agent wrote.
+// TestSchemaIsIdempotentOverMainShapedCompanyScope applies schema.sql three times
+// over main's company_scope shape: rows survive, existing rules are backfilled as
+// operator-approved once, and an agent-written rule stays unapproved across boots.
 func TestSchemaIsIdempotentOverMainShapedCompanyScope(t *testing.T) {
 	dsn, name := scratchDSN(t, "schema_idempotent")
 	defer dropScratchDB(t, name)
@@ -104,7 +100,7 @@ func TestSchemaIsIdempotentOverMainShapedCompanyScope(t *testing.T) {
 	if err := conn.QueryRow(`SELECT value FROM settings WHERE key='company_scope_approved_backfill_v1'`).Scan(&flag); err != nil || flag != "done" {
 		t.Fatalf("backfill flag = %q, %v; want done", flag, err)
 	}
-	// A fresh row defaults to unapproved when the caller does not set the flag.
+	// A fresh row defaults to unapproved.
 	if _, err := conn.Exec(`INSERT INTO company_scope(company_id, kind, domain, raw)
 		SELECT id, 'domain', 'default-rule.test', 'default-rule.test' FROM companies`); err != nil {
 		t.Fatalf("insert default rule: %v", err)

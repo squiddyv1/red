@@ -190,7 +190,7 @@ WHERE COALESCE(task_id,'')=$1 AND status='pending' AND target_key IS NOT NULL`, 
 
 // CloseTargetRequests settles every open target request in scope on behalf of
 // the system and returns the ids that were closed. Classic asks and requests in
-// other scopes are left untouched.
+// other scopes are untouched.
 func (d *DB) CloseTargetRequests(scope TargetScopeRef, reason string) ([]int64, error) {
 	if err := scope.check(); err != nil {
 		return nil, err
