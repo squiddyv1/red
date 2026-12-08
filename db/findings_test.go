@@ -32,6 +32,61 @@ func TestValidFindingReportState(t *testing.T) {
 	}
 }
 
+// TestFindingMetaByNodeIDsRestrictsLookup pins the page-scoped metadata query:
+// passing the rendered node ids returns exactly those rows, with the same
+// metadata the unrestricted lookup returns, so the handler can skip resolving
+// assets for findings that are not on the page.
+func TestFindingMetaByNodeIDsRestrictsLookup(t *testing.T) {
+	d, err := Open(testDSN(t))
+	if err != nil {
+		t.Skipf("postgres unavailable (%v) — skipping", err)
+	}
+	defer d.Close()
+
+	tk, err := d.CreateTask("finding meta page test", "goal", nil, 0, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.DeleteTask(tk.ID)
+	es := d.Exploration(tk.ExplorationID)
+	var nodes []int64
+	for i := 0; i < 3; i++ {
+		nid, addErr := es.AddNode(KindFinding, map[string]any{"summary": fmt.Sprintf("finding %d", i), "severity": "high"}, 0, "confirmed", "test", nil)
+		if addErr != nil {
+			t.Fatal(addErr)
+		}
+		if _, addErr := d.AddFinding(tk.ID, nid, "xss", fmt.Sprintf("finding %d", i), "high", "s", "e", "test", []int64{int64(100 + i)}); addErr != nil {
+			t.Fatal(addErr)
+		}
+		nodes = append(nodes, nid)
+	}
+
+	all, err := d.FindingMetaByNodeID(tk.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 3 {
+		t.Fatalf("unrestricted lookup returned %d rows, want 3", len(all))
+	}
+	page, err := d.FindingMetaByNodeIDs(tk.ID, []int64{nodes[1]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page) != 1 {
+		t.Fatalf("page lookup returned %d rows, want 1", len(page))
+	}
+	got := page[nodes[1]]
+	want := all[nodes[1]]
+	if got.ID != want.ID || got.Status != want.Status || got.PoELevel != want.PoELevel ||
+		got.VerificationStatus != want.VerificationStatus || !slices.Equal(got.AssetIDs, want.AssetIDs) {
+		t.Fatalf("page lookup metadata = %+v, want %+v", got, want)
+	}
+	empty, err := d.FindingMetaByNodeIDs(tk.ID, nil)
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("empty page lookup = %v, %v; want empty map", empty, err)
+	}
+}
+
 // TestDeleteFinding verifies that deleting a finding removes both the findings
 // row and its originating exploration node (kind='finding').
 func TestDeleteFinding(t *testing.T) {

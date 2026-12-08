@@ -1016,13 +1016,34 @@ const findingTrafficCountCol = `(SELECT count(*) FROM finding_traffic_bindings b
 // edit the same status — and the same anchored assets and proof strength — as
 // the global findings page.
 func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
+	return d.findingMeta(taskID, `node_id IS NOT NULL`)
+}
+
+// FindingMetaByNodeIDs is FindingMetaByNodeID restricted to the rendered page's
+// node ids. The task findings view lists 200 nodes but a task can hold thousands
+// of findings; looking up only the page keeps the scan and the asset-id fan-out
+// proportional to one page.
+func (d *DB) FindingMetaByNodeIDs(taskID int64, nodeIDs []int64) (map[int64]FindingMeta, error) {
+	out := map[int64]FindingMeta{}
+	if len(nodeIDs) == 0 {
+		return out, nil
+	}
+	return d.findingMetaArgs(taskID, `node_id = ANY($2)`, []any{nodeIDs})
+}
+
+func (d *DB) findingMeta(taskID int64, where string) (map[int64]FindingMeta, error) {
+	return d.findingMetaArgs(taskID, where, nil)
+}
+
+func (d *DB) findingMetaArgs(taskID int64, where string, extra []any) (map[int64]FindingMeta, error) {
 	out := map[int64]FindingMeta{}
 	if taskID <= 0 {
 		return out, nil
 	}
+	args := append([]any{taskID}, extra...)
 	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, `+findingTrafficCountCol+`, duplicate_of,
 		poe_level, COALESCE(verification_status,'unverified'), COALESCE(verification_note,'') FROM findings
-		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
+		WHERE task_id=$1 AND `+where, args...)
 	if err != nil {
 		return out, err
 	}
