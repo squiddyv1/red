@@ -122,6 +122,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
+import { formatBytes } from "@/lib/format";
 import { getLocalStorageValue, setLocalStorageValue } from "@/lib/local-storage.client";
 import { type SortDirection, useStoredSortPreference } from "@/lib/sort-preference";
 import type {
@@ -141,11 +142,8 @@ import type {
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
-// fmtBytes renders a human file size for the upload manifest.
 function fmtBytes(n: number): string {
-  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
-  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
-  return `${n} B`;
+  return formatBytes(n);
 }
 
 // UPLOAD_MARKER labels the auto-appended block of uploaded-file paths inside the task
@@ -1629,11 +1627,7 @@ function ArchiveStateBadge({ state }: { state: TaskArchiveState }) {
 }
 
 function formatArchiveBytes(bytes: number): string {
-  if (bytes <= 0) return "—";
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
-  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${bytes} B`;
+  return formatBytes(bytes, { empty: "—" });
 }
 
 function archiveCompressionLabel(archive: TaskArchive): string {

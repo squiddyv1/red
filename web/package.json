@@ -12,7 +12,12 @@
     "check": "biome check",
     "check:fix": "biome check --write",
     "prepare": "husky",
-    "test:replay": "node --test scripts/replay.test.mjs"
+    "test:replay": "node --test scripts/replay.test.mjs",
+    "test:format": "node --test src/lib/format.test.mjs",
+    "test:markdown": "node --test src/components/markdown.test.mjs",
+    "test:utils": "node --test src/lib/utils.test.mjs",
+    "test:api": "node --test src/lib/api.test.mjs",
+    "test:web": "node --test src/components/markdown.test.mjs src/lib/api.test.mjs src/lib/format.test.mjs src/lib/utils.test.mjs"
   },
   "lint-staged": {
     "*.{js,ts,jsx,tsx}": ["biome check --write --no-errors-on-unmatched"]

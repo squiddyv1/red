@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -181,21 +182,41 @@ type sessionClaims struct {
 	jwt.RegisteredClaims
 }
 
+// Tokens issued before these claims existed carry neither and are still accepted.
+const (
+	jwtIssuer   = "artex"
+	jwtAudience = "artex-api"
+)
+
+// iss and aud are checked only when present: tokens issued before they were
+// added carry neither.
+func parseSessionJWT(tokenStr string, key []byte) (*sessionClaims, bool) {
+	claims := &sessionClaims{}
+	t, err := jwt.ParseWithClaims(tokenStr, claims, func(*jwt.Token) (any, error) {
+		return key, nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+	if err != nil || !t.Valid {
+		return nil, false
+	}
+	if claims.Issuer != "" && claims.Issuer != jwtIssuer {
+		return nil, false
+	}
+	if len(claims.Audience) > 0 && !slices.Contains(claims.Audience, jwtAudience) {
+		return nil, false
+	}
+	return claims, true
+}
+
 // jwtSubject returns the subject of tokenStr when it is a valid, non-expired
-// HS256 token, and "" otherwise. Unlike verifyJWT it does not consult the
-// password version: it only names the human a decision is recorded for.
+// session token (parseSessionJWT), and "" otherwise. Unlike verifyJWT it does
+// not consult the password version: it only names the human a decision is
+// recorded for.
 func jwtSubject(tokenStr string, key []byte) string {
 	if tokenStr == "" {
 		return ""
 	}
-	var claims jwt.RegisteredClaims
-	t, err := jwt.ParseWithClaims(tokenStr, &claims, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method")
-		}
-		return key, nil
-	})
-	if err != nil || !t.Valid {
+	claims, ok := parseSessionJWT(tokenStr, key)
+	if !ok {
 		return ""
 	}
 	return claims.Subject
@@ -217,6 +238,8 @@ func signJWTVersion(key []byte, version int64) (string, error) {
 	return jwt.NewWithClaims(jwt.SigningMethodHS256, sessionClaims{
 		Pwd: version,
 		RegisteredClaims: jwt.RegisteredClaims{
+			Issuer:    jwtIssuer,
+			Audience:  jwt.ClaimStrings{jwtAudience},
 			Subject:   "Red",
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(jwtTTL)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),
@@ -224,18 +247,13 @@ func signJWTVersion(key []byte, version int64) (string, error) {
 	}).SignedString(key)
 }
 
-// verifyJWT returns true when tokenStr is a valid, non-expired HS256 token.
-// version 0 means no password change is stored yet, and any valid token is
-// accepted. A later version requires the token's pwd claim to equal it.
+// verifyJWT returns true when tokenStr is a valid, non-expired session token
+// (parseSessionJWT). version 0 means no password change is stored yet, and any
+// valid token is accepted. A later version requires the token's pwd claim to
+// equal it.
 func verifyJWT(tokenStr string, key []byte, version int64) bool {
-	claims := &sessionClaims{}
-	t, err := jwt.ParseWithClaims(tokenStr, claims, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
-			return nil, fmt.Errorf("unexpected signing method")
-		}
-		return key, nil
-	})
-	if err != nil || !t.Valid {
+	claims, ok := parseSessionJWT(tokenStr, key)
+	if !ok {
 		return false
 	}
 	if version > 0 && claims.Pwd != version {
@@ -580,7 +598,9 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.OldPassword)); err != nil {
-		writeErr(w, 401, "Current password is wrong")
+		// 403, not 401: the console treats a 401 as an expired session and sends
+		// the operator to /login.
+		writeErr(w, 403, "Current password is wrong")
 		return
 	}
 	newHash, err := bcrypt.GenerateFromPassword([]byte(req.NewPassword), bcrypt.DefaultCost)

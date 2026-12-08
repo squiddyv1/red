@@ -2,8 +2,22 @@
 
 import * as React from "react";
 
+import { ImageOff } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+
+import { sameOriginImageSrc } from "@/lib/markdown-image";
+
+function httpHref(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const url = new URL(raw);
+    if (url.protocol === "http:" || url.protocol === "https:") return url.href;
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 
 // Tailwind-styled element overrides (no typography plugin in this project, so we
 // style each element). `node` is stripped — it's not a valid DOM attribute.
@@ -19,6 +33,30 @@ const components: Components = {
   a: ({ node, ...p }) => (
     <a className="text-primary underline underline-offset-2" target="_blank" rel="noreferrer" {...p} />
   ),
+  img: ({ node, src, alt, ...p }) => {
+    const raw = typeof src === "string" ? src : undefined;
+    const safe = sameOriginImageSrc(raw, typeof window === "undefined" ? undefined : window.location.origin);
+    if (safe) {
+      // biome-ignore lint/performance/noImgElement: same-origin API content, not a static asset next/image could optimize.
+      return <img {...p} src={safe} alt={alt} className="my-1 max-w-full" />;
+    }
+    const href = httpHref(raw);
+    const label = (
+      <>
+        <ImageOff className="mr-1 inline size-3.5 align-text-bottom" aria-hidden="true" />
+        {alt}
+        {alt && raw ? " " : null}
+        {raw ? <span className="break-all font-mono text-xs">{raw}</span> : null}
+      </>
+    );
+    return href ? (
+      <a className="text-primary underline underline-offset-2" href={href} target="_blank" rel="noreferrer">
+        {label}
+      </a>
+    ) : (
+      <span className="text-muted-foreground">{label}</span>
+    );
+  },
   hr: () => <hr className="my-2 border-border" />,
   blockquote: ({ node, ...p }) => (
     <blockquote className="my-1 border-l-2 border-border pl-2.5 text-muted-foreground" {...p} />

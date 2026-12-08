@@ -51,6 +51,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { useQueryState } from "@/hooks/use-query-state";
 import { useRecordHistory } from "@/hooks/use-record-history";
 import { api } from "@/lib/api";
+import { formatBytes } from "@/lib/format";
 import { updateQuery } from "@/lib/navigation";
 import { useStoredSortPreference } from "@/lib/sort-preference";
 import { httpStatusChipClass } from "@/lib/status";
@@ -70,13 +71,7 @@ function fmtTime(ts: string) {
 }
 
 function fmtBytes(n: number) {
-  if (n <= 0) return "0 B";
-  // GB matters for the reclaimed-space figure a full purge reports; a capture-heavy
-  // instance can hand back several.
-  const units = ["B", "KB", "MB", "GB"];
-  const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
-  const v = n / 1024 ** i;
-  return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
+  return formatBytes(n);
 }
 
 const METHOD_TONE: Record<string, string> = {

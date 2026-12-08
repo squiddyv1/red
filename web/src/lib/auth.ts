@@ -1,6 +1,12 @@
 const TOKEN_KEY = "artex_token";
 const COOKIE_MAX_AGE = 7 * 24 * 60 * 60; // 7 days (seconds)
 
+// tokenClearCookie expires the route-guard cookie with the same attributes
+// setToken writes, so no path that ends a session leaves it behind.
+export function tokenClearCookie(secure: boolean): string {
+  return `${TOKEN_KEY}=; path=/; max-age=0; SameSite=Lax${secure ? "; Secure" : ""}`;
+}
+
 export interface CurrentUser {
   id: string;
   name: string;
@@ -29,7 +35,7 @@ export const auth = {
 
   clearToken(): void {
     localStorage.removeItem(TOKEN_KEY);
-    document.cookie = `${TOKEN_KEY}=; path=/; max-age=0`;
+    document.cookie = tokenClearCookie(window.location.protocol === "https:");
   },
 
   // Parse the current user from the JWT payload's sub field; display only, no signature verification.
@@ -48,3 +54,12 @@ export const auth = {
     }
   },
 };
+
+// clearSession ends the session after the API answered 401: it drops the stored
+// token and the route-guard cookie and sends the browser to /login.
+export function clearSession(): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(TOKEN_KEY);
+  document.cookie = tokenClearCookie(window.location.protocol === "https:");
+  window.location.href = "/login";
+}

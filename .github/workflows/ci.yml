@@ -100,4 +100,5 @@ jobs:
       # chore/web-lint can't build up again.
       - run: npm run check
       - run: npm run test:replay
+      - run: npm run test:web
       - run: npm run build:static

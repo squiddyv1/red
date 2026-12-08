@@ -5,6 +5,40 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+// safeFetchInit pins the two fetch options every API call must keep whatever the
+// caller passed: credentials stay same-origin, and a redirect is an error rather
+// than a silent hop to another origin.
+export function safeFetchInit(init?: RequestInit): RequestInit {
+  return { ...init, credentials: "same-origin", redirect: "error" };
+}
+
+// A card that stays mounted while its task changes cannot trust a late response:
+// a read for the previous task would paint its rules into the new card, and a
+// late write could clear its half-typed form.
+export interface TaskRequestTicket {
+  task: string;
+  request: number;
+}
+
+export function createTaskRequestGuard(initialTask: string) {
+  let task = initialTask;
+  let request = 0;
+  return {
+    show(next: string) {
+      task = next;
+    },
+    begin(): TaskRequestTicket {
+      return { task, request: ++request };
+    },
+    current(ticket: TaskRequestTicket): boolean {
+      return ticket.task === task && ticket.request === request;
+    },
+    sameTask(ticket: TaskRequestTicket): boolean {
+      return ticket.task === task;
+    },
+  };
+}
+
 // Helper for onInteractOutside close decisions in sheets/dialogs (Sheet/Dialog).
 //
 // Background: Radix popovers inside a sheet (Select dropdowns, DropdownMenu, Popover, etc.)
@@ -23,7 +57,13 @@ function isRadixOverlayOpenNow(): boolean {
       "[data-slot='select-content'][data-state='open']",
       "[role='listbox'][data-state='open']",
       "[data-radix-popper-content-wrapper]",
-      "[aria-expanded='true'][data-state='open']",
+      // Base UI Combobox popup (New task sheet etc.): open state is data-open, not data-state.
+      "[data-slot='combobox-content'][data-open]",
+      // An open menu-type trigger (DropdownMenu etc.). Only triggers that announce a popup count: the trigger of the
+      // open sheet/dialog itself (aria-haspopup="dialog") and an expanded Collapsible/Accordion (no aria-haspopup) also
+      // carry aria-expanded + data-state=open, and counting them would stop every overlay click from closing that sheet/dialog.
+      // A Popover trigger is aria-haspopup="dialog" too; its open content is already matched by the popper wrapper above.
+      "[aria-haspopup]:not([aria-haspopup='dialog'])[aria-expanded='true'][data-state='open']",
     ].join(","),
   );
 }
@@ -43,6 +83,15 @@ if (typeof document !== "undefined") {
 // recent pointerdown. Sheets/dialogs use it: overlay click with a popover open → dismiss only the popover, keep themselves open.
 export function radixOverlayWasOpenAtPointerDown(): boolean {
   return overlayOpenAtLastPointerDown;
+}
+
+// Only a click on the overlay with no popover open closes a sheet or dialog; a
+// popover option, a focus move after the popover closes, or the sheet's own
+// trigger is prevented. Callers still run their own handler.
+export function overlayDismissBlocked(e: { detail: { originalEvent: { target: unknown } } }, slot: string): boolean {
+  const target = e.detail.originalEvent.target as Element | null;
+  const onOverlay = !!target?.closest?.(`[data-slot='${slot}']`);
+  return !onOverlay || radixOverlayWasOpenAtPointerDown();
 }
 
 // copyText writes text to the clipboard and returns whether it succeeded.
