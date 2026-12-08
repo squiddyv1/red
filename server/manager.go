@@ -878,9 +878,8 @@ type globalProxyReader interface {
 	GetSetting(key string) (value string, ok bool, err error)
 }
 
-// loadGlobalProxy reads settingGlobalProxy from g and updates m.globalProxy.
-// An absent setting clears m.globalProxy to direct egress; a read error leaves
-// m.globalProxy untouched and fails closed so startup never falls back to direct.
+// An absent setting clears the proxy; a read error leaves it untouched and
+// fails closed so startup never falls back to direct egress.
 func (m *Manager) loadGlobalProxy(g globalProxyReader) error {
 	if g == nil {
 		return fmt.Errorf("read %s: nil settings store", settingGlobalProxy)

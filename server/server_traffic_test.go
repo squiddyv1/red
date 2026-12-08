@@ -10,10 +10,8 @@ import (
 	"github.com/Autumn-27/artex/traffic"
 )
 
-// GET /api/traffic names the proxy agents use. With capture off that is the
-// global egress proxy, which may carry user:pass: it is masked as in
-// GET /api/settings. With capture on it is the local recording proxy, shown as
-// is.
+// With capture off GET /api/traffic returns the global egress proxy, which may
+// carry user:pass, so it is masked; with capture on it is the recording proxy.
 func TestGetTrafficMasksGlobalProxy(t *testing.T) {
 	tr, err := traffic.Open(t.TempDir(), ":0")
 	if err != nil {

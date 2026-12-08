@@ -255,7 +255,6 @@ func (d Database) buildDSN() string {
 
 var libpqPassword = regexp.MustCompile(`(?i)\b((?:ssl|pg)?password|passwd|auth)\s*=\s*`)
 
-// hasNonASCII reports whether s holds a byte outside ASCII.
 func hasNonASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= 0x80 {
@@ -265,8 +264,6 @@ func hasNonASCII(s string) bool {
 	return false
 }
 
-// isDSNSecretParam reports whether a URL query or fragment parameter carries a
-// secret.
 func isDSNSecretParam(key string) bool {
 	if hasNonASCII(key) {
 		// Unicode case folding can change the byte length of a word (U+017F
@@ -301,8 +298,7 @@ func isDSNSecretParam(key string) bool {
 // redactKeywordPasswords consumes escaped characters as part of the password,
 // including escaped whitespace and quotes. An unterminated quoted value consumes
 // the rest of the input: malformed configuration must not reveal its secret.
-// The keyword is echoed back lowercased so the log still says which secret it
-// was (password, sslpassword, pgpassword, passwd or auth).
+// The keyword is echoed lowercased so the log still names which secret it was.
 func redactKeywordPasswords(dsn string) string {
 	var out strings.Builder
 	for {
@@ -344,19 +340,16 @@ func redactKeywordPasswords(dsn string) string {
 	}
 }
 
-// hasSplitUserinfoPassword reports whether a raw '@' landed outside the
-// userinfo, in Path, RawQuery or Fragment, where url.Parse puts it when a
-// password contains an unencoded '#', '/' or '?'. Any such '@' fails closed: a
-// split password cannot be told apart from a harmless '@' in a query value.
+// A raw '@' in Path, RawQuery or Fragment means url.Parse split a password on
+// an unencoded '#', '/' or '?'. That cannot be told from a harmless '@' in a
+// value, so it fails closed.
 func hasSplitUserinfoPassword(u *url.URL) bool {
 	return strings.IndexByte(u.Fragment, '@') >= 0 ||
 		strings.IndexByte(u.Path, '@') >= 0 ||
 		strings.IndexByte(u.RawQuery, '@') >= 0
 }
 
-// redactParams masks the values of the secret parameters of an escaped
-// k=v&k=v list, with & or ; as the separator and the original separators kept.
-// A key that does not decode is taken as a secret.
+// A key that does not decode is masked too: its spelling cannot be checked.
 func redactParams(raw string) string {
 	var out strings.Builder
 	out.Grow(len(raw))

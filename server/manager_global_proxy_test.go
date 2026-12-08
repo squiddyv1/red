@@ -49,8 +49,6 @@ func TestManagerFailsClosedOnGlobalProxyReadError(t *testing.T) {
 	}
 }
 
-// An absent setting clears the proxy to direct egress; a stored value is
-// trimmed and applied.
 func TestManagerLoadGlobalProxyUnsetAndTrim(t *testing.T) {
 	m := &Manager{globalProxy: "http://old.corp:3128"}
 	if err := m.loadGlobalProxy(fakeGlobalProxyReader{}); err != nil {

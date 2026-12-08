@@ -28,9 +28,6 @@ func TestRedactMasksEveryDSNPasswordForm(t *testing.T) {
 	}
 }
 
-// A userinfo without a password, a secret in the fragment, and the pgpassword,
-// passwd and auth keys are masked; host, port, database and the other
-// parameters stay readable.
 func TestRedactTokenUserinfoFragmentAndKeys(t *testing.T) {
 	exact := []struct{ name, in, want string }{
 		{"token-only userinfo", "postgres://s3cr3ttoken@db.example:5432/app?sslmode=require", "postgres://%2A%2A%2A%2A@db.example:5432/app?sslmode=require"},
