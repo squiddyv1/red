@@ -83,12 +83,18 @@ func (f *fakeDocker) seen(prefix string) bool {
 
 func newFakeDockerBackend(t *testing.T, f *fakeDocker) *DockerBackend {
 	t.Helper()
+	return newDockerBackendHandler(t, f)
+}
+
+// newDockerBackendHandler serves any Docker API handler over a unix socket.
+func newDockerBackendHandler(t *testing.T, h http.Handler) *DockerBackend {
+	t.Helper()
 	sock := filepath.Join(t.TempDir(), "docker.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: f}
+	srv := &http.Server{Handler: h}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() {
 		_ = srv.Close()
@@ -357,5 +363,125 @@ func TestExecTimeoutRemovesWorker(t *testing.T) {
 	}
 	if tc.workerID != "" {
 		t.Fatalf("workerID kept after a proven removal: %q", tc.workerID)
+	}
+}
+
+// fakeCreateConflict serves container create, inspect and delete against an
+// in-memory holder so createContainer's 409 path can be exercised without a
+// Docker daemon.
+type fakeCreateConflict struct {
+	mu      sync.Mutex
+	creates int
+	removes []string
+	holder  *conflictHolder // nil answers 404 on inspect
+}
+
+type conflictHolder struct {
+	id     string
+	labels map[string]string
+}
+
+func (f *fakeCreateConflict) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/create":
+		f.creates++
+		if f.creates == 1 {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte("Conflict. The container name is already in use."))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "fresh-2"})
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json"):
+		if f.holder == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"Id":     f.holder.id,
+			"Config": map[string]any{"Labels": f.holder.labels},
+		})
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/containers/"):
+		f.removes = append(f.removes, strings.TrimPrefix(r.URL.Path, "/containers/"))
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *fakeCreateConflict) snapshot() (creates int, removes []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.creates, append([]string(nil), f.removes...)
+}
+
+func conflictProxySpec() map[string]any {
+	return map[string]any{
+		"Image": "artex-egress:latest",
+		"Labels": map[string]string{
+			LabelTask:      "t1",
+			LabelComponent: ComponentProxy,
+			LabelManagedBy: ManagedByRunner,
+		},
+		"Env": []string{"ARTEX_TASK_ID=t1", "ARTEX_SCOPE_DOMAINS=example.com"},
+	}
+}
+
+// TestCreateConflictReclaimsByIDNotName: a name held by a container this
+// runner owns must not fail the task. The holder is removed by its inspected
+// ID (never by name, so a foreign container that takes the name between the
+// inspect and the remove survives) and recreated from the current spec. A
+// vanished holder needs no remove, and a foreign or other-task holder is
+// refused untouched.
+func TestCreateConflictReclaimsByIDNotName(t *testing.T) {
+	t.Run("reclaim holder by ID and recreate", func(t *testing.T) {
+		f := &fakeCreateConflict{holder: &conflictHolder{id: "holder-1", labels: map[string]string{
+			LabelTask: "t1", LabelComponent: ComponentProxy, LabelManagedBy: ManagedByRunner,
+		}}}
+		b := newDockerBackendHandler(t, f)
+		id, err := b.createContainer(context.Background(), "artex-egress-t1", conflictProxySpec())
+		if err != nil {
+			t.Fatalf("createContainer: %v", err)
+		}
+		if id != "fresh-2" {
+			t.Fatalf("id = %q, want fresh-2", id)
+		}
+		creates, removes := f.snapshot()
+		if creates != 2 {
+			t.Fatalf("creates = %d, want 2", creates)
+		}
+		if len(removes) != 1 || removes[0] != "holder-1" {
+			t.Fatalf("removes = %v, want the holder removed by ID", removes)
+		}
+	})
+
+	t.Run("vanished holder is recreated without a remove", func(t *testing.T) {
+		f := &fakeCreateConflict{}
+		b := newDockerBackendHandler(t, f)
+		if _, err := b.createContainer(context.Background(), "artex-egress-t1", conflictProxySpec()); err != nil {
+			t.Fatalf("createContainer: %v", err)
+		}
+		if _, removes := f.snapshot(); len(removes) != 0 {
+			t.Fatalf("removes = %v, want none for a vanished holder", removes)
+		}
+	})
+
+	for name, holder := range map[string]*conflictHolder{
+		"foreign holder": {id: "foreign", labels: map[string]string{}},
+		"other task's holder": {id: "other", labels: map[string]string{
+			LabelTask: "t2", LabelComponent: ComponentProxy, LabelManagedBy: ManagedByRunner,
+		}},
+	} {
+		t.Run(name+" is refused untouched", func(t *testing.T) {
+			f := &fakeCreateConflict{holder: holder}
+			b := newDockerBackendHandler(t, f)
+			if _, err := b.createContainer(context.Background(), "artex-egress-t1", conflictProxySpec()); err == nil {
+				t.Fatalf("createContainer reclaimed a %s", name)
+			}
+			if _, removes := f.snapshot(); len(removes) != 0 {
+				t.Fatalf("removes = %v, want none", removes)
+			}
+		})
 	}
 }
