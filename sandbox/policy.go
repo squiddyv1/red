@@ -236,8 +236,21 @@ func (p *EgressPolicy) domainAllowed(host string) bool {
 	return false
 }
 
+// nat64WKP is the NAT64 well-known prefix (RFC 6052): a NAT64 gateway connects
+// 64:ff9b::a.b.c.d to the IPv4 address a.b.c.d.
+var nat64WKP = netip.MustParsePrefix("64:ff9b::/96")
+
 func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	addr = addr.Unmap()
+	// A NAT64 gateway connects 64:ff9b::a.b.c.d to a.b.c.d, so no scope opens
+	// such an address when a.b.c.d is default-denied. RFC 6052 does not allow
+	// that prefix for non-global IPv4 (private, loopback, link-local).
+	if nat64WKP.Contains(addr) {
+		b := addr.As16()
+		if v4 := netip.AddrFrom4([4]byte(b[12:])); isDefaultDeniedAddr(v4) {
+			return false
+		}
+	}
 	for _, pfx := range p.CIDRs {
 		if pfx.Contains(addr) {
 			return true
