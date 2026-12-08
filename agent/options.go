@@ -61,13 +61,18 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 	webDial := intercept.PinnedDialer("WebFetch", scoped)
 	webProxy := e.proxyAddr
 	disableDirect := gated
+	checkRedirect := intercept.RedirectCheck("WebFetch")
 	if SandboxRequired() {
 		if _, ok := SandboxRunInfoFromContext(ctx); ok {
 			// Build the policy per dial: the run's scope is re-read from the DB
 			// then, so an operator approval/revocation applies mid-run.
-			webDial = sandboxScopeDialContext(func() *sandbox.EgressPolicy { return EgressPolicyForRun(ctx) }, webDial)
+			policy := func() *sandbox.EgressPolicy { return EgressPolicyForRun(ctx) }
+			webDial = sandboxScopeDialContext(policy, webDial)
 			webProxy = ""
 			disableDirect = true
+			// Through a proxy the sandbox dialer only sees the proxy, so every
+			// redirect hop is also checked against the same policy.
+			checkRedirect = sandboxRedirectCheck(policy, checkRedirect)
 		}
 	}
 	return agentcore.Options{
@@ -88,7 +93,7 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 		// through its pinned dialer. A client built for a scope never dials
 		// without one, and a gated run turns off the direct (no-proxy) retry,
 		// which would leave without the proxy.
-		WebFetchCheckRedirect:      intercept.RedirectCheck("WebFetch"),
+		WebFetchCheckRedirect:      checkRedirect,
 		WebFetchDialContext:        webDial,
 		WebFetchDisableDirectRetry: disableDirect,
 		// Web search (optional). ddgs needs no key; brave-free needs BraveKey; tavily

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -229,6 +230,24 @@ func formatSandboxExecResult(resp sandbox.ExecResponse, tc *actool.ToolContext) 
 		out = "(command produced no output)"
 	}
 	return actool.Text(out)
+}
+
+// sandboxRedirectCheck refuses a WebFetch redirect hop to a URL the task's
+// egress policy does not allow, before check runs. Through a proxy the sandbox
+// dialer only sees the proxy, so this is where each hop is checked: the policy
+// is re-read per hop (like the dialer) so an operator approval or revocation
+// reaches an already-running run. A nil policy refuses every hop.
+func sandboxRedirectCheck(policy func() *sandbox.EgressPolicy, check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		pol := policy()
+		if pol == nil {
+			return errors.New("sandbox WebFetch blocked redirect: missing task egress policy")
+		}
+		if err := pol.CheckURL(req.Context(), req.URL.String()); err != nil {
+			return fmt.Errorf("sandbox WebFetch blocked redirect: %w", err)
+		}
+		return check(req, via)
+	}
 }
 
 // sandboxScopeDialContext wraps baseDial so every TCP connection made by panel
