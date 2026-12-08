@@ -1778,3 +1778,13 @@ CREATE INDEX IF NOT EXISTS idx_risk_coverage_history_task ON risk_coverage_histo
 -- The ORDER BY must name assets.last_seen (not the projected ::text alias) for
 -- this to serve the scan+sort; the trailing id keeps the tie-break index-ordered.
 CREATE INDEX IF NOT EXISTS idx_av2_type_seen_id ON assets(type, last_seen DESC, id DESC);
+
+-- Global findings page: severity sort ranks critical>high>medium>low then newest;
+-- an expression index matching FindingFilter.orderBy lets the page stream instead
+-- of a seq scan + top-N heapsort.
+CREATE INDEX IF NOT EXISTS idx_findings_severity_rank ON findings (
+    (CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) DESC,
+    created_at DESC, id DESC);
+-- Global findings stat cards aggregate total/pending/report/severity counts and
+-- the distinct vuln-class list in one scan; cover those columns for an index-only pass.
+CREATE INDEX IF NOT EXISTS idx_findings_stats ON findings (severity, status, report_state, vulnclass);

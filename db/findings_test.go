@@ -410,6 +410,9 @@ func TestFindingsPageAndStats(t *testing.T) {
 	if !slices.Contains(st.VulnClasses, vc) {
 		t.Fatalf("stats vulnclasses missing %q", vc)
 	}
+	if !slices.IsSorted(st.VulnClasses) {
+		t.Fatalf("stats vulnclasses not sorted: %v", st.VulnClasses)
+	}
 
 	// GetFinding: single-row fetch round-trips id/name/severity.
 	one, err := d.GetFinding(ids[0])

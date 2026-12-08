@@ -676,6 +676,9 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 		and = where + " AND "
 	}
 	const from = ` FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`
+	// The vuln-class picker is collected in the same pass as the counters: a
+	// second DISTINCT scan over the whole table cost as much as the counters did.
+	var classesRaw []byte
 	err = d.QueryRow(`SELECT
 		COUNT(*),
 		COUNT(*) FILTER (WHERE f.status = 'pending'),
@@ -684,25 +687,16 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 		COUNT(*) FILTER (WHERE f.severity = 'critical'),
 		COUNT(*) FILTER (WHERE f.severity = 'high'),
 		COUNT(*) FILTER (WHERE f.severity = 'medium'),
-		COUNT(*) FILTER (WHERE f.severity = 'low')`+from+where, args...).Scan(&st.Total, &st.Pending, &st.Submitted, &st.Accepted, &st.Critical, &st.High, &st.Medium, &st.Low)
+		COUNT(*) FILTER (WHERE f.severity = 'low'),
+		COALESCE(jsonb_agg(DISTINCT f.vulnclass) FILTER (WHERE f.vulnclass <> ''), '[]'::jsonb)`+from+where, args...).
+		Scan(&st.Total, &st.Pending, &st.Submitted, &st.Accepted, &st.Critical, &st.High, &st.Medium, &st.Low, &classesRaw)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.Query(`SELECT DISTINCT f.vulnclass`+from+and+`f.vulnclass <> '' ORDER BY f.vulnclass`, args...)
-	if err != nil {
+	if err := json.Unmarshal(classesRaw, &st.VulnClasses); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var vc string
-		if err := rows.Scan(&vc); err != nil {
-			return nil, err
-		}
-		st.VulnClasses = append(st.VulnClasses, vc)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	sort.Strings(st.VulnClasses)
 
 	// Task dropdown: tasks that have findings, with description (empty after the
 	// task is deleted; the frontend falls back to the id) and count, the most
