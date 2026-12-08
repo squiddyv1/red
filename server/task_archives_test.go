@@ -3,12 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 func TestTaskArchiveAPIQueueListAndLimits(t *testing.T) {
@@ -84,5 +87,65 @@ func TestTaskArchiveAPIQueueListAndLimits(t *testing.T) {
 	recorder = request(http.MethodPost, "/api/tasks/archive/batch", string(body))
 	if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "100") {
 		t.Fatalf("oversized batch status=%d body=%s", recorder.Code, recorder.Body.String())
+	}
+}
+
+// archiveDeleteClient records Delete calls and lets a case choose the error.
+type archiveDeleteClient struct {
+	*stubSandboxClient
+	deleteFn func(context.Context, string) error
+}
+
+func (c *archiveDeleteClient) Delete(ctx context.Context, id string) (sandbox.DeleteResponse, error) {
+	c.stubSandboxClient.mu.Lock()
+	c.stubSandboxClient.deletes = append(c.stubSandboxClient.deletes, id)
+	c.stubSandboxClient.mu.Unlock()
+	return sandbox.DeleteResponse{Deleted: true}, c.deleteFn(ctx, id)
+}
+
+// Staging and restoring both move files under the worker's bind mount, so the
+// sandbox must be gone first; required mode fails closed without a client.
+func TestArchiveDeletesTaskSandboxBeforeStaging(t *testing.T) {
+	var gotID string
+	bounded := false
+	client := &archiveDeleteClient{
+		stubSandboxClient: &stubSandboxClient{},
+		deleteFn: func(ctx context.Context, id string) error {
+			gotID = id
+			_, bounded = ctx.Deadline()
+			return nil
+		},
+	}
+	s := &Server{ctx: context.Background(), sandboxMode: sandbox.ModeRequired, sandboxClient: client}
+	if err := s.releaseTaskArchiveSandbox("42"); err != nil {
+		t.Fatal(err)
+	}
+	if gotID != "42" || len(client.deletes) != 1 {
+		t.Fatalf("Delete id=%q calls=%v, want one call for 42", gotID, client.deletes)
+	}
+	if !bounded {
+		t.Fatal("sandbox deletion was not bounded by a deadline")
+	}
+
+	client.deleteFn = func(context.Context, string) error { return fmt.Errorf("gone: %w", sandbox.ErrNotFound) }
+	if err := s.releaseTaskArchiveSandbox("42"); err != nil {
+		t.Fatalf("ErrNotFound: %v", err)
+	}
+	wantErr := errors.New("runner failed")
+	client.deleteFn = func(context.Context, string) error { return wantErr }
+	if err := s.releaseTaskArchiveSandbox("42"); !errors.Is(err, wantErr) {
+		t.Fatalf("failure = %v, want %v", err, wantErr)
+	}
+
+	bare := &Server{ctx: context.Background(), sandboxMode: sandbox.ModeRequired}
+	if err := bare.releaseTaskArchiveSandbox("42"); !errors.Is(err, sandbox.ErrRunnerUnavailable) {
+		t.Fatalf("required without a client: %v", err)
+	}
+	off := &Server{ctx: context.Background(), sandboxMode: sandbox.ModeOff, sandboxClient: &archiveDeleteClient{
+		stubSandboxClient: &stubSandboxClient{},
+		deleteFn:          func(context.Context, string) error { t.Fatal("off mode called Delete"); return nil },
+	}}
+	if err := off.releaseTaskArchiveSandbox("42"); err != nil {
+		t.Fatal(err)
 	}
 }

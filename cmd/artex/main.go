@@ -162,7 +162,11 @@ func run() int {
 	}
 	// Tighten an existing key directory before running the isolation self-test: a
 	// host bind mount (typically 0755) masks the image's 0700.
-	keyLockErr := server.LockDownKeyDir(keyDir)
+	// The MITM CA key is tightened too, before traffic.Open exists to do it: a key
+	// an older version left world-readable (0644) would otherwise fail the
+	// self-test on upgrade. So are the transcripts and noa archives (whole
+	// conversations): Norma leaves them 0755/0644, readable by the executor.
+	keyLockErr := errors.Join(server.LockDownKeyDir(keyDir), server.LockDownCAKey(*dataDir), server.LockDownPrivateDataDirs(*dataDir))
 	// Before the listener opens and any agent runs: check that the isolation above
 	// holds (server/isolation.go). Where the host can isolate agents the start is
 	// fail-closed unless ARTEX_ALLOW_UNISOLATED=1; elsewhere it degrades and says so.

@@ -397,6 +397,9 @@ func (m *Manager) Enrich() *enrich.Engine { return m.enrich }
 // NewManager connects to PostgreSQL and, if proxyAddr is non-empty, starts the
 // traffic-recording proxy. PostgreSQL is required (it is the single data source).
 func NewManager(dir, proxyAddr string) (*Manager, error) {
+	// Before any agent or tool exists: Norma's Grep must not install an unpinned
+	// ripgrep at run time (datadir_private.go).
+	disableNormaRipgrepInstall()
 	// Resolve the data dir to an ABSOLUTE path up front. Every data path derives
 	// from it — notably the MITM CA cert, whose path is injected into worker shells
 	// (SSL_CERT_FILE/CURL_CA_BUNDLE) and read by WebFetch. A relative path (the
@@ -408,6 +411,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, err
+	}
+	// cmd/artex fails the start on this error unless the operator opts out; here it
+	// only logs, and covers every other way a Manager is built.
+	if err := LockDownPrivateDataDirs(dir); err != nil {
+		log.Printf("[data] keep transcripts and noa owner-only: %v", err)
 	}
 	dsn, source, err := pgdb.DSN()
 	if err != nil {

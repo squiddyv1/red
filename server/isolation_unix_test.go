@@ -276,6 +276,52 @@ func TestSkillTreeFailures(t *testing.T) {
 	}
 }
 
+func TestLockDownKeyDirRefusesSymlinkedKeyDir(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := LockDownKeyDir(link); err == nil {
+		t.Fatal("LockDownKeyDir accepted a symlinked key directory")
+	}
+	fi, err := os.Stat(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o755 {
+		t.Fatalf("the symlink target was chmodded to %o", fi.Mode().Perm())
+	}
+}
+
+func TestLockDownKeyDirNeverChmodsHardLink(t *testing.T) {
+	keys := filepath.Join(t.TempDir(), "keys")
+	if err := os.Mkdir(keys, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(t.TempDir(), "victim")
+	if err := os.WriteFile(victim, []byte("key"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(victim, filepath.Join(keys, "jwt.key")); err != nil {
+		t.Fatal(err)
+	}
+	if err := LockDownKeyDir(keys); err == nil {
+		t.Fatal("LockDownKeyDir accepted a hard-linked key")
+	}
+	fi, err := os.Stat(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o644 {
+		t.Fatalf("the hard-linked file was chmodded to %o through the key", fi.Mode().Perm())
+	}
+}
+
 // The spec carries the server's paths and the database name, never its password.
 func TestIsolationSpecHasNoPassword(t *testing.T) {
 	spec := isolationSpec(ExecPrivilege{Enabled: true, UID: 10001, GID: 10002}, IsolationTargets{

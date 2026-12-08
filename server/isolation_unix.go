@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/traffic"
 )
 
 // isolationProbeArg is the argv marker of the self-test probe:
@@ -87,6 +88,11 @@ func IsolationSelfTest(p ExecPrivilege, t IsolationTargets) error {
 // LockDownKeyDir ensures keyDir exists with mode 0700 and tightens an existing
 // directory (such as a host bind mount whose default 0755 masks the image's
 // 0700) plus any existing jwt.key / secret.key files inside it to 0600.
+//
+// The server runs as root, so nothing is changed by path: keyDir is opened under
+// a root at its parent, must be a real directory (not a symlink), and its mode
+// is changed through that descriptor; each key goes through traffic.RestrictFile.
+// A keyDir that is not a real directory fails the start.
 func LockDownKeyDir(keyDir string) error {
 	if strings.TrimSpace(keyDir) == "" {
 		return nil
@@ -94,24 +100,62 @@ func LockDownKeyDir(keyDir string) error {
 	if err := os.MkdirAll(keyDir, 0o700); err != nil {
 		return fmt.Errorf("create key dir %s: %w", keyDir, err)
 	}
-	if err := os.Chmod(keyDir, 0o700); err != nil {
+	clean := filepath.Clean(keyDir)
+	parent, err := os.OpenRoot(filepath.Dir(clean))
+	if err != nil {
+		return fmt.Errorf("open the parent of key dir %s: %w", keyDir, err)
+	}
+	defer parent.Close()
+	dir, err := traffic.OpenRealDir(parent, filepath.Base(clean))
+	if err != nil {
+		return fmt.Errorf("open key dir %s: %w", keyDir, err)
+	}
+	defer dir.Close()
+	d, err := dir.Open(".")
+	if err != nil {
+		return fmt.Errorf("open key dir %s: %w", keyDir, err)
+	}
+	err = d.Chmod(0o700)
+	d.Close()
+	if err != nil {
 		return fmt.Errorf("chmod 0700 key dir %s: %w", keyDir, err)
 	}
-	for _, name := range []string{"jwt.key", "secret.key"} {
-		p := filepath.Join(keyDir, name)
-		fi, err := os.Lstat(p)
-		if err != nil {
-			if os.IsNotExist(err) {
+	for _, name := range []string{jwtKeyFilename, "secret.key"} {
+		if err := traffic.RestrictFile(dir, name, 0o600); err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			return fmt.Errorf("stat key file %s: %w", p, err)
+			return fmt.Errorf("chmod 0600 key file %s: %w", filepath.Join(keyDir, name), err)
 		}
-		if fi.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("key file %s must not be a symlink", p)
+	}
+	return nil
+}
+
+// LockDownCAKey tightens the MITM CA private key under dataDir to 0600 before the
+// isolation self-test runs: traffic.Open would tighten it only afterwards, so a
+// key an older version left world-readable (0644) would fail the start on
+// upgrade. Every step stays under an os.Root at dataDir and the key is never
+// chmodded in place (traffic.RestrictCAKey), so a symlinked traffic/ or _ca/ or
+// a symlinked, hard-linked or non-regular key is refused rather than lead the
+// chmod outside the data directory. A missing key is fine.
+func LockDownCAKey(dataDir string) error {
+	if strings.TrimSpace(dataDir) == "" {
+		return nil
+	}
+	p := filepath.Join(dataDir, "traffic", "_ca", "mitmproxy-ca.pem")
+	root, err := os.OpenRoot(dataDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
-		if err := os.Chmod(p, 0o600); err != nil {
-			return fmt.Errorf("chmod 0600 key file %s: %w", p, err)
+		return fmt.Errorf("open data dir %s: %w", dataDir, err)
+	}
+	defer root.Close()
+	if err := traffic.RestrictCAKey(root, "traffic", "_ca"); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
 		}
+		return fmt.Errorf("chmod 0600 CA key %s: %w", p, err)
 	}
 	return nil
 }
