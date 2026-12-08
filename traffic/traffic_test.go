@@ -428,3 +428,38 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 		t.Fatalf("blobC still exists after last reference removed: %v", err)
 	}
 }
+
+// The recorded request head carries exactly one Host line: the request's, not
+// a copy of the map's. A non-canonical "host" key is a different header key and
+// is kept, as Del("Host") kept it.
+func TestRequestHeaderLinesHostNotDuplicated(t *testing.T) {
+	h := http.Header{
+		"Host":    []string{"stale.example"},
+		"host":    []string{"lower.example"},
+		"Accept":  []string{"application/json"},
+		"X-Trace": []string{"abc", "def"},
+	}
+	got := requestHeaderLinesOf(h, "url.example:8443", "raw.example")
+	if n := strings.Count(got, "Host: "); n != 1 {
+		t.Fatalf("Host lines = %d, want 1: %q", n, got)
+	}
+	if !strings.Contains(got, "Host: raw.example\n") {
+		t.Fatalf("raw Host not used: %q", got)
+	}
+	if strings.Contains(got, "stale.example") {
+		t.Fatalf("stale map Host kept: %q", got)
+	}
+	for _, want := range []string{"host: lower.example\n", "Accept: application/json\n", "X-Trace: abc\n", "X-Trace: def\n"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %q in %q", want, got)
+		}
+	}
+
+	got = requestHeaderLinesOf(h, "url.example:8443", "")
+	if !strings.Contains(got, "Host: url.example:8443\n") || strings.Count(got, "Host: ") != 1 {
+		t.Fatalf("url Host fallback: %q", got)
+	}
+	if got := requestHeaderLinesOf(nil, "", ""); got != "" {
+		t.Fatalf("no header, no host = %q, want empty", got)
+	}
+}
