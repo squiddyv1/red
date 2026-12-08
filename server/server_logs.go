@@ -11,9 +11,8 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// ssePingInterval is how often an open SSE stream emits a keep-alive and
-// re-checks the session token. A password change therefore closes an already
-// open stream within one interval. A variable so tests can shorten it.
+// ssePingInterval is the SSE keep-alive; each tick also re-checks the session, so
+// a password change closes an open stream within one interval.
 var ssePingInterval = 20 * time.Second
 
 // streamActivity is the live SSE tail: it replays history after ?since=<seq>, then

@@ -542,16 +542,14 @@ func TestQueryByType(t *testing.T) {
 	}
 }
 
-// TestQueryByTypeOrdering pins the list order: newest last_seen first, and the
-// id DESC tie-break for equal timestamps. The ::text projection of last_seen
-// must not capture the ORDER BY (see pageClause).
+// TestQueryByTypeOrdering pins the list order: newest last_seen first, id DESC on
+// a tie. The ::text projection must not capture the ORDER BY (see pageClause).
 func TestQueryByTypeOrdering(t *testing.T) {
 	d, av2, _ := testSetup(t)
 	defer d.Close()
 
 	stamp := time.Now().UnixNano()
-	// Far in the future so the rows sort first even in a database that already
-	// holds thousands of newer-than-2026 assets (the shared test DB does).
+	// Far in the future so these rows outrank the shared test DB's existing assets.
 	tie := time.Date(2099, time.March, 4, 10, 0, 0, 0, time.UTC)
 	older := tie.Add(-time.Hour)
 	var ids []int64
@@ -582,7 +580,7 @@ VALUES ('root_domain', $1, $1, $2) RETURNING id`,
 			}
 		}
 	}
-	// Two rows tie on last_seen and must come back id DESC; the older row last.
+	// The two tied rows must come back id DESC, then the older row.
 	want := []int64{ids[2], ids[0], ids[1]}
 	if !slices.Equal(got, want) {
 		t.Fatalf("QueryByType order = %v, want %v", got, want)

@@ -60,8 +60,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tid, _ := strconv.ParseInt(t.ID, 10, 64)
-	// Only the 200 rendered nodes need metadata and assets; a task can hold
-	// thousands of findings, and the old lookup scanned all of them.
+	// Only the rendered nodes need metadata; a task can hold thousands of findings.
 	meta, err := s.m.pg.FindingMetaByNodeIDs(tid, findingNodeIDs(f))
 	if err != nil {
 		log.Printf("[findings] task=%s meta: %v", t.ID, err)
@@ -118,7 +117,6 @@ func normFilter(v string) string {
 	return v
 }
 
-// findingNodeIDs collects the node ids of the findings about to be rendered.
 func findingNodeIDs(nodes []*db.Node) []int64 {
 	ids := make([]int64, 0, len(nodes))
 	for _, n := range nodes {

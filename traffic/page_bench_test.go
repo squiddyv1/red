@@ -1,9 +1,7 @@
 package traffic
 
-// Benchmarks for the console traffic list (GET /api/traffic) at realistic
-// volume: 50k exchanges spread over 40 hosts, a fifth of them carrying rewrite
-// trace rows. Seeding writes the same index tables Record() writes; the row
-// shape matches what the recorder stores (see record.go), so query plans match.
+// Benchmarks for the console traffic list (GET /api/traffic): 50k exchanges over
+// 40 hosts, a fifth with rewrite trace rows.
 //
 // Run: go test ./traffic -run '^$' -bench 'BenchmarkPage|BenchmarkCount|BenchmarkHosts' -cpu 1 -benchmem -count 5
 
@@ -78,8 +76,8 @@ func seedTrafficIndex(db *sql.DB) error {
 			return err
 		}
 	}
-	// A fifth of the exchanges carry an applied rewrite row: the page's
-	// per-row EXISTS probe over exchange_rewrites.
+	// A fifth of the exchanges carry an applied rewrite row: the page's per-row
+	// EXISTS probe over exchange_rewrites.
 	if _, err := tx.Exec(`INSERT INTO exchange_rewrites(exchange_id,seq,phase,outcome,action,field)
 SELECT id, 1, 'request', 'applied', 'set', 'header:X-Test' FROM exchanges WHERE (rowid % 5) = 0`); err != nil {
 		return err
@@ -90,8 +88,7 @@ SELECT id, 1, 'request', 'applied', 'set', 'header:X-Test' FROM exchanges WHERE 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	// Candidate indexes, measured when ARTEX_PERF_INDEX=1 to quantify the fix
-	// idea in the report. Baseline runs create none.
+	// Candidate indexes, created when ARTEX_PERF_INDEX=1 to quantify the fix.
 	if os.Getenv("ARTEX_PERF_INDEX") == "1" {
 		for _, ddl := range []string{
 			`CREATE INDEX IF NOT EXISTS bench_ex_ts_id ON exchanges(ts DESC, id DESC)`,
@@ -106,7 +103,7 @@ SELECT id, 1, 'request', 'applied', 'set', 'header:X-Test' FROM exchanges WHERE 
 }
 
 // TestTrafficPagePlans prints the SQLite plan for the count, the first page and
-// the host picker. It is a diagnostic, not an assertion: run it with -v.
+// the host picker; run it with -v.
 func TestTrafficPagePlans(t *testing.T) {
 	tr := benchTraffic(t)
 	where, args := tr.pageWhere(PageQuery{RespMin: -1, RespMax: -1})
@@ -135,7 +132,7 @@ func TestTrafficPagePlans(t *testing.T) {
 		}
 		rows.Close()
 	}
-	// Time the exact page SELECT with bound LIMIT/OFFSET vs literals.
+	// SQLite can plan bound LIMIT/OFFSET differently from literals.
 	base := `SELECT id,ts,host,method,url_template,url,status,content_type,resp_len,path,` + rewrittenExistsSQL + ` FROM exchanges` +
 		where + ` ORDER BY ts DESC, id DESC `
 	for _, c := range []struct {

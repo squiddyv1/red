@@ -98,14 +98,13 @@ CREATE TABLE IF NOT EXISTS exchange_rewrites (
   PRIMARY KEY (exchange_id, seq)
 );
 
--- Console traffic list (Page): ORDER BY ts DESC, id DESC. Without the trailing
--- id in an index the statement needs a temp b-tree, so OFFSET walks (and
--- rewrites) every skipped row.
+-- Console traffic list (Page) orders by ts DESC, id DESC; the trailing id avoids
+-- the temp b-tree that makes an OFFSET walk every skipped row.
 CREATE INDEX IF NOT EXISTS idx_ex_ts_id ON exchanges(ts DESC, id DESC);
 -- Console host picker (Hosts): GROUP BY host ORDER BY MAX(ts) DESC.
 CREATE INDEX IF NOT EXISTS idx_ex_host_ts ON exchanges(host, ts DESC);
--- The two indexes above lead with ts and host, so the single-column ones are
--- dropped to keep the per-exchange index writes at five.
+-- Both lead with ts or host, so the single-column indexes are redundant; the
+-- per-exchange write stays at five.
 DROP INDEX IF EXISTS idx_ex_ts;
 DROP INDEX IF EXISTS idx_ex_host;
 `

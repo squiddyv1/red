@@ -60,7 +60,7 @@ func (s *Server) stats(w http.ResponseWriter, r *http.Request) {
 
 	// per-task running state + heartbeat (distinct from "LLM configured").
 	// Count the states in SQL: loading every intent/goal payload just to read
-	// State transferred megabytes on each 5 s poll.
+	// State transfers megabytes per poll.
 	inFlight, _, _ := t.Store.IntentCounts()
 	goalsTotal, goalsMet, _ := t.Store.GoalCounts()
 	last := s.engine.LastActivity(t.ID)

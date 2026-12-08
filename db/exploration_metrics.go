@@ -145,9 +145,8 @@ func (d *DB) LastActivityAll() (map[int64]int64, error) {
 // GoalCounts is the goal summary for one exploration.
 type GoalCounts struct{ Total, Met int }
 
-// IntentCounts counts this exploration's intent nodes by state. It reads the
-// state column only, instead of materialising every intent payload just to look
-// at State (the /api/stats poll does this every few seconds).
+// IntentCounts counts this exploration's intent nodes by state without decoding
+// their payloads; /api/stats polls it every few seconds.
 func (s *ExplorationStore) IntentCounts() (running, total int, err error) {
 	err = s.db.QueryRow(`SELECT COUNT(*) FILTER (WHERE state='running'), COUNT(*)
 		FROM exploration_nodes WHERE exploration_id=$1 AND kind='intent'`, s.expID).
@@ -155,7 +154,7 @@ func (s *ExplorationStore) IntentCounts() (running, total int, err error) {
 	return running, total, err
 }
 
-// GoalCounts returns the goal total and how many are met, one indexed count.
+// GoalCounts returns the exploration's goal total and how many are met.
 func (s *ExplorationStore) GoalCounts() (total, met int, err error) {
 	err = s.db.QueryRow(`SELECT COUNT(*), COUNT(*) FILTER (WHERE state='met')
 		FROM exploration_nodes WHERE exploration_id=$1 AND kind='goal'`, s.expID).
@@ -205,9 +204,8 @@ func (d *DB) TaskListMetricsAll() (map[int64]TaskListMetrics, error) {
 			WHERE exploration_id=task.exploration_id AND kind='result'
 		) token_metrics ON true
 		LEFT JOIN LATERAL (
-			-- Qualify the table column: an unqualified created_at binds to the
-			-- bigint output alias above, so idx_act_latest cannot serve the order
-			-- and the planner sorts the task's entire activity history per row.
+			-- Qualify the column: an unqualified created_at binds to the bigint
+			-- alias above, so idx_act_latest cannot serve the order.
 			SELECT EXTRACT(EPOCH FROM activity.created_at)::bigint AS created_at
 			FROM activity
 			WHERE exploration_id=task.exploration_id

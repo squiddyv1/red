@@ -8,10 +8,8 @@ import (
 	"time"
 )
 
-// TestSSEPingRevokesSessionWithinOneInterval pins the streaming auth contract:
-// a stream verifies its token at connect, keeps going through keep-alives while
-// the token is valid, and closes within one ping interval after the password
-// version changes (which invalidates the old token).
+// TestSSEPingRevokesSessionWithinOneInterval: the stream survives keep-alives
+// while the token is valid and closes within one ping after the version changes.
 func TestSSEPingRevokesSessionWithinOneInterval(t *testing.T) {
 	oldPing := ssePingInterval
 	ssePingInterval = 50 * time.Millisecond
@@ -54,7 +52,6 @@ func TestSSEPingRevokesSessionWithinOneInterval(t *testing.T) {
 	case <-time.After(5 * ssePingInterval):
 	}
 
-	// A password change bumps the version; the next ping must end the stream.
 	s.pwdVersion.Store(1)
 	select {
 	case <-closed:

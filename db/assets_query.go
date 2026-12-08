@@ -68,9 +68,8 @@ func (s *AssetStore) CountByCompany(companyID int64, typ string) (int, error) {
 }
 
 func pageClause(args *[]any, limit, offset int) string {
-	// Qualify the table columns: the projected `last_seen::text` output column is
-	// also named last_seen, and an unqualified ORDER BY would sort the text cast
-	// instead of the timestamp, making the (type,last_seen,id) index unusable.
+	// Qualify the column: the projected last_seen::text output shares the name, so
+	// an unqualified ORDER BY sorts the text cast and the index cannot serve it.
 	q := ` ORDER BY assets.last_seen DESC, assets.id DESC`
 	if limit > 0 {
 		*args = append(*args, limit)

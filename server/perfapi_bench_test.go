@@ -1,17 +1,14 @@
 package server
 
-// Benchmarks for the console read paths: the HTTP handlers behind the task
-// list/detail, stats dashboard, findings, broadcast board, exploration graph,
-// activity history and assets. They run against a seeded PostgreSQL like
-// production; the seed is deterministic and created once per process.
+// Benchmarks for the console read paths: task list/detail, stats, findings,
+// broadcast board, exploration graph, activity history and assets, against a
+// seeded PostgreSQL (one exploration with 4k intents / 5k findings / 20k activity
+// rows, 150 other live tasks, 10k assets).
 //
-// Run (with PG configured, see the perf recipe):
+// Run (with PG configured):
 //
 //	ARTEX_PG_DSN=postgres://artex:testpass@127.0.0.1:55432/artexperf_api?sslmode=disable \
 //	go test ./server -run '^$' -bench 'BenchmarkAPI' -cpu 1 -benchmem -count 5
-//
-// The fixture is one exploration with 4k intents / 5k findings / 20k activity
-// rows plus 150 other live tasks and 10k assets, matching a busy install.
 
 import (
 	"context"
@@ -111,9 +108,8 @@ func (fx *apiFixture) seed(m *Manager) error {
 }
 
 // seedPerfVolume bulk-loads volume that mirrors a long-running task. It writes
-// the same tables the production insert paths write; 4k nodes / 20k activity
-// rows through AddNode/Activity one at a time would take minutes, and the shape
-// the queries see (payload size, state mix, index coverage) is what matters.
+// the same tables the production insert paths write; the shape the queries see
+// (payload size, state mix, index coverage) is what matters.
 func seedPerfVolume(pg *db.DB, taskID, expID int64) error {
 	var have int
 	if err := pg.QueryRow(`SELECT COUNT(*) FROM exploration_nodes WHERE exploration_id=$1 AND kind='intent'`, expID).Scan(&have); err != nil {
@@ -122,7 +118,7 @@ func seedPerfVolume(pg *db.DB, taskID, expID int64) error {
 	if have >= 4000 {
 		return nil
 	}
-	// 10k assets: 8k root domains + 2k HTTP services, spread over 40 companies.
+	// 10k assets: 8k root domains + 2k HTTP services.
 	if _, err := pg.Exec(`
 INSERT INTO assets(type, domain, root_domain, last_seen)
 SELECT 'root_domain', 'perf'||g||'.example.com', 'perf'||g||'.example.com', now() - (g||' minutes')::interval
@@ -138,8 +134,6 @@ ON CONFLICT DO NOTHING`); err != nil {
 		return err
 	}
 
-	// Nodes: goals, intents (the stats handler reads every intent row), facts,
-	// finding nodes and digests.
 	if _, err := pg.Exec(`
 INSERT INTO exploration_nodes(exploration_id, kind, payload, priority, state, origin, owner, created_at)
 SELECT $1, 'intent',
@@ -169,10 +163,9 @@ FROM generate_series(1,1000) g`, expID); err != nil {
 		return err
 	}
 
-	// Findings: 5k on the fixture task + 1k spread over other tasks. 500 of them
-	// also get a graph node (as the worker path creates them), so the task-scoped
-	// findings view exercises the node↔metadata join. The list query also counts
-	// finding_traffic_bindings per row, so seed bindings for a fifth of them.
+	// 5k findings on the fixture task + 1k spread over other tasks. 500 also get a
+	// graph node, so the task-scoped view exercises the node↔metadata join; a
+	// fifth carry traffic bindings for the per-row count.
 	if _, err := pg.Exec(`
 INSERT INTO exploration_nodes(exploration_id, kind, payload, state, created_at)
 SELECT $1, 'finding', jsonb_build_object('summary','Finding #'||g||' in /api/v1/resource/'||g,'severity','high'),
@@ -220,8 +213,7 @@ ON CONFLICT DO NOTHING`, taskID); err != nil {
 		return err
 	}
 
-	// Activity: 20k rows for the fixture exploration, plus 200 per other task so
-	// the task-list metrics query has real per-task work to aggregate.
+	// 20k activity rows for the fixture, plus 40 per other task.
 	if _, err := pg.Exec(`
 INSERT INTO activity(exploration_id, worker, kind, tool, summary, detail, metadata, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, created_at)
 SELECT $1, 'work'||(1 + g % 8),
@@ -248,8 +240,7 @@ FROM (SELECT id, exploration_id FROM tasks WHERE deleted_at IS NULL AND id <> $1
      generate_series(1,40) g`, taskID); err != nil {
 		return err
 	}
-	// Edges: a chain plus fan-out so the graph endpoint and its JSON encoding
-	// carry realistic volume.
+	// A chain plus fan-out so the graph endpoint and its JSON encoding carry volume.
 	if _, err := pg.Exec(`
 INSERT INTO exploration_edges(exploration_id, src_id, rel, dst_id)
 SELECT $1, a.id, 'yields', b.id
@@ -263,7 +254,6 @@ ON CONFLICT DO NOTHING`, expID); err != nil {
 	return nil
 }
 
-// doAPI issues one authenticated request against the shared handler.
 func (fx *apiFixture) doAPI(method, path string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, nil)
 	req.Header.Set("Authorization", "Bearer "+fx.tok)
@@ -274,7 +264,7 @@ func (fx *apiFixture) doAPI(method, path string) *httptest.ResponseRecorder {
 
 func benchRoute(b *testing.B, path string) {
 	fx := apiFixtureFor(b)
-	// Warm the route once so one-time setup (lazy task load) is not in b.N.
+	// Warm the route so one-time setup (lazy task load) is not in b.N.
 	if rec := fx.doAPI("GET", path); rec.Code != 200 {
 		b.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
 	}
@@ -378,10 +368,9 @@ func BenchmarkTokenDailyAll(b *testing.B) {
 	}
 }
 
-// BenchmarkTokenDailyAllWindow is BenchmarkTokenDailyAll with long-lived
-// history: result rows older than the 30-day window make the difference between
-// an all-result scan and a created_at range scan visible, matching an install
-// that has been running for a while.
+// BenchmarkTokenDailyAllWindow is BenchmarkTokenDailyAll over long-lived history:
+// result rows older than the 30-day window make the difference between an
+// all-result scan and a created_at range scan visible.
 func BenchmarkTokenDailyAllWindow(b *testing.B) {
 	fx := apiFixtureFor(b)
 	pg := fx.s.m.pg
@@ -413,9 +402,8 @@ FROM generate_series(1,200000) g`, task.ExplorationID); err != nil {
 	}
 }
 
-// TestPerfAPIExperiments measures candidate fixes on the live fixture and then
-// undoes them, so the report's "expected speedup" is measured, not guessed.
-// Run with ARTEX_PERF_INDEX=1 and -v.
+// TestPerfAPIExperiments measures candidate fixes on the live fixture and undoes
+// them, so the expected speedup is measured, not guessed. Needs ARTEX_PERF_INDEX=1.
 func TestPerfAPIExperiments(t *testing.T) {
 	if os.Getenv("ARTEX_PG_DSN") == "" || os.Getenv("ARTEX_PERF_INDEX") != "1" {
 		t.Skip("set ARTEX_PG_DSN and ARTEX_PERF_INDEX=1")
@@ -452,9 +440,8 @@ func TestPerfAPIExperiments(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Activity latest-activity: the LATERAL re-scans the whole per-task activity
-	// index and sorts it. MAX(created_at) / ORDER BY id DESC LIMIT 1 is O(1) at
-	// the index tail.
+	// The LATERAL re-scans the whole per-task activity index and sorts it;
+	// MAX(created_at) / ORDER BY id DESC LIMIT 1 is O(1) at the index tail.
 	var taskID int64
 	if err := pg.QueryRow(`SELECT id FROM tasks WHERE exploration_id=$1`, fix.exp).Scan(&taskID); err != nil {
 		t.Fatal(err)
@@ -472,8 +459,7 @@ func TestPerfAPIExperiments(t *testing.T) {
 		return pg.QueryRow(`SELECT EXTRACT(EPOCH FROM created_at)::bigint FROM activity WHERE exploration_id=$1 ORDER BY id DESC LIMIT 1`, fix.exp).Scan(&ts)
 	})
 
-	// Where does the assets page time actually go? Compare the full wide SELECT
-	// with a narrow one and with a scan of the same rows in Go.
+	// Split the assets page between the wide SELECT, a narrow one and a raw scan.
 	measure("assets raw narrow SELECT", func() error {
 		rows, err := pg.Query(`SELECT id,type,domain FROM assets WHERE type=$1 ORDER BY last_seen DESC, id DESC LIMIT 50`, "root_domain")
 		if err != nil {
@@ -512,8 +498,8 @@ FROM assets WHERE type=$1 ORDER BY last_seen DESC, id DESC LIMIT 50`, "root_doma
 		return rows.Err()
 	})
 	// The wide SELECT names its last expression `last_seen` (::text), so
-	// ORDER BY last_seen binds to that text output and cannot use the index.
-	// Qualifying the table column restores the index scan.
+	// ORDER BY last_seen binds to that output and cannot use the index; qualifying
+	// the table column restores the index scan.
 	measure("assets wide ORDER BY assets.last_seen", func() error {
 		rows, err := pg.Query(`SELECT id, type, COALESCE(domain,''), last_seen::text FROM assets WHERE type=$1 ORDER BY assets.last_seen DESC, assets.id DESC LIMIT 50`, "root_domain")
 		if err != nil {
@@ -532,8 +518,7 @@ FROM assets WHERE type=$1 ORDER BY last_seen DESC, id DESC LIMIT 50`, "root_doma
 	})
 
 	// Full task-list metrics query vs a variant whose latest-activity lateral
-	// orders by id (monotonic) instead of created_at, and whose running-intent
-	// count leans on a partial index.
+	// orders by id (monotonic) instead of created_at.
 	metricsSQL := func(latestOrder string) string {
 		return `SELECT task.exploration_id,
        COALESCE(token_metrics.input_tokens,0),
@@ -579,7 +564,8 @@ WHERE task.deleted_at IS NULL`
 		return rows.Err()
 	})
 
-	// Findings severity sort: CASE expression over the whole table. A partial
+	// Findings severity sort: CASE expression over the whole table, before and
+	// after an expression index.
 	measure("findings sev-sort before", func() error {
 		rows, err := pg.Query(`SELECT id FROM findings ORDER BY CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END DESC, created_at DESC, id DESC LIMIT 20`)
 		if err != nil {
@@ -606,7 +592,7 @@ WHERE task.deleted_at IS NULL`
 }
 
 // TestPerfAPIComponents times each store call behind the handlers so a handler's
-// cost can be split across its queries. Run with -v; times are medians of 20.
+// cost can be split across its queries; times are medians.
 func TestPerfAPIComponents(t *testing.T) {
 	if os.Getenv("ARTEX_PG_DSN") == "" {
 		t.Skip("ARTEX_PG_DSN unset")
@@ -666,8 +652,8 @@ func TestPerfAPIComponents(t *testing.T) {
 	})
 	median("tokens.TokenDailyAll(30)", func() error { _, err := pg.TokenDailyAll(30); return err })
 
-	// Scale test: findings grow without bound across tasks. Add 45k rows on a
-	// scratch task, measure the global list/stats at 50k total, then delete them.
+	// Findings grow without bound: add 45k rows on a scratch task and re-measure
+	// the global list/stats at 50k total.
 	var scratchTask int64
 	scratch, err := pg.CreateTask("perf-api-scale-scratch", "scratch", nil, 0, 0)
 	if err != nil {
@@ -676,8 +662,7 @@ func TestPerfAPIComponents(t *testing.T) {
 	}
 	scratchTask = scratch.ID
 	defer func() {
-		// DeleteTask is a soft delete; remove the rows explicitly so the fixture
-		// returns to its documented size.
+		// DeleteTask is a soft delete; drop the rows so the fixture keeps its size.
 		_, _ = pg.Exec(`DELETE FROM findings WHERE task_id=$1`, scratchTask)
 		_ = pg.DeleteTask(scratchTask)
 	}()
@@ -700,9 +685,9 @@ FROM generate_series(1,45000) g`, scratchTask); err != nil {
 }
 
 // TestPerfAPIExplain logs EXPLAIN (ANALYZE, BUFFERS) for the SQL behind the
-// handlers. The statements are the ones the db layer builds (copied here so the
-// plan can be read without tracing a request); keep them in sync with
-// db/findings.go, db/exploration_nodes.go and db/exploration_metrics.go.
+// handlers, copied from db/findings.go, db/exploration_nodes.go and
+// db/exploration_metrics.go so the plan can be read without tracing a request.
+// Keep the copies in sync.
 func TestPerfAPIExplain(t *testing.T) {
 	if os.Getenv("ARTEX_PG_DSN") == "" {
 		t.Skip("ARTEX_PG_DSN unset")
@@ -856,8 +841,8 @@ func (w *replayWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// BenchmarkSSELogReplay is the log stream's 1000-line catch-up. The baseline
-// verified the JWT once per line; the fix verifies at connect and on pings.
+// BenchmarkSSELogReplay is the log stream's 1000-line catch-up with the session
+// verified once at connect and on each ping, not per line.
 func BenchmarkSSELogReplay(b *testing.B) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	s := &Server{jwtKey: key}
@@ -881,8 +866,8 @@ func BenchmarkSSELogReplay(b *testing.B) {
 	}
 }
 
-// BenchmarkSessionOK measures the per-event token re-check the SSE handlers do
-// for every replayed row (streamActivity / streamLogs).
+// BenchmarkSessionOK measures the session check the SSE handlers run on each
+// keep-alive tick.
 func BenchmarkSessionOK(b *testing.B) {
 	fx := apiFixtureFor(b)
 	b.ResetTimer()

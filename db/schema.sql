@@ -1775,21 +1775,18 @@ CREATE TABLE IF NOT EXISTS risk_coverage_history (
 CREATE INDEX IF NOT EXISTS idx_risk_coverage_history_task ON risk_coverage_history(task_id, id);
 
 -- Asset lists (QueryByType / QueryByCompany / QueryByTask) page newest first.
--- The ORDER BY must name assets.last_seen (not the projected ::text alias) for
--- this to serve the scan+sort; the trailing id keeps the tie-break index-ordered.
+-- ORDER BY must name assets.last_seen for this to serve the scan+sort.
 CREATE INDEX IF NOT EXISTS idx_av2_type_seen_id ON assets(type, last_seen DESC, id DESC);
 
--- Global findings page: severity sort ranks critical>high>medium>low then newest;
--- an expression index matching FindingFilter.orderBy lets the page stream instead
--- of a seq scan + top-N heapsort.
+-- Global findings page: the severity-rank expression keeps the CASE sort off a
+-- seq scan + top-N heapsort.
 CREATE INDEX IF NOT EXISTS idx_findings_severity_rank ON findings (
     (CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) DESC,
     created_at DESC, id DESC);
 -- Global findings stat cards aggregate total/pending/report/severity counts and
--- the distinct vuln-class list in one scan; cover those columns for an index-only pass.
+-- the distinct vuln-class list in one pass; cover those columns for that pass.
 CREATE INDEX IF NOT EXISTS idx_findings_stats ON findings (severity, status, report_state, vulnclass);
 
--- Token dashboard (TokenDailyAll): SUM over kind='result' rows in a day window.
--- The existing result index is keyed by exploration_id, so the window predicate
--- read every result row ever recorded. This partial (created_at) index serves it.
+-- Token dashboard (TokenDailyAll) sums kind='result' rows in a day window; the
+-- existing result index is keyed by exploration_id, so a partial index serves it.
 CREATE INDEX IF NOT EXISTS idx_act_result_created ON activity(created_at) WHERE kind='result';

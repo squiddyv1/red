@@ -273,8 +273,8 @@ func TestAbsentPasswordVersionKeepsSessions(t *testing.T) {
 }
 
 func TestStreamLogsStopsWhenPasswordVersionChanges(t *testing.T) {
-	// The stream re-checks the session on its keep-alive tick (it does not parse
-	// the JWT per row), so shorten the interval to keep the test fast.
+	// The stream re-checks the session on its keep-alive tick, so shorten the
+	// interval to keep the test fast.
 	oldPing := ssePingInterval
 	ssePingInterval = 50 * time.Millisecond
 	defer func() { ssePingInterval = oldPing }()

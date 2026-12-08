@@ -9,9 +9,8 @@ import (
 	"testing"
 )
 
-// TestStatsCountsIntentAndGoalStates pins the per-task counters /api/stats
-// reports. They are computed with COUNT(*) FILTER instead of loading every node
-// payload, so the output must not change.
+// TestStatsCountsIntentAndGoalStates pins the counters /api/stats reports now that
+// they are computed with COUNT(*) FILTER instead of loading every node.
 func TestStatsCountsIntentAndGoalStates(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
@@ -27,14 +26,14 @@ func TestStatsCountsIntentAndGoalStates(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = m.pg.DeleteTask(taskID) }()
-	// Keep the engine away from the seeded states: a started task would claim the
-	// open intent and change the running count under the assertion.
+	// Keep the engine off the seeded states: a started task would claim the open
+	// intent and change the running count.
 	if err := m.SetTaskPaused(task.ID, true); err != nil {
 		t.Fatal(err)
 	}
 
-	// Construct the server before seeding: its restore pass resets "leftover"
-	// running intents, which would otherwise race the rows this test asserts on.
+	// Build the server before seeding: its restore pass resets "leftover" running
+	// intents and would race the rows this test asserts on.
 	s := New(context.Background(), m, t.TempDir(), t.TempDir(), t.TempDir())
 	token, err := signJWT(s.jwtKey)
 	if err != nil {

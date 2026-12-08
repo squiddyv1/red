@@ -32,10 +32,8 @@ func TestValidFindingReportState(t *testing.T) {
 	}
 }
 
-// TestFindingMetaByNodeIDsRestrictsLookup pins the page-scoped metadata query:
-// passing the rendered node ids returns exactly those rows, with the same
-// metadata the unrestricted lookup returns, so the handler can skip resolving
-// assets for findings that are not on the page.
+// TestFindingMetaByNodeIDsRestrictsLookup: the page-scoped lookup returns exactly
+// the requested rows, with the same metadata as the unrestricted one.
 func TestFindingMetaByNodeIDsRestrictsLookup(t *testing.T) {
 	d, err := Open(testDSN(t))
 	if err != nil {
