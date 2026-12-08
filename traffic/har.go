@@ -215,6 +215,72 @@ func (t *Traffic) ImportHAR(raw []byte, opts HARImportOptions) (HARImportResult,
 		return HARImportResult{}, fmt.Errorf("%w: HAR contains %d entries, exceeding limit of %d", ErrInvalidHAR, len(doc.Log.Entries), opts.MaxEntries)
 	}
 	var res HARImportResult
+
+	// Parse every entry up front: parsing is CPU work that needs no lock, and
+	// doing it first lets the whole document be recorded in one transaction.
+	prep := make([]preparedHAREntry, len(doc.Log.Entries))
+	for i, entry := range doc.Log.Entries {
+		ex, err := parseHAREntry(entry)
+		prep[i] = preparedHAREntry{raw: entry, ex: ex, err: err}
+	}
+
+	t.wmu.Lock()
+	res, err = t.importHARDocument(prep, opts)
+	t.wmu.Unlock()
+	if err == nil {
+		return res, nil
+	}
+	// The document transaction failed (a storage error, not an entry error).
+	// Record each entry in a transaction of its own, which is what the import
+	// used to do, so one bad entry cannot cost the whole document.
+	t.wmu.Lock()
+	res = t.importHARPrepared(prep, opts, t.insertHARExchangeLocked)
+	t.wmu.Unlock()
+	return res, nil
+}
+
+// preparedHAREntry is one HAR entry after parsing: ex is ready to insert unless
+// err says the entry is invalid.
+type preparedHAREntry struct {
+	raw HAREntry
+	ex  parsedHARExchange
+	err error
+}
+
+// importHARDocument records every entry of one HAR document in a single
+// transaction, so an import costs one commit instead of one per entry. A
+// statement failure is returned with nothing committed, and ImportHAR falls
+// back to per-entry transactions.
+func (t *Traffic) importHARDocument(prep []preparedHAREntry, opts HARImportOptions) (HARImportResult, error) {
+	tx, release, err := t.beginWriteTx()
+	if err != nil {
+		return HARImportResult{}, err
+	}
+	defer release()
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
+
+	var abort error
+	res := t.importHARPrepared(prep, opts, func(ex parsedHARExchange) (bool, error) {
+		inserted, err := t.insertHARExchangeTx(tx, ex)
+		if err != nil {
+			abort = err
+		}
+		return inserted, err
+	})
+	if abort != nil {
+		return res, abort
+	}
+	if err := tx.Commit(); err != nil {
+		return res, err
+	}
+	return res, nil
+}
+
+// importHARPrepared runs the per-entry accounting of an import over already
+// parsed entries, inserting through insert. It reproduces ImportHAR's counters
+// and byte caps exactly, whether the entries share one transaction or not.
+func (t *Traffic) importHARPrepared(prep []preparedHAREntry, opts HARImportOptions, insert func(parsedHARExchange) (bool, error)) HARImportResult {
+	var res HARImportResult
 	addErr := func(idx int, rawURL, reason string) {
 		if len(res.Errors) < maxHARImportErrors {
 			res.Errors = append(res.Errors, HARImportError{
@@ -226,26 +292,25 @@ func (t *Traffic) ImportHAR(raw []byte, opts HARImportOptions) (HARImportResult,
 	}
 
 	var totalBytes int64
-	for i, entry := range doc.Log.Entries {
-		parsed, err := parseHAREntry(entry)
-		if err != nil {
+	for i, p := range prep {
+		if p.err != nil {
 			res.Failed++
-			addErr(i, entry.Request.URL, err.Error())
+			addErr(i, p.raw.Request.URL, p.err.Error())
 			continue
 		}
-		entryBytes := int64(len(parsed.reqBody) + len(parsed.respBody))
+		entryBytes := int64(len(p.ex.reqBody) + len(p.ex.respBody))
 		if totalBytes+entryBytes > opts.MaxTotalBytes {
-			remaining := len(doc.Log.Entries) - i
+			remaining := len(prep) - i
 			res.Truncated = true
 			res.Skipped += remaining
-			addErr(i, entry.Request.URL, fmt.Sprintf("decoded body byte cap (%d bytes) reached; %d remaining entries skipped", opts.MaxTotalBytes, remaining))
+			addErr(i, p.raw.Request.URL, fmt.Sprintf("decoded body byte cap (%d bytes) reached; %d remaining entries skipped", opts.MaxTotalBytes, remaining))
 			break
 		}
 
-		inserted, err := t.insertHARExchange(parsed)
+		inserted, err := insert(p.ex)
 		if err != nil {
 			res.Failed++
-			addErr(i, entry.Request.URL, err.Error())
+			addErr(i, p.raw.Request.URL, err.Error())
 			continue
 		}
 		if !inserted {
@@ -255,9 +320,8 @@ func (t *Traffic) ImportHAR(raw []byte, opts HARImportOptions) (HARImportResult,
 		totalBytes += entryBytes
 		res.Imported++
 	}
-	return res, nil
+	return res
 }
-
 func decodeHARDocument(raw []byte) (HAR, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return HAR{}, fmt.Errorf("%w: empty HAR document", ErrInvalidHAR)

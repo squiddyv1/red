@@ -2,9 +2,14 @@ package traffic
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -790,5 +795,89 @@ func TestHARImportStripsAndRedactsURLUserinfo(t *testing.T) {
 	raw, _ := json.Marshal(doc)
 	if strings.Contains(string(raw), "supersecret") || strings.Contains(string(raw), "alice") {
 		t.Fatalf("exported HAR leaked userinfo: %s", string(raw))
+	}
+}
+
+// TestExportHAROrderAndBodies pins ExportHAR's observable output while the
+// per-exchange body lookup becomes one batched query: chronological order with
+// its id tie-break, inline bodies, spilled blobs and legacy-tree rows all have
+// to come back exactly as before.
+func TestExportHAROrderAndBodies(t *testing.T) {
+	tr, dir := openTraffic(t)
+	const host = "export-order.example"
+	insertEx := func(id string, ts int64, legacyPath string) {
+		t.Helper()
+		if _, err := tr.DB().Exec(`INSERT INTO exchanges(id,ts,host,method,url_template,url,status,content_type,req_len,resp_len,path)
+VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, ts, host, "GET", "/p", "http://"+host+"/p", 200, "application/json", 0, 0, legacyPath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insertBody := func(id, reqHead, respHead string, reqBody, respBody []byte, reqBlob, respBlob string) {
+		t.Helper()
+		if _, err := tr.DB().Exec(`INSERT INTO exchange_bodies(id,req_head,req_body,req_blob,resp_head,resp_body,resp_blob)
+VALUES(?,?,?,?,?,?,?)`, id, reqHead, reqBody, nullIfEmpty(reqBlob), respHead, respBody, nullIfEmpty(respBlob)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Inserted out of order on purpose: the export must sort by ts then id.
+	insertEx("har-zz", 5, "")
+	insertBody("har-zz", "GET /p HTTP/1.1\nHost: "+host+"\n", "HTTP/1.1 200 OK\nContent-Type: text/plain\n", nil, []byte("resp-zz"), "", "")
+	insertEx("har-aa", 5, "")
+	insertBody("har-aa", "GET /p HTTP/1.1\nHost: "+host+"\n", "HTTP/1.1 200 OK\nContent-Type: text/plain\n", nil, []byte("resp-aa"), "", "")
+	insertEx("har-mid", 3, "")
+	bigResp := bytes.Repeat([]byte("Z"), maxInlineBody+16)
+	sum := sha256.Sum256(bigResp)
+	hash := hex.EncodeToString(sum[:])
+	blobFile := filepath.Join(dir, "_blobs", "sha256", hash[:2], hash+".bin")
+	if err := os.MkdirAll(filepath.Dir(blobFile), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(blobFile, bigResp, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	insertBody("har-mid", "GET /p HTTP/1.1\nHost: "+host+"\n", "HTTP/1.1 200 OK\nContent-Type: text/plain\n", nil, []byte("preview"), "", hash)
+	insertEx("har-old", 1, filepath.Join(host, "GET", "har-old"))
+	legacyDir := filepath.Join(dir, host, "GET", "har-old")
+	if err := os.MkdirAll(legacyDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "request.http"), []byte("GET /old HTTP/1.1\nHost: "+host+"\n\nlegacy-req"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(legacyDir, "response.http"), []byte("HTTP/1.1 200 OK\n\nlegacy body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	doc, meta, err := tr.ExportHAR(PageQuery{RespMin: -1, RespMax: -1}, HARExportOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.Exported != 4 || meta.Truncated {
+		t.Fatalf("meta = %+v, want 4 exported, not truncated", meta)
+	}
+	gotIDs := make([]string, len(doc.Log.Entries))
+	for i, e := range doc.Log.Entries {
+		gotIDs[i] = e.ArtexExchangeID
+	}
+	wantIDs := []string{"har-old", "har-mid", "har-aa", "har-zz"}
+	if !slices.Equal(gotIDs, wantIDs) {
+		t.Fatalf("export order = %v, want %v", gotIDs, wantIDs)
+	}
+	if got := doc.Log.Entries[0].Response.Content.Text; got != "legacy body" {
+		t.Fatalf("legacy response body = %q, want legacy body", got)
+	}
+	if got := doc.Log.Entries[0].Request.URL; got != "http://"+host+"/p" {
+		t.Fatalf("legacy request url = %q", got)
+	}
+	mid := doc.Log.Entries[1].Response
+	if mid.Content.Size != len(bigResp) || mid.Content.Text != string(bigResp) || mid.BodySize != len(bigResp) {
+		t.Fatalf("blob response = size %d/%d, text %d bytes; want %d", mid.Content.Size, mid.BodySize, len(mid.Content.Text), len(bigResp))
+	}
+	for i, want := range []string{"resp-aa", "resp-zz"} {
+		got := doc.Log.Entries[2+i].Response.Content.Text
+		if got != want {
+			t.Fatalf("entry %d response = %q, want %q", 2+i, got, want)
+		}
 	}
 }
