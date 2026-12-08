@@ -85,7 +85,7 @@ update_docker(){
   docker compose build artex artex-runner
   docker compose --profile build-only build artex-worker artex-egress-proxy
   info "Recreating artex and artex-runner (schema migrates automatically on restart)…"
-  docker compose up -d artex
+  docker compose up -d artex artex-runner
   ok "Update complete → http://localhost:8787"
   info "Agent isolation is on by default: agent shells, custom tools and stdio MCP"
   info "servers run in a disposable per-task worker container (ARTEX_SANDBOX=required)."
