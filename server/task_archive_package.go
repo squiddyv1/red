@@ -12,6 +12,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -25,6 +26,11 @@ const (
 	maxArchiveFiles = 1_000_000
 	maxArchiveBytes = int64(1 << 47) // 128 TiB safety ceiling for corrupt headers.
 )
+
+// taskArchiveBeforeOpenHook is an optional test hook invoked with the payload-relative
+// name of each regular file immediately before writeTaskArchivePackage opens it,
+// allowing deterministic TOCTOU regression tests (always nil in production).
+var taskArchiveBeforeOpenHook func(name string)
 
 type archiveFileMove struct {
 	Source   string `json:"source"`
@@ -636,14 +642,23 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 		return 0, 0, "", err
 	}
 	tarWriter := tar.NewWriter(encoder)
-	walkErr := filepath.WalkDir(payloadDir, func(current string, entry fs.DirEntry, walkErr error) error {
+	// Code running as the executor uid can keep a working directory inside the moved
+	// run directory and swap a directory for a symlink after it was listed. Walk and
+	// open through a root anchored at the payload so no lookup can leave it, and check
+	// that each opened file is the one the walk saw.
+	root, err := os.OpenRoot(payloadDir)
+	if err != nil {
+		return 0, 0, "", err
+	}
+	defer root.Close()
+	walkErr := walkTaskArchiveRoot(root, ".", func(relative string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
-		relative, err := filepath.Rel(payloadDir, current)
-		if err != nil || relative == "." {
-			return err
+		if relative == "." {
+			return nil
 		}
+		current := filepath.Join(payloadDir, filepath.FromSlash(relative))
 		info, err := entry.Info()
 		if err != nil {
 			return err
@@ -666,7 +681,7 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 		if err != nil {
 			return err
 		}
-		header.Name = filepath.ToSlash(relative)
+		header.Name = relative
 		if err := tarWriter.WriteHeader(header); err != nil {
 			return err
 		}
@@ -674,8 +689,19 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 			return nil
 		}
 		originalSize += info.Size()
-		input, err := os.Open(current)
+		if taskArchiveBeforeOpenHook != nil {
+			taskArchiveBeforeOpenHook(relative)
+		}
+		input, err := root.Open(filepath.FromSlash(relative))
 		if err != nil {
+			return err
+		}
+		opened, err := input.Stat()
+		if err == nil && (!opened.Mode().IsRegular() || !os.SameFile(info, opened)) {
+			err = fmt.Errorf("task archive entry %s changed while it was packed", relative)
+		}
+		if err != nil {
+			_ = input.Close()
 			return err
 		}
 		_, copyErr := io.Copy(tarWriter, input)
@@ -714,6 +740,39 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 	}
 	committed = true
 	return originalSize, compressedSize, checksum, nil
+}
+
+// walkTaskArchiveRoot walks dir inside root like fs.WalkDir, in lexical order, with
+// slash-separated names. It does not go through root.FS(), which refuses names that
+// are not valid UTF-8, so a run tree holding such a file can still be archived as
+// before. Entries come from ReadDir on a handle opened in root, so their FileInfo is
+// read relative to that handle, never through a path that could leave the root.
+func walkTaskArchiveRoot(root *os.Root, dir string, fn fs.WalkDirFunc) error {
+	handle, err := root.Open(filepath.FromSlash(dir))
+	if err != nil {
+		return fn(dir, nil, err)
+	}
+	entries, err := handle.ReadDir(-1)
+	_ = handle.Close()
+	if err != nil {
+		return fn(dir, nil, err)
+	}
+	slices.SortFunc(entries, func(a, b fs.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	for _, entry := range entries {
+		name := entry.Name()
+		if dir != "." {
+			name = dir + "/" + name
+		}
+		if err := fn(name, entry, nil); err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			if err := walkTaskArchiveRoot(root, name, fn); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func extractTaskArchivePackage(path, expectedSHA, destination string) error {
