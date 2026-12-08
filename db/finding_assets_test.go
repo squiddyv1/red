@@ -400,3 +400,21 @@ func TestFindingCompanyScopeFilter(t *testing.T) {
 		t.Fatalf("stats under a nonexistent company: want 0, got %+v err=%v", st, err)
 	}
 }
+
+// A service asset on an IPv6 host needs brackets around the address before the
+// port, or "2001:db8::1:445" reads as a longer address.
+func TestAssetRowLabelBracketsIPv6ServicePort(t *testing.T) {
+	cases := []struct {
+		row  assetRow
+		want string
+	}{
+		{assetRow{kind: "service", ip: "2001:db8::1", port: 445}, "[2001:db8::1]:445"},
+		{assetRow{kind: "service", ip: "10.0.0.5", port: 445}, "10.0.0.5:445"},
+		{assetRow{kind: "service", domain: "smb.example.com", port: 445}, "smb.example.com:445"},
+	}
+	for _, c := range cases {
+		if got := c.row.label(); got != c.want {
+			t.Errorf("label(%+v) = %q, want %q", c.row, got, c.want)
+		}
+	}
+}
