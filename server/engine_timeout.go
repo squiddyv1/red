@@ -80,6 +80,14 @@ func (e *Engine) taskDeadline(t *Task) int64 {
 	return 0
 }
 
+// refreshTaskDeadline re-seeds the cached deadline from the live handle after an
+// admission moved deadline_at (the paused interval credited back on resume).
+func (e *Engine) refreshTaskDeadline(t *Task) {
+	if dl := t.lifecycleSnapshot().DeadlineAt; dl > 0 {
+		e.deadline.Store(t.ID, dl)
+	}
+}
+
 // resetTimeoutRevival clears only the per-run timeout state after PostgreSQL has
 // atomically committed timeout -> running and reset first_run_at/deadline_at. The
 // configured TimeoutSeconds remains on Task, so the next real Planner/Worker run
@@ -166,7 +174,9 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 }
 
 // deadlineCoordinator waits until the task's absolute deadline, then runs the settle
-// sequence. Absolute wall clock: it keeps counting through pauses.
+// sequence. The budget counts running time only: it never settles while the task
+// is user-paused, and resuming credits the paused interval back onto deadline_at,
+// so the deadline is re-read once the pause ends.
 func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 	for {
 		select {
@@ -176,6 +186,14 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 		}
 		if isTerminalStatus(e.m.TaskStatus(t.ID)) {
 			return // already finished (goals met / failed) — nothing to time out
+		}
+		// User pause only (lifecycle flag): Engine.IsPaused also covers the
+		// queue-admission and delete barriers, which do not freeze the budget.
+		if t.lifecycleSnapshot().Paused {
+			if sleepCtx(ctx, deadlinePollInterval) {
+				return
+			}
+			continue
 		}
 		dl := e.taskDeadline(t)
 		if dl <= 0 {
@@ -192,6 +210,11 @@ func (e *Engine) deadlineCoordinator(ctx context.Context, t *Task) {
 			if sleepCtx(ctx, nap) {
 				return
 			}
+			continue
+		}
+		if live := t.lifecycleSnapshot().DeadlineAt; live > dl {
+			// A resume credited the pause after this deadline was cached.
+			e.deadline.Store(t.ID, live)
 			continue
 		}
 		e.settleTask(ctx, t, false)
