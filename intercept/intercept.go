@@ -665,30 +665,72 @@ func judgeActionLabel(action string) string {
 // Returns (Decision, true) for the first matching enabled rule, or
 // (Decision{}, false) if no rule matches. When the rules cannot be loaded it
 // returns a deny.
+//
+// A deny or ask rule that may match a Bash command whose nested payloads run
+// past the decode limit (rulePossible) asks, see possibleDecision; a later rule
+// that actually matches still decides when it denies, since a deny is stricter
+// than that ask.
 func (i *Interceptor) Match(toolName string, input []byte) (Decision, bool) {
 	rules, err := i.rules()
 	if err != nil {
 		return storeUnreadableDecision(), true
 	}
+	var possible *Decision
 	for _, r := range rules {
-		if ruleMatches(r, toolName, input) {
-			msg := r.Message
-			if msg == "" {
-				msg = defaultMessage(r.Action, r.Name)
+		switch ruleMatchState(r, toolName, input) {
+		case ruleMatched:
+			if possible != nil && r.Action != "deny" {
+				// A possible match is an ask; it is stricter than an allow or
+				// ask that would let the call run at once.
+				continue
 			}
-			configJSON, _ := json.Marshal(r.InterceptRule)
-			return Decision{
-				RuleName: r.Name, ConfigDigest: digestInput(configJSON),
-				Action:         r.Action,
-				Message:        msg,
-				RuleID:         r.ID,
-				TimeoutEnabled: r.TimeoutEnabled,
-				TimeoutSeconds: r.TimeoutSeconds,
-				TimeoutAction:  r.TimeoutAction,
-			}, true
+			return ruleDecision(r), true
+		case rulePossible:
+			if possible == nil {
+				d := possibleDecision(r)
+				possible = &d
+			}
 		}
 	}
+	if possible != nil {
+		return *possible, true
+	}
 	return Decision{}, false
+}
+
+// ruleDecision builds the decision of a rule that matches.
+func ruleDecision(r compiledRule) Decision {
+	msg := r.Message
+	if msg == "" {
+		msg = defaultMessage(r.Action, r.Name)
+	}
+	configJSON, _ := json.Marshal(r.InterceptRule)
+	return Decision{
+		RuleName: r.Name, ConfigDigest: digestInput(configJSON),
+		Action:         r.Action,
+		Message:        msg,
+		RuleID:         r.ID,
+		TimeoutEnabled: r.TimeoutEnabled,
+		TimeoutSeconds: r.TimeoutSeconds,
+		TimeoutAction:  r.TimeoutAction,
+	}
+}
+
+// possibleDecision answers a deny or ask rule that may match a Bash command
+// whose nested payloads run past the decode limit: part of the command is only
+// known when it runs. An ask rule asks as configured. A deny rule asks too, and
+// its timeout action is deny: the command may or may not be the rule's, and
+// denying outright would also refuse every ordinary command nested this deeply
+// with no way to let one through, while the ask still runs nothing without an
+// operator's approval.
+func possibleDecision(r compiledRule) Decision {
+	d := ruleDecision(r)
+	if r.Action == "deny" {
+		d.Action = "ask"
+		d.TimeoutAction = "deny"
+	}
+	d.Message = "intercept rule [" + r.Name + "] may match this command: a nested shell payload runs past the decode limit, manual approval required"
+	return d
 }
 
 // builtinRulePrefix marks the rules seeded by the platform (db.seedDefaultInterceptRules
@@ -734,9 +776,29 @@ func (i *Interceptor) MatchBuiltin(toolName string, input []byte) (Decision, boo
 	return Decision{}, false
 }
 
+// ruleMatch is how a rule relates to one tool call.
+type ruleMatch int
+
+const (
+	ruleNoMatch ruleMatch = iota
+	// rulePossible: a deny or ask rule on the command text may match, because
+	// the Bash command holds a nested shell payload past the decode limit that
+	// could run the rule's command. It is an ask, never a deny or an allow.
+	rulePossible
+	ruleMatched
+)
+
+// ruleMatches reports whether r matches the call. rulePossible is not a match:
+// a caller with no approval path (MatchBuiltin) must not turn it into a deny.
 func ruleMatches(r compiledRule, toolName string, input []byte) bool {
+	return ruleMatchState(r, toolName, input) == ruleMatched
+}
+
+// ruleMatchState is ruleMatches keeping a deny or ask rule that may match a
+// command the decoder could not fully read apart from one that matches.
+func ruleMatchState(r compiledRule, toolName string, input []byte) ruleMatch {
 	if r.bad {
-		return true
+		return ruleMatched
 	}
 	var subject string
 	switch r.MatchTarget {
@@ -745,20 +807,29 @@ func ruleMatches(r compiledRule, toolName string, input []byte) bool {
 	case "tool_input":
 		subject = string(input)
 	default:
-		return false
+		return ruleNoMatch
 	}
 	if textRuleMatches(r, subject) {
-		return true
+		return ruleMatched
 	}
 	// Bash runs a command only after it removes quotes and backslashes and
 	// decodes $'...', so r\m -rf runs rm -rf. A deny or ask rule also meets the
 	// command decoded that way; an allow rule meets the text as written only,
 	// so decoding never widens what it allows.
 	if r.MatchTarget != "tool_input" || (r.Action != "deny" && r.Action != "ask") {
-		return false
+		return ruleNoMatch
 	}
-	decoded, ok := bashDecodedInput(toolName, input)
-	return ok && textRuleMatches(r, decoded)
+	decoded, ok, truncated := bashDecodedInput(toolName, input)
+	if !ok {
+		return ruleNoMatch
+	}
+	if textRuleMatches(r, decoded) {
+		return ruleMatched
+	}
+	if truncated {
+		return rulePossible
+	}
+	return ruleNoMatch
 }
 
 // textRuleMatches matches a regex or string rule against subject.
@@ -774,22 +845,23 @@ func textRuleMatches(r compiledRule, subject string) bool {
 // the shell decodes it (quote and backslash removal, line continuations,
 // ANSI-C $'...'), so a text rule written for "rm -rf" also meets r\m -rf. A
 // word that holds an expansion is kept as written. ok is false for another
-// tool, or when the command is empty or does not parse.
-func bashDecodedInput(toolName string, input []byte) (string, bool) {
+// tool, or when the command is empty or does not parse. truncated reports that
+// a nested shell payload past maxShellDecodeDepth was left unread.
+func bashDecodedInput(toolName string, input []byte) (string, bool, bool) {
 	if toolName != "Bash" {
-		return "", false
+		return "", false, false
 	}
 	var in map[string]json.RawMessage
 	if json.Unmarshal(input, &in) != nil {
-		return "", false
+		return "", false, false
 	}
 	var command string
 	if json.Unmarshal(in["command"], &command) != nil || strings.TrimSpace(command) == "" {
-		return "", false
+		return "", false, false
 	}
-	decoded, ok := decodeShellCommand(command)
+	decoded, ok, truncated := decodeShellCommand(command)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	marshal := func(v any) (string, bool) {
 		var sb strings.Builder
@@ -802,34 +874,38 @@ func bashDecodedInput(toolName string, input []byte) (string, bool) {
 	}
 	cmdJSON, ok := marshal(decoded)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	in["command"] = json.RawMessage(cmdJSON)
 	// "; " and not a newline: JSON writes a newline as \n, and its "n" would
 	// glue to the next word (no word boundary before "rm" in "\nrm"). No HTML
 	// escaping, so < > & read as they do in the input as written.
-	return marshal(in)
+	out, ok := marshal(in)
+	return out, ok, truncated
 }
 
 // maxShellDecodeDepth bounds how many nested shell -c or eval payloads the
-// decoder follows. Past it a deny or ask rule meets the raw text only.
+// decoder follows. A payload past it is left unread and the decode is
+// truncated, which makes a deny or ask rule a possible match that asks.
 const maxShellDecodeDepth = 3
 
 // decodeShellCommand decodes one Bash command the way the shell reads it: it
 // splits it into simple commands, removes quotes and backslashes, decodes
 // $'...' in each word, and follows the payload of a shell -c option or eval.
 // Commands are joined with "; " and their words with a single space.
-// Expansions are kept as written. ok is false when a quote is not closed.
-func decodeShellCommand(s string) (string, bool) {
+// Expansions are kept as written. ok is false when a quote is not closed;
+// truncated reports that a nested payload was not followed.
+func decodeShellCommand(s string) (string, bool, bool) {
 	return decodeShellCommandDepth(s, 0)
 }
 
 // decodeShellCommandDepth is decodeShellCommand plus the depth of nested shell
 // payloads already followed.
-func decodeShellCommandDepth(s string, depth int) (string, bool) {
+func decodeShellCommandDepth(s string, depth int) (string, bool, bool) {
 	var cmds, words []string
 	var word []byte
 	inWord := false
+	truncated := false
 	flushWord := func() {
 		if inWord {
 			words = append(words, string(word))
@@ -841,11 +917,17 @@ func decodeShellCommandDepth(s string, depth int) (string, bool) {
 		flushWord()
 		if len(words) > 0 {
 			cmds = append(cmds, strings.Join(words, " "))
-			if depth < maxShellDecodeDepth {
-				if payload, ok := shellPayload(words); ok {
-					if nested, ok := decodeShellCommandDepth(payload, depth+1); ok {
+			if payload, ok := shellPayload(words); ok && strings.TrimSpace(payload) != "" {
+				if depth < maxShellDecodeDepth {
+					nested, ok, nestedTruncated := decodeShellCommandDepth(payload, depth+1)
+					truncated = truncated || nestedTruncated
+					if ok {
 						cmds = append(cmds, nested)
 					}
+				} else {
+					// The payload may run the rule's command; nothing the
+					// decoder read shows it, so it is left undecided.
+					truncated = true
 				}
 			}
 			words = nil
@@ -928,7 +1010,7 @@ func decodeShellCommandDepth(s string, depth int) (string, bool) {
 		case '\'':
 			j := strings.IndexByte(s[i+1:], '\'')
 			if j < 0 {
-				return "", false
+				return "", false, false
 			}
 			word = append(word, s[i+1:i+1+j]...)
 			inWord = true
@@ -936,7 +1018,7 @@ func decodeShellCommandDepth(s string, depth int) (string, bool) {
 		case '"':
 			val, next, ok := decodeDoubleQuoted(s, i)
 			if !ok {
-				return "", false
+				return "", false, false
 			}
 			word = append(word, val...)
 			inWord = true
@@ -945,7 +1027,7 @@ func decodeShellCommandDepth(s string, depth int) (string, bool) {
 			if i+1 < len(s) && s[i+1] == '\'' {
 				val, next, ok := decodeANSIQuoted(s, i+1)
 				if !ok {
-					return "", false
+					return "", false, false
 				}
 				word = append(word, val...)
 				inWord = true
@@ -964,7 +1046,7 @@ func decodeShellCommandDepth(s string, depth int) (string, bool) {
 		case '`':
 			end, ok := scanBacktick(s, i)
 			if !ok {
-				return "", false
+				return "", false, false
 			}
 			word = append(word, s[i:end]...)
 			inWord = true
@@ -977,9 +1059,9 @@ func decodeShellCommandDepth(s string, depth int) (string, bool) {
 	}
 	flushCmd()
 	if len(cmds) == 0 {
-		return "", false
+		return "", false, false
 	}
-	return strings.Join(cmds, "; "), true
+	return strings.Join(cmds, "; "), true, truncated
 }
 
 // shellPayload returns the command line a simple command runs through a shell
