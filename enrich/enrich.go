@@ -150,13 +150,11 @@ func (e *Engine) SetSandboxPolicy(policy func(context.Context) *sandbox.EgressPo
 	e.sandboxPolicy = policy
 }
 
-// sandboxClient probes through the task's sandbox egress policy: every connection
-// is resolved, checked and pinned by the policy, with no proxy and no environment
-// proxy, so a proxy cannot route around it. The pinned address then goes through
-// the target gate's pinned dialer, as on the recording-proxy client: a probe
-// without a target scope is refused, and a gated scope still needs a pin. This
-// is the order the WebFetch and http tool sandbox dialers use. Redirects stay
-// off, as on the recording-proxy client.
+// sandboxClient probes through the task's sandbox egress policy: the policy
+// resolves, checks and pins every connection, with no proxy and no environment
+// proxy to route around it. The pinned address then goes through the target
+// gate's pinned dialer: a probe without a target scope is refused, and a gated
+// scope still needs a pin. Redirects stay off.
 func sandboxClient(policy *sandbox.EgressPolicy) *http.Client {
 	gate := intercept.PinnedDialer("enrich", true)
 	tr := &http.Transport{
@@ -281,12 +279,10 @@ func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 // ---- DNS ----
 
-// gateAllowsName is the target gate's decision on a name the panel is about to
-// resolve on its own. A lookup leaves the panel through its resolver, so it
-// takes the decision an HTTP probe of the name takes: the gate on the scope ctx
-// carries (intercept.LookupAllowed: no scope refuses, a gated scope needs the
-// name approved). An address is not resolved by the gate, so it passes here;
-// the sandbox policy checks it without a lookup.
+// gateAllowsName is the target gate's decision on a name the panel resolves on
+// its own: the decision a probe of the name takes (intercept.LookupAllowed, so
+// no scope refuses and a gated scope needs the name approved). An address has
+// nothing to resolve, so it passes; the sandbox policy checks it without a lookup.
 func (e *Engine) gateAllowsName(ctx context.Context, host string) error {
 	if isIPLiteral(host) {
 		return nil
@@ -310,7 +306,6 @@ func (e *Engine) lookupAllowed(ctx context.Context, host string) error {
 	return nil
 }
 
-// isIPLiteral reports whether host is an address, which has nothing to resolve.
 func isIPLiteral(host string) bool {
 	h := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(host), "]"), "[")
 	_, err := netip.ParseAddr(h)

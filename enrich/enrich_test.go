@@ -83,7 +83,6 @@ type countingDNS struct {
 	seen map[string]int
 }
 
-// startCountingDNS starts the server and returns it with its address.
 func startCountingDNS(t *testing.T) (*countingDNS, string) {
 	t.Helper()
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -124,8 +123,6 @@ func (s *countingDNS) waitFor(t *testing.T, name string) {
 	}
 }
 
-// engineAt builds the engine of a worker run with one worker, resolving through
-// the counting DNS server at addr.
 func engineAt(t *testing.T, addr string) *Engine {
 	t.Helper()
 	resolv, err := dnsx.New(dnsx.Options{
@@ -166,11 +163,10 @@ func testInterceptor(t *testing.T) *intercept.Interceptor {
 }
 
 // insert_assets queues a DNS lookup for every domain asset it writes. The lookup
-// leaves the panel through its resolver, past the sandbox egress boundary, so
-// under a gated scope a name nothing approved for the task (no pin, no stored
-// exemption, no operator-approved egress grant) must not be looked up: the
-// labels of the name are a channel to the name server of its domain. A name a
-// stored exemption approves is still resolved, on any of its ports.
+// leaves through the panel resolver, past the sandbox egress boundary, so under a
+// gated scope a name nothing approved for the task (no pin, stored exemption or
+// egress grant) must not be looked up: its labels are a channel to its name
+// server. A name a stored exemption approves is still resolved, on any port.
 func TestEnrichDNSRequiresApprovedName(t *testing.T) {
 	ic := testInterceptor(t)
 	prior, _, err := ic.Exemptions()

@@ -16,8 +16,8 @@ import (
 	"github.com/Autumn-27/artex/sandbox"
 )
 
-// sandboxOffScope is the target scope of a call whose gate is off: the sandbox
-// policy decides alone, as on a Task Scope whose gate was never switched on.
+// sandboxOffScope is the target scope of a call whose gate is off, so the
+// sandbox policy decides alone.
 func sandboxOffScope() context.Context {
 	return intercept.WithTargetScope(context.Background(), intercept.TargetScope{TaskID: "t1"})
 }

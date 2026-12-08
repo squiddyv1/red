@@ -35,11 +35,10 @@ func TestValidateExemptionHost(t *testing.T) {
 }
 
 // The lookup gate decides whether the panel may resolve a name on its own (the
-// DNS lookup of asset enrichment), before any lookup: under a gated scope a
-// name is looked up only when an active pin of the scope on any port of it, a
-// stored exemption on it or an operator-approved egress grant covers it, and
-// no asset block rule matches it. A derived exemption approves no lookup, and
-// an address is not a name.
+// DNS lookup of asset enrichment) before any lookup: under a gated scope a name
+// is looked up only when a pin of the scope on any port of it, a stored exemption
+// on it or an operator-approved egress grant covers it, and no asset block rule
+// matches it. A derived exemption approves no lookup, and an address is not a name.
 func TestLookupAllowedRequiresApprovedName(t *testing.T) {
 	cases := []struct {
 		name    string

@@ -135,9 +135,9 @@ func (i *Interceptor) SetExemptions(list []db.TargetExemption, changedBy string)
 }
 
 // exemptions is the exemption list as one gated call sees it. storedName holds
-// the host of every stored exemption: a stored exemption on the name on any of
-// its ports approves a lookup of the name (LookupAllowed), while a connection
-// needs one on its exact host and port (stored).
+// the host of every stored exemption: a stored exemption on the name on any port
+// approves a lookup of the name (LookupAllowed), while a connection needs one on
+// its exact host and port (stored).
 type exemptions struct {
 	derived    map[string]bool // db.TargetKey(host, port)
 	stored     map[string]bool

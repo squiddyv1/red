@@ -58,8 +58,8 @@ func TestInsertAssetsTriggersEnrichment(t *testing.T) {
 				if len(enr.resolved) != 1 || enr.resolved[0] != tc.wantDomain {
 					t.Fatalf("resolved %v, want [%s]", enr.resolved, tc.wantDomain)
 				}
-				// The lookup keeps the caller's context too: the engine decides
-				// on the target scope it carries whether the name may be resolved.
+				// The engine decides on the target scope carried here whether
+				// the name may be resolved.
 				if len(enr.resolveCtx) != 1 || enr.resolveCtx[0] != ctx {
 					t.Fatalf("lookup did not receive the caller context")
 				}

@@ -5,28 +5,21 @@ import (
 	"fmt"
 )
 
-// LookupAllowed decides whether the panel may resolve host, a name it looks up
-// on its own outside a tool call (the DNS lookup of asset enrichment), for the
-// target scope ctx carries. A lookup leaves the panel through its resolver,
-// past the sandbox egress boundary, so it follows the gate's rule for
-// resolving a name (targetCheck.run): no asset block rule matches the name,
-// and a stored exemption on the name on any of its ports, an operator-approved
-// egress grant of the task or an active pin of the scope on any port of it
-// approves it. A lookup has no port: an exemption on host:port already lets
-// the gate resolve the name for a call to that port, so it approves the
-// lookup on any port, as a pin does; a connection still needs the exemption
-// on its exact host and port. A derived exemption does not approve a lookup.
-// A name nothing approved is refused; no approval request is opened and
-// nothing is logged as a gate decision.
+// LookupAllowed decides whether the panel may resolve host on its own (the DNS
+// lookup of asset enrichment) for the target scope ctx carries. It follows the
+// gate's rule for resolving a name: no asset block rule matches it, and a pin of
+// the scope on any port of it, a stored exemption on any port of it, or an
+// operator-approved egress grant covers it. A lookup has no port, so an exemption
+// on host:port approves the name on any port, as a pin does; a connection still
+// needs its exact host and port. A derived exemption approves no lookup. A name
+// nothing approved is refused and opens no approval request.
 //
-// Everything is read when it is called, so a caller that queues the lookup
-// decides when the lookup runs: a pin or grant revoked in between stops it.
+// Everything is read when it is called, so a pin or grant revoked before a queued
+// lookup runs stops it.
 //
-// It fails closed like PinnedDialer for a scoped client: a nil context, a
-// context without a target scope and a gated scope without its gate are
-// refused. With the scope's gate off the gate does not decide, as for a
-// connection, and the lookup may run. A host that is not a name has nothing to
-// resolve and is refused under a gated scope.
+// It fails closed: a nil context, no target scope, or a gated scope without its
+// gate is refused. With the gate off the lookup may run; a non-name host is
+// refused under a gated scope.
 func LookupAllowed(ctx context.Context, host string) error {
 	if ctx == nil {
 		return lookupRefused(TargetGateUnavailable, host, "no target scope reached the lookup")
@@ -79,8 +72,6 @@ func (i *Interceptor) lookupAllowed(ctx context.Context, scope TargetScope, host
 	return nil
 }
 
-// targetNotApproved: a name the panel would resolve on its own is not
-// approved for the scope (LookupAllowed).
 const targetNotApproved = "TARGET_NOT_APPROVED"
 
 func lookupRefused(code, host, reason string) error {

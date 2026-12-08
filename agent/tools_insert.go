@@ -137,12 +137,11 @@ func insertAssetsRuleLoadFailure(err error) (actool.Result, bool) {
 // types the engine can act on are triggered — an IP, app, endpoint or non-HTTP
 // service has nothing to resolve or probe on its own.
 //
-// The trigger is best-effort by design: the engine dedups by cooldown, drops the
-// job when its queue is full, and gates both jobs on the target scope carried by
-// ctx: a lookup without a scope resolves nothing, and under a gated scope only a
-// name the scope approves when the job runs is resolved; a probe without a scope
-// dials nothing. A nil engine — no manager, or a tool set built outside a worker
-// run — is a no-op.
+// The trigger is best-effort by design: the engine dedups by cooldown, drops a
+// job when its queue is full, and gates both jobs on the target scope ctx
+// carries: a lookup with no scope resolves nothing, under a gated scope only a
+// name the scope approves when the job runs is resolved, and a probe with no
+// scope dials nothing. A nil engine is a no-op.
 func (t *ToolSet) triggerEnrichment(ctx context.Context, typ string, id int64, item assetInputItem) {
 	if t.enrich == nil || id <= 0 {
 		return
@@ -791,10 +790,10 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 // for injecting domain tools into agents (Auto, custom) that don't own a per-task
 // ToolSet. The caller provides real stores; tools are callable at taskID=0 scope.
 //
-// The coverage-only tools are excluded: every instance here is task-less by
-// construction, so record_coverage/list_untested_assets can only answer
-// "requires a task context". Registering them would re-inject the tool into a
-// run whose own ToolSet deliberately dropped it (coverage_enabled=false).
+// The coverage-only tools are excluded: this tool set is task-less, so
+// record_coverage/list_untested_assets can only answer "requires a task context"
+// and would be re-injected into a run whose own ToolSet dropped them
+// (coverage_enabled=false).
 func (t *ToolSet) AllDomainTools() []actool.CoreTool {
 	seen := map[string]bool{}
 	var out []actool.CoreTool

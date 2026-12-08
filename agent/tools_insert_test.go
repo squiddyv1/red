@@ -2,11 +2,10 @@ package agent
 
 import "testing"
 
-// AllDomainTools feeds the server-level registry that injects any bound domain
-// tool into an agent whose own ToolSet dropped it. Its ToolSet is task-less by
-// construction, so a coverage-only tool registered there can only answer
-// "requires a task context", and it re-injects record_coverage into a worker
-// whose coverage_enabled=false already filtered it out (#892).
+// AllDomainTools feeds the server-level registry that injects a bound domain tool
+// into an agent whose own ToolSet dropped it. Its ToolSet is task-less, so a
+// coverage-only tool there can only answer "requires a task context" and gets
+// re-injected into a run whose coverage_enabled=false filtered it out.
 func TestAllDomainToolsExcludesCoverageOnly(t *testing.T) {
 	ts := NewToolSet(nil, "")
 	all := ts.AllDomainTools()
