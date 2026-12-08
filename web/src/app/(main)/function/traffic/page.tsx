@@ -267,14 +267,6 @@ export default function TrafficPage() {
         .catch(() => {
           // Keep the last successful snapshot during transient refresh failures.
         });
-      api
-        .trafficHosts()
-        .then((r) => {
-          if (alive) setHosts(r.hosts ?? []);
-        })
-        .catch(() => {
-          // Keep the last successful host list during transient refresh failures.
-        });
     };
     load();
     const t = setInterval(() => {
@@ -301,6 +293,25 @@ export default function TrafficPage() {
     reloadTick,
     companyId,
   ]);
+
+  // The host picker is a full scan of the traffic index (~103 ms), so it only
+  // refreshes when the picker opens or a delete changes the host set — never on
+  // the 5 s page poll.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: pickerOpen/reloadTick are refresh triggers, not reads.
+  React.useEffect(() => {
+    let alive = true;
+    api
+      .trafficHosts()
+      .then((r) => {
+        if (alive) setHosts(r.hosts ?? []);
+      })
+      .catch(() => {
+        // Keep the last successful host list during transient refresh failures.
+      });
+    return () => {
+      alive = false;
+    };
+  }, [pickerOpen, reloadTick]);
 
   // Delete traffic for the current host filter (substring) or the checked
   // hosts (exact batch), then refetch.
