@@ -1,6 +1,8 @@
 package traffic
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -64,16 +66,17 @@ func (t *Traffic) RecordExternal(e ExternalExchange) error {
 	respHead := fmt.Sprintf("HTTP %d\n%s", status, headerLines(toHeaderMap(e.ResponseHeaders)))
 	respCT := e.ResponseHeaders["content-type"]
 
-	t.wmu.Lock()
-	defer t.wmu.Unlock()
-
-	// Bodies are spilled before the transaction opens, matching record().
-	reqB := t.spill([]byte(e.RequestBody), e.RequestHeaders["content-type"])
-	respB := t.spill([]byte(e.ResponseBody), respCT)
-
 	id, ts := t.nextExchangeID()
-
-	if err := t.insertExchange(id, ts, host, method, db.TemplatePath(u.EscapedPath()), u.String(), status, respCT, len(e.RequestBody), len(e.ResponseBody), reqHead, reqB, respHead, respB); err != nil {
+	w := &exchangeWrite{
+		id: id, ts: ts, host: host, method: method,
+		urlTemplate: db.TemplatePath(u.EscapedPath()), rawURL: u.String(),
+		status: status, contentType: respCT,
+		reqLen: len(e.RequestBody), respLen: len(e.ResponseBody),
+		reqHead: reqHead, reqBody: []byte(e.RequestBody), reqCT: e.RequestHeaders["content-type"],
+		respHead: respHead, respBody: []byte(e.ResponseBody), respCT: respCT,
+		done: make(chan struct{}),
+	}
+	if err := t.commitExchange(w); err != nil {
 		log.Printf("[traffic] failed to ingest %s: %v", u.String(), err)
 		return err
 	}
@@ -123,14 +126,48 @@ func isConstraintViolation(err error) bool {
 }
 
 // insertExchange writes the index row, the body row, blob references and the
-// FTS entry inside one transaction. record() and RecordExternal share it so
-// both capture paths stay byte-identical in storage layout. When the id is
-// already taken (more than 10,000 captures in one second, or a sequence reused
-// after a restart) the write is retried under the next sequence number instead
-// of replacing the earlier capture.
+// FTS entry of one exchange in its own transaction.
 func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
+	tx, release, err := t.beginWriteTx()
+	if err != nil {
+		return exchangeWriteErr("beginning transaction", err)
+	}
+	defer release()
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
+	if err := t.writeExchangeInTx(tx, id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB, extras...); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return exchangeWriteErr("committing", err)
+	}
+	return nil
+}
+
+// In WAL mode synchronous=NORMAL commits survive process death but not power
+// loss; it is a per-connection setting, so it is applied on the connection this
+// transaction owns.
+func (t *Traffic) beginWriteTx() (tx *sql.Tx, release func(), err error) {
+	ctx := context.Background()
+	conn, err := t.db.Conn(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	release = func() { _ = conn.Close() }
+	if _, err := conn.ExecContext(ctx, `PRAGMA synchronous=NORMAL`); err != nil {
+		release()
+		return nil, nil, err
+	}
+	tx, err = conn.BeginTx(ctx, nil)
+	if err != nil {
+		release()
+		return nil, nil, err
+	}
+	return tx, release, nil
+}
+
+func (t *Traffic) writeExchangeInTx(tx *sql.Tx, id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	for attempt := 0; attempt < maxExchangeIDAttempts; attempt++ {
-		err := t.insertExchangeOnce(id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB, extras...)
+		err := t.writeExchangeRows(tx, id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB, extras...)
 		if err == nil {
 			return nil
 		}
@@ -150,13 +187,7 @@ type exchangeTrace struct {
 	spill []storedBody
 }
 
-func (t *Traffic) insertExchangeOnce(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
-	tx, err := t.db.Begin()
-	if err != nil {
-		return exchangeWriteErr("beginning transaction", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // no-op once committed
-
+func (t *Traffic) writeExchangeRows(tx *sql.Tx, id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	// An id can repeat (seconds plus a rolling counter); the trace of the
 	// exchange it replaces must not stay attached to this one.
 	if _, err := tx.Exec(`DELETE FROM exchange_rewrites WHERE exchange_id=?`, id); err != nil {
@@ -202,10 +233,6 @@ VALUES(?,?,?,?,?,?,?)`,
 		if _, err := tx.Exec(`INSERT INTO ex_fts(rowid,content) VALUES(?,?)`, rowid, idx); err != nil {
 			return exchangeWriteErr("writing full-text index", err)
 		}
-	}
-
-	if err := tx.Commit(); err != nil {
-		return exchangeWriteErr("committing", err)
 	}
 	return nil
 }

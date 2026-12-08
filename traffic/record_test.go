@@ -2,11 +2,13 @@ package traffic
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	mproxy "github.com/lqqyt2423/go-mitmproxy/proxy"
@@ -178,5 +180,50 @@ func TestRecordProxyPathStoresCompleteExchange(t *testing.T) {
 	}
 	if n, err := tr.Count(); err != nil || n != len(cases) {
 		t.Fatalf("Count = %d (err %v), want %d", n, err, len(cases))
+	}
+}
+
+// record must not return before the exchange it wrote is committed.
+func TestRecordAcknowledgedRowsSurviveReopen(t *testing.T) {
+	dir := t.TempDir()
+	tr, err := Open(dir, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 64
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() {
+			tr.record(newFlow("durable.example.com", "GET", fmt.Sprintf("/item/%d", i),
+				nil, fmt.Appendf(nil, `{"row":%d}`, i)))
+		})
+	}
+	wg.Wait()
+	// Visible to an independent connection the moment record returns.
+	var before int
+	if err := tr.DB().QueryRow(`SELECT COUNT(*) FROM exchanges`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	if before != n {
+		t.Fatalf("after record returned, exchanges=%d, want %d", before, n)
+	}
+	if err := tr.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	reopened, err := Open(dir, "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	var exchanges, bodies int
+	if err := reopened.DB().QueryRow(`SELECT COUNT(*) FROM exchanges`).Scan(&exchanges); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.DB().QueryRow(`SELECT COUNT(*) FROM exchange_bodies`).Scan(&bodies); err != nil {
+		t.Fatal(err)
+	}
+	if exchanges != n || bodies != n {
+		t.Fatalf("after reopen exchanges=%d bodies=%d, want %d each", exchanges, bodies, n)
 	}
 }
