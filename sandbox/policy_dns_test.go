@@ -101,3 +101,16 @@ func TestCheckURLDNSDenialMessage(t *testing.T) {
 		t.Fatalf("CheckURL(lookup error) = %v, want the underlying lookup error", err)
 	}
 }
+
+// A scoped name that answers an address on the never-list is refused on both
+// paths, even when the address is public and no scope CIDR covers it.
+func TestNeverListAppliesToResolvedNames(t *testing.T) {
+	p := dnsPolicy(t, nil, map[string][]string{"wire.allowed.example": {"203.0.113.7"}})
+	p.Never = []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}
+	if _, err := p.ResolveAndCheck(context.Background(), "wire.allowed.example"); err == nil {
+		t.Fatal("ResolveAndCheck allowed a name answering a never-listed address")
+	}
+	if err := p.CheckURL(context.Background(), "https://wire.allowed.example/"); err == nil {
+		t.Fatal("CheckURL allowed a name answering a never-listed address")
+	}
+}
