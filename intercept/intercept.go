@@ -801,12 +801,12 @@ func bashDecodedInput(toolName string, input []byte) (string, bool) {
 // a quote is not closed.
 func decodeShellCommand(s string) (string, bool) {
 	var cmds, words []string
-	var word strings.Builder
+	var word []byte
 	inWord := false
 	flushWord := func() {
 		if inWord {
-			words = append(words, word.String())
-			word.Reset()
+			words = append(words, string(word))
+			word = word[:0]
 			inWord = false
 		}
 	}
@@ -816,6 +816,25 @@ func decodeShellCommand(s string) (string, bool) {
 			cmds = append(cmds, strings.Join(words, " "))
 			words = nil
 		}
+	}
+	// redirect reads one redirection at i, whose target the shell opens rather
+	// than passes as a word. The parsed form has no redirection, so a redirect
+	// whose > was JSON-escaped in the input as written is not read twice here.
+	redirect := func(i int) int {
+		// A file descriptor written against the operator (2>, 1>>) is part of
+		// the redirection, not a command word.
+		if inWord && allDigits(string(word)) {
+			word = word[:0]
+			inWord = false
+		}
+		flushWord()
+		for i < len(s) && strings.IndexByte("<>|&", s[i]) >= 0 {
+			i++
+		}
+		for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+			i++
+		}
+		return skipRedirectTarget(s, i)
 	}
 	i := 0
 	for i < len(s) {
@@ -827,7 +846,7 @@ func decodeShellCommand(s string) (string, bool) {
 		case '\n':
 			flushCmd()
 			i++
-		case ';', '&', '|', '(', ')':
+		case ';', '|', '(', ')':
 			// Control operators end the current simple command. Shell syntax
 			// grouped here is only ever a separator for a text rule.
 			flushCmd()
@@ -835,9 +854,21 @@ func decodeShellCommand(s string) (string, bool) {
 			for i < len(s) && s[i] == c {
 				i++
 			}
+		case '&':
+			if i+1 < len(s) && s[i+1] == '>' {
+				i = redirect(i)
+				continue
+			}
+			flushCmd()
+			i++
+			for i < len(s) && s[i] == '&' {
+				i++
+			}
+		case '<', '>':
+			i = redirect(i)
 		case '#':
 			if inWord {
-				word.WriteByte(c)
+				word = append(word, c)
 				i++
 				continue
 			}
@@ -854,7 +885,7 @@ func decodeShellCommand(s string) (string, bool) {
 				continue
 			}
 			if i+1 < len(s) {
-				word.WriteByte(s[i+1])
+				word = append(word, s[i+1])
 				inWord = true
 				i += 2
 				continue
@@ -865,7 +896,7 @@ func decodeShellCommand(s string) (string, bool) {
 			if j < 0 {
 				return "", false
 			}
-			word.WriteString(s[i+1 : i+1+j])
+			word = append(word, s[i+1:i+1+j]...)
 			inWord = true
 			i += j + 2
 		case '"':
@@ -873,7 +904,7 @@ func decodeShellCommand(s string) (string, bool) {
 			if !ok {
 				return "", false
 			}
-			word.WriteString(val)
+			word = append(word, val...)
 			inWord = true
 			i = next
 		case '$':
@@ -882,7 +913,7 @@ func decodeShellCommand(s string) (string, bool) {
 				if !ok {
 					return "", false
 				}
-				word.WriteString(val)
+				word = append(word, val...)
 				inWord = true
 				i = next
 				continue
@@ -893,7 +924,7 @@ func decodeShellCommand(s string) (string, bool) {
 				continue
 			}
 			end := scanExpansion(s, i)
-			word.WriteString(s[i:end])
+			word = append(word, s[i:end]...)
 			inWord = true
 			i = end
 		case '`':
@@ -901,11 +932,11 @@ func decodeShellCommand(s string) (string, bool) {
 			if !ok {
 				return "", false
 			}
-			word.WriteString(s[i:end])
+			word = append(word, s[i:end]...)
 			inWord = true
 			i = end
 		default:
-			word.WriteByte(c)
+			word = append(word, c)
 			inWord = true
 			i++
 		}
@@ -915,6 +946,75 @@ func decodeShellCommand(s string) (string, bool) {
 		return "", false
 	}
 	return strings.Join(cmds, "; "), true
+}
+
+// skipRedirectTarget returns the index after the target word of a redirection
+// whose operator ends at i. A duplicated descriptor (&1) is consumed with it.
+func skipRedirectTarget(s string, i int) int {
+	if i < len(s) && s[i] == '&' {
+		i++
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			i++
+		}
+		return i
+	}
+	for i < len(s) {
+		switch c := s[i]; c {
+		case ' ', '\t', '\r', '\n', ';', '|', '&', '(', ')', '<', '>':
+			return i
+		case '\\':
+			if i+1 < len(s) {
+				i += 2
+				continue
+			}
+			return i + 1
+		case '\'':
+			k := strings.IndexByte(s[i+1:], '\'')
+			if k < 0 {
+				return len(s)
+			}
+			i += k + 2
+		case '"':
+			i++
+			for i < len(s) && s[i] != '"' {
+				if s[i] == '\\' && i+1 < len(s) {
+					i++
+				}
+				i++
+			}
+			if i < len(s) {
+				i++
+			}
+		case '$':
+			if i+1 < len(s) && (s[i+1] == '{' || s[i+1] == '(') {
+				i = scanExpansion(s, i)
+				continue
+			}
+			i++
+		case '`':
+			if end, ok := scanBacktick(s, i); ok {
+				i = end
+				continue
+			}
+			i++
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+// allDigits reports whether s is one or more decimal digits.
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // decodeDoubleQuoted decodes one "..." word body, starting at the opening
