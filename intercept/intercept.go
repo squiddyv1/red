@@ -794,12 +794,22 @@ func bashDecodedInput(toolName string, input []byte) (string, bool) {
 	return marshal(in)
 }
 
+// maxShellDecodeDepth bounds how many nested shell -c or eval payloads the
+// decoder follows. Past it a deny or ask rule meets the raw text only.
+const maxShellDecodeDepth = 3
+
 // decodeShellCommand decodes one Bash command the way the shell reads it: it
-// splits it into simple commands, removes quotes and backslashes and decodes
-// $'...' in each word, and joins the simple commands with "; " and the words
-// of each with a single space. Expansions are kept as written. ok is false when
-// a quote is not closed.
+// splits it into simple commands, removes quotes and backslashes, decodes
+// $'...' in each word, and follows the payload of a shell -c option or eval.
+// Commands are joined with "; " and their words with a single space.
+// Expansions are kept as written. ok is false when a quote is not closed.
 func decodeShellCommand(s string) (string, bool) {
+	return decodeShellCommandDepth(s, 0)
+}
+
+// decodeShellCommandDepth is decodeShellCommand plus the depth of nested shell
+// payloads already followed.
+func decodeShellCommandDepth(s string, depth int) (string, bool) {
 	var cmds, words []string
 	var word []byte
 	inWord := false
@@ -814,6 +824,13 @@ func decodeShellCommand(s string) (string, bool) {
 		flushWord()
 		if len(words) > 0 {
 			cmds = append(cmds, strings.Join(words, " "))
+			if depth < maxShellDecodeDepth {
+				if payload, ok := shellPayload(words); ok {
+					if nested, ok := decodeShellCommandDepth(payload, depth+1); ok {
+						cmds = append(cmds, nested)
+					}
+				}
+			}
 			words = nil
 		}
 	}
@@ -946,6 +963,159 @@ func decodeShellCommand(s string) (string, bool) {
 		return "", false
 	}
 	return strings.Join(cmds, "; "), true
+}
+
+// shellPayload returns the command line a simple command runs through a shell
+// -c option or eval, given the decoded words of that command. A command name
+// may carry a path prefix, and wrappers such as sudo or env may precede it.
+func shellPayload(words []string) (string, bool) {
+	words = dropAssignments(words)
+	for len(words) > 0 {
+		switch pathBase(words[0]) {
+		case "sh", "bash", "dash", "zsh", "ksh", "ash", "mksh":
+			return shellCPayload(words[1:])
+		case "eval":
+			if len(words) > 1 {
+				return strings.Join(words[1:], " "), true
+			}
+			return "", false
+		case "sudo", "env", "nohup", "command", "exec", "timeout", "nice", "setsid":
+			words = skipWrapper(words)
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// shellCPayload returns the argument of a -c option found in a shell's option
+// list, alone or inside a cluster such as -lc or -ec.
+func shellCPayload(args []string) (string, bool) {
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if a == "--" || a == "-" || !strings.HasPrefix(a, "-") {
+			return "", false
+		}
+		if strings.HasPrefix(a, "--") {
+			// Long options take their value inline or, for these two, next.
+			if a == "--rcfile" || a == "--init-file" {
+				i++
+			}
+			continue
+		}
+		for j := 1; j < len(a); j++ {
+			switch a[j] {
+			case 'c':
+				if i+1 < len(args) {
+					return args[i+1], true
+				}
+				return "", false
+			case 'o', 'O':
+				// -o option-name and -O shopt-option take the rest of the
+				// cluster as their value, or the next word when it ends here.
+				if j+1 == len(a) {
+					i++
+				}
+				j = len(a)
+			}
+		}
+	}
+	return "", false
+}
+
+// skipWrapper drops the wrapper command and its own arguments, returning the
+// words of the command it runs.
+func skipWrapper(words []string) []string {
+	name := pathBase(words[0])
+	args := words[1:]
+	i := 0
+	for i < len(args) && strings.HasPrefix(args[i], "-") && args[i] != "-" {
+		opt := args[i]
+		i++
+		if opt != "--" && wrapperOptionTakesArg(name, opt) && i < len(args) {
+			i++
+		}
+	}
+	if name == "timeout" && i < len(args) {
+		// timeout's first operand is the duration, not the command.
+		i++
+	}
+	if name == "env" {
+		for i < len(args) && isAssignment(args[i]) {
+			i++
+		}
+	}
+	return args[i:]
+}
+
+// wrapperOptionTakesArg reports whether a wrapper option consumes the next
+// word. An option written as --name=value or -n5 already carries its value.
+func wrapperOptionTakesArg(wrapper, opt string) bool {
+	if strings.IndexByte(opt, '=') >= 0 {
+		return false
+	}
+	switch wrapper {
+	case "sudo":
+		switch opt {
+		case "-u", "--user", "-g", "--group", "-p", "--prompt", "-C", "--close-from",
+			"-h", "--host", "-r", "--role", "-t", "--type", "-U", "--other-user",
+			"-T", "--command-timeout", "-R", "--chroot", "-D", "--chdir":
+			return true
+		}
+	case "env":
+		switch opt {
+		case "-u", "--unset", "-C", "--chdir", "-S", "--split-string":
+			return true
+		}
+	case "timeout":
+		switch opt {
+		case "-s", "--signal", "-k", "--kill-after":
+			return true
+		}
+	case "nice":
+		switch opt {
+		case "-n", "--adjustment":
+			return true
+		}
+	case "exec":
+		return opt == "-a"
+	}
+	return false
+}
+
+// dropAssignments drops leading NAME=value words, which the shell applies
+// before it runs the command.
+func dropAssignments(words []string) []string {
+	for len(words) > 0 && isAssignment(words[0]) {
+		words = words[1:]
+	}
+	return words
+}
+
+// isAssignment reports whether w is a NAME=value assignment word.
+func isAssignment(w string) bool {
+	i := strings.IndexByte(w, '=')
+	if i <= 0 {
+		return false
+	}
+	for j := 0; j < i; j++ {
+		c := w[j]
+		switch {
+		case c == '_', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+		case j > 0 && c >= '0' && c <= '9':
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// pathBase returns the last path element of a command word.
+func pathBase(w string) string {
+	if i := strings.LastIndexByte(w, '/'); i >= 0 {
+		return w[i+1:]
+	}
+	return w
 }
 
 // skipRedirectTarget returns the index after the target word of a redirection
