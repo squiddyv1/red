@@ -485,3 +485,85 @@ func TestCreateConflictReclaimsByIDNotName(t *testing.T) {
 		})
 	}
 }
+
+// fakeRecoveredDocker is a Docker API for a runner restart: Recover finds a
+// stopped worker and an old proxy; the proxy is recreated, and the recovered
+// worker must be started before its first exec.
+type fakeRecoveredDocker struct {
+	mu            sync.Mutex
+	workerStarted bool
+	execStarted   bool
+}
+
+func (f *fakeRecoveredDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	labels := func(component string) map[string]string {
+		return map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "t1", LabelComponent: component}
+	}
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/containers/json":
+		_ = json.NewEncoder(w).Encode([]any{
+			map[string]any{"Id": "proxy-old", "Labels": labels(ComponentProxy), "State": "exited"},
+			map[string]any{"Id": "worker-old", "Labels": labels(ComponentWorker), "State": "exited"},
+		})
+	case r.Method == http.MethodGet && r.URL.Path == "/networks":
+		_, _ = w.Write([]byte(`[{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}}]`))
+	case r.Method == http.MethodGet && r.URL.Path == "/networks/artex-task-t1":
+		_ = json.NewEncoder(w).Encode(map[string]any{"Internal": true, "Labels": map[string]string{
+			LabelManagedBy: ManagedByRunner, LabelTask: "t1",
+		}})
+	case r.Method == http.MethodGet && r.URL.Path == "/networks/egress-net":
+		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/create":
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": r.URL.Query().Get("name") + "-id"})
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/worker-old/exec":
+		if !f.workerStarted {
+			http.Error(w, "worker is not running", http.StatusConflict)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "exec-1"})
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/worker-old/start":
+		f.workerStarted = true
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/logs"):
+		_, _ = w.Write(dockerLogFrame(2, EgressProxyReadyMark+"\n"))
+	case r.Method == http.MethodPost && r.URL.Path == "/exec/exec-1/start":
+		f.execStarted = true
+		w.WriteHeader(http.StatusOK)
+	case r.Method == http.MethodGet && r.URL.Path == "/exec/exec-1/json":
+		_, _ = w.Write([]byte(`{"ExitCode":0,"Running":false}`))
+	case r.Method == http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// TestRecoveredWorkerIsStarted: Recover records a worker ID but not the scope,
+// so the first exec after a runner restart reconciles the proxy and must start
+// the tracked worker before reusing it. A stopped container answers 409.
+func TestRecoveredWorkerIsStarted(t *testing.T) {
+	f := &fakeRecoveredDocker{}
+	b := newDockerBackendHandler(t, f)
+	if n, err := b.Recover(context.Background()); err != nil || n != 1 {
+		t.Fatalf("Recover = %d, %v, want 1 task", n, err)
+	}
+	res, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000})
+	if err != nil {
+		t.Fatalf("Exec after recovery: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, want 0", res.ExitCode)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.workerStarted {
+		t.Fatal("the recovered worker was reused without being started")
+	}
+	if !f.execStarted {
+		t.Fatal("the exec never started")
+	}
+}
