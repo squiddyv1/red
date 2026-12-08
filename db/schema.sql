@@ -101,7 +101,6 @@ CREATE INDEX IF NOT EXISTS idx_av2_technologies ON assets USING GIN(technologies
 CREATE INDEX IF NOT EXISTS idx_av2_bound_domains ON assets USING GIN(bound_domains) WHERE type = 'ip';
 CREATE INDEX IF NOT EXISTS idx_av2_open_ports   ON assets USING GIN(open_ports)    WHERE type = 'ip';
 CREATE INDEX IF NOT EXISTS idx_av2_last_seen    ON assets(last_seen DESC);
-CREATE INDEX IF NOT EXISTS idx_av2_type_seen    ON assets(type, last_seen DESC);
 ALTER TABLE assets ADD COLUMN IF NOT EXISTS company_source TEXT;
 UPDATE assets SET company_source = 'explicit' WHERE company_source IS NULL;
 ALTER TABLE assets ALTER COLUMN company_source SET DEFAULT 'explicit';
@@ -1771,6 +1770,9 @@ CREATE INDEX IF NOT EXISTS idx_risk_coverage_history_task ON risk_coverage_histo
 -- Asset lists (QueryByType / QueryByCompany / QueryByTask) page newest first.
 -- ORDER BY must name assets.last_seen for this to serve the scan+sort.
 CREATE INDEX IF NOT EXISTS idx_av2_type_seen_id ON assets(type, last_seen DESC, id DESC);
+-- (type, last_seen DESC) is a prefix of the index above; keeping both costs an
+-- extra index write on every asset upsert.
+DROP INDEX IF EXISTS idx_av2_type_seen;
 
 -- Global findings page: the severity-rank expression keeps the CASE sort off a
 -- seq scan + top-N heapsort.
