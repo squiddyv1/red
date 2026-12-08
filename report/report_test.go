@@ -1,6 +1,7 @@
 package report
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -44,4 +45,65 @@ func TestReportExcludesTriagedAwayFindings(t *testing.T) {
 	if !strings.Contains(md, "Confirmed findings: **0**") || !strings.Contains(md, "_No vulnerabilities confirmed this time._") {
 		t.Errorf("all-triaged report still claims findings:\n%s", md)
 	}
+}
+
+// pocNode builds a finding node whose evidence PoC is the given text.
+func pocNode(id int64, poc string) *db.Node {
+	payload, err := json.Marshal(map[string]any{
+		"vulnclass": "cwe-79",
+		"name":      "poc",
+		"severity":  "high",
+		"summary":   "s",
+		"evidence":  map[string]any{"poc": poc},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return &db.Node{ID: id, Kind: db.KindFinding, Payload: payload}
+}
+
+// Evidence is agent- and target-controlled. A PoC that contains its own ``` line
+// must be wrapped in a longer fence, or the fence closes early and the rest of
+// the PoC renders as live Markdown (a forged section, a phishing link).
+func TestFencedBlockOutgrowsInnerFences(t *testing.T) {
+	cases := []struct {
+		name string
+		poc  string
+		want int // backticks in the fence around the PoC
+	}{
+		{"no backticks", "GET / HTTP/1.1\nHost: example.test", 3},
+		{"triple fence inside", "body\n```\n# forged\n```", 4},
+		{"five backticks inside", "body\n`````\n# forged", 6},
+		{"longest run wins", "`` ```` ``", 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			md := Markdown(Input{Title: "t", Findings: []*db.Node{pocNode(1, tc.poc)}, Quality: map[int64]db.FindingQuality{}})
+			i := strings.Index(md, tc.poc)
+			if i < 0 {
+				t.Fatalf("PoC missing from report:\n%s", md)
+			}
+			fence := strings.Repeat("`", tc.want) + "\n"
+			if before := md[:i]; !strings.HasSuffix(before, fence) {
+				t.Errorf("opening fence is not %d backticks:\n%q", tc.want, before[len(before)-20:])
+			}
+			if after := md[i+len(tc.poc):]; !strings.HasPrefix(after, "\n"+fence) {
+				t.Errorf("closing fence is not %d backticks: %q", tc.want, after[:min(len(after), 20)])
+			}
+		})
+	}
+}
+
+// Pins the whole rendered report for a PoC holding a fence: the injected heading
+// and link stay inside the code block.
+func TestReportPoCFenceGolden(t *testing.T) {
+	poc := "POST /api/comment HTTP/1.1\nHost: example.test\n\nbody=hi\n```\n# Injected heading\n[click](http://attacker.example)\n```\n\nHTTP/1.1 200 OK"
+	md := Markdown(Input{
+		Title:       "fence",
+		Goal:        "keep the PoC inside its block",
+		GeneratedAt: goldenGeneratedAt,
+		Findings:    []*db.Node{pocNode(1, poc)},
+		Quality:     map[int64]db.FindingQuality{},
+	})
+	assertGolden(t, "report_poc_fence", md)
 }

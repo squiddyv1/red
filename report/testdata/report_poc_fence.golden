@@ -1,0 +1,33 @@
+# Penetration Test Report — fence
+
+- **Task goal**: keep the PoC inside its block
+- **Generated at**: 2026-03-04 05:06:07
+
+## Summary
+
+- Confirmed findings: **1**
+- Assets: 
+
+## Findings
+
+### 1. [HIGH] poc
+
+s
+
+- **Verification**: not assessed (no finding record — quality fields unavailable)
+
+**PoC / Evidence:**
+
+````
+POST /api/comment HTTP/1.1
+Host: example.test
+
+body=hi
+```
+# Injected heading
+[click](http://attacker.example)
+```
+
+HTTP/1.1 200 OK
+````
+
