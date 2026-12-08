@@ -452,7 +452,7 @@ func TestApprovalNeverPinsEmptyAddressList(t *testing.T) {
 func TestTargetBlockIsLoggedForConversation(t *testing.T) {
 	d := targetTestDB(t)
 	ic, res := pgGate(t, d)
-	conv, err := d.CreateConversation("auto", "target gate block", nil)
+	conv, err := d.CreateConversationGated("auto", "target gate block", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
