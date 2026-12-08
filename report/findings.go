@@ -120,9 +120,9 @@ func findingBody(b *strings.Builder, f *db.DBFinding, mode findingBodyMode, gene
 	}
 	if e := strings.TrimSpace(f.Evidence); e != "" {
 		if single {
-			fmt.Fprintf(b, "## Evidence\n\n```\n%s\n```\n\n", e)
+			fmt.Fprintf(b, "## Evidence\n\n%s\n", fencedBlock(e))
 		} else {
-			fmt.Fprintf(b, "**Evidence:**\n\n```\n%s\n```\n\n", e)
+			fmt.Fprintf(b, "**Evidence:**\n\n%s\n", fencedBlock(e))
 		}
 	}
 	b.WriteString(qualityNarrative(q))
@@ -225,4 +225,24 @@ func findingTrafficMarkdown(f *db.DBFinding, attachments bool) string {
 	}
 	out.WriteString("\n")
 	return out.String()
+}
+
+// fencedBlock wraps s in a Markdown code fence that is longer than any run of
+// backticks inside s, so evidence that itself contains a ``` line (a captured
+// response body, a README, a prompt) cannot close the block early and turn the
+// rest of the text into live Markdown. The result ends with a newline.
+func fencedBlock(s string) string {
+	longest, run := 0, 0
+	for _, r := range s {
+		if r == '`' {
+			run++
+			if run > longest {
+				longest = run
+			}
+		} else {
+			run = 0
+		}
+	}
+	fence := strings.Repeat("`", max(3, longest+1))
+	return fence + "\n" + s + "\n" + fence + "\n"
 }
