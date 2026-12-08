@@ -362,7 +362,7 @@ func TestExecInSandboxMissingContextIsNotUnavailable(t *testing.T) {
 	fr := &fakeRunner{}
 	withRequiredSandbox(t, fr, func(string, error) { t.Error("missing context paused the task") })
 	_, err := ExecInSandbox(context.Background(), []string{"true"}, "", 1000, nil)
-	if err == nil || !strings.Contains(err.Error(), "missing task sandbox context") {
+	if err == nil || !errors.Is(err, sandbox.ErrMissingSandboxContext) {
 		t.Fatalf("ExecInSandbox error = %v, want the missing-context error", err)
 	}
 	if sandbox.IsUnavailable(err) {

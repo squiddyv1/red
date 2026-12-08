@@ -142,7 +142,7 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 	}
 	info, ok := SandboxRunInfoFromContext(ctx)
 	if !ok || info.TaskID == "" {
-		return sandbox.ExecResponse{}, fmt.Errorf("%w: missing task sandbox context (no local fallback)", sandbox.ErrRunnerUnavailable)
+		return sandbox.ExecResponse{}, fmt.Errorf("%w (no local fallback)", sandbox.ErrMissingSandboxContext)
 	}
 	if ex.Runner == nil {
 		err := fmt.Errorf("%w: runner client is not configured", sandbox.ErrRunnerUnavailable)
