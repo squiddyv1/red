@@ -78,6 +78,9 @@ jobs:
       - run: shellcheck -S warning install.sh update.sh start.sh scripts/backup.sh reset-password.sh scripts/test-start-sh.sh
       # start.sh is the Docker ENTRYPOINT and runs under dash there, as /bin/sh does here.
       - run: bash scripts/test-start-sh.sh
+      # update.sh rebuilds artex-runner too, so it must recreate it: recreating
+      # only artex leaves the old runner container (and its sandbox fixes) running.
+      - run: grep -q 'docker compose up -d artex artex-runner' update.sh
 
   web:
     runs-on: ubuntu-latest
