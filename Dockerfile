@@ -116,14 +116,20 @@ RUN set -eux; \
 # Then install playwright (browser management) and preinstall chromium plus its system
 # dependencies via --with-deps, so MCP/CLI work on first start inside the container
 # without downloading browsers over the network.
-# @playwright/mcp and @playwright/cli bundle their own playwright-core, which expects a
+# @playwright/mcp and @playwright/cli bundle their own playwright-core, which can expect a
 # different Chromium build than playwright itself installs, so run the playwright-core
 # binary npm links for @playwright/mcp to install that build too; without it neither can
 # launch a browser. (playwright-core's exports map hides cli.js from require.resolve.)
 # This must run BEFORE bbot: bbot's gowitness setup downloads an x86_64 Chrome that cannot
 # run in this arm64 image, then falls back to `which chromium`; the symlink below gives it
 # the bundled arm64 Chromium so its dry-run passes.
-RUN npm install -g @playwright/mcp@latest @playwright/cli@latest playwright@latest \
+# All three packages are pinned; upgrade deliberately. Each pin must bundle Chromium
+# 157.0.8103.50 or later (CVE-2026-125350; the pins below all bundle 159.0.8154.6,
+# Playwright revision 1255), and server/playwright_pins_test.go refuses older ones.
+ARG PLAYWRIGHT_MCP_VERSION=0.0.86
+ARG PLAYWRIGHT_CLI_VERSION=0.1.25
+ARG PLAYWRIGHT_VERSION=1.65.1
+RUN npm install -g "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" "@playwright/cli@${PLAYWRIGHT_CLI_VERSION}" "playwright@${PLAYWRIGHT_VERSION}" \
     && playwright-cli --help \
     && playwright install --with-deps chromium \
     && "$(npm root -g)/@playwright/mcp/node_modules/.bin/playwright-core" install chromium \
