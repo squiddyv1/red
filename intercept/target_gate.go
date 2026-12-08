@@ -155,6 +155,10 @@ type targetCheck struct {
 	// fresh makes every lookup skip the cache: the decision of a connection
 	// (dialTarget) compares the answer it is about to dial.
 	fresh bool
+	// direct is set for a connection the platform opens itself (dialTarget):
+	// no proxy chooses its address, so no cover is name-only and the
+	// connection goes only to the addresses the run compared.
+	direct bool
 	// checked is what the run decided about each target, read by dialTarget.
 	checked []*checkedTarget
 	// pins are the active pins of the scope, read once per run (pinsRead).
@@ -277,13 +281,16 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 		}
 	}
 	// Behind a proxy the proxy chooses the address it connects to, so every pin
-	// is name-only for this call, whatever the pin row says: the proxy can be
-	// turned on after a pin was approved. The recording proxy, the global egress
-	// proxy and a custom tool's own proxy all count. A direct hop (WithDirectHop)
-	// is not behind them: the tool dials it itself, so its pins bind the
-	// addresses the decision compared.
-	direct := DirectHop(c.ctx)
-	nameOnly := !direct && i.nameOnly(c.tool)
+	// is name-only for a call whose traffic goes through one: the recording
+	// proxy, the global egress proxy and a custom tool's own proxy all count.
+	// It is decided for this check only, from the path it decides, never from
+	// the pin row: a connection the platform opens itself (direct) is never
+	// name-only, whatever proxy is set and whatever state the pin was approved
+	// in, and a pin approved behind a proxy compares its addresses again once
+	// the proxy is gone.
+	// A direct hop (WithDirectHop, a custom tool's own proxy checked as a
+	// target) is not behind the proxies either: the tool dials it itself.
+	nameOnly := !(c.direct || DirectHop(c.ctx)) && i.nameOnly(c.tool)
 
 	// The decision on each target, in the order the call declares them. slots
 	// holds the request of a target that no pin covers.
@@ -308,7 +315,7 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 		if ct.unresolved {
 			// Requested by name: the addresses are resolved when a human
 			// approves it, and checked by the next run on the pin.
-			slots[n] = &TargetRequest{Host: ct.Host, Port: ct.Port, Kind: ct.Kind, Reason: "no_pin", ExemptVoid: ct.exemptVoid}
+			slots[n] = &TargetRequest{Host: ct.Host, Port: ct.Port, Kind: ct.Kind, Reason: "no_pin", ExemptVoid: ct.exemptVoid, NameOnly: nameOnly}
 			return TargetResult{}
 		}
 		if ct.err != nil {
@@ -331,7 +338,7 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 			_, res := c.block(TargetGateUnavailable, "gate_unavailable", ct, "the pins could not be read: "+err.Error())
 			return res
 		}
-		pin := coveringPin(pins, ct.ips, nameOnly, direct)
+		pin := coveringPin(pins, ct.ips, nameOnly)
 		if pin == nil && ct.Kind == TargetDomain && !c.fresh {
 			// A request is about to be raised: the addresses a human reads and
 			// pins are resolved now, never taken from the cache. A fresh run
@@ -344,18 +351,18 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 				_, res := c.block(TargetRuleBlocked, "rule_blocked", ct, fmt.Sprintf("%s is blocked by an asset rule. %s", ct.Target, rule.Reason()))
 				return res
 			}
-			pin = coveringPin(pins, ct.ips, nameOnly, direct)
+			pin = coveringPin(pins, ct.ips, nameOnly)
 		}
 		if pin != nil {
 			ct.cover = coverPin
-			if nameOnly || (pin.NameOnlyEffective && !direct) {
+			if nameOnly {
 				ct.cover = coverNameOnly
 			}
 			uses = append(uses, func() { c.pinUsed(ct, pin, nameOnly) })
 			return TargetResult{}
 		}
 		req := TargetRequest{Host: ct.Host, Port: ct.Port, Kind: ct.Kind, ResolvedIPs: ct.ips,
-			Resolver: ct.resolver, ResolvedAt: ct.resolvedAt, Reason: "no_pin", ExemptVoid: ct.exemptVoid}
+			Resolver: ct.resolver, ResolvedAt: ct.resolvedAt, Reason: "no_pin", ExemptVoid: ct.exemptVoid, NameOnly: nameOnly}
 		if len(pins) > 0 {
 			// The request is raised on the key of the pin that exists (the one on
 			// the exact port when both exist), so that an approval extends that pin.
@@ -499,14 +506,14 @@ func (c *targetCheck) exemptUsed(ct *checkedTarget, digest string) {
 }
 
 // pinUsed logs the first call of this process that a pin version covers.
-// nameOnly is whether a proxy made every pin name-only for the call: the row
-// records the effective state, not only the pin's mark.
+// nameOnly is whether a proxy made the pin name-only for this check: the row
+// records the effective state of the use, not the pin's mark.
 func (c *targetCheck) pinUsed(ct *checkedTarget, pin *db.TargetPin, nameOnly bool) {
 	if _, seen := c.i.firstUse.LoadOrStore(fmt.Sprintf("pin|%d", pin.ID), true); seen {
 		return
 	}
 	t := ct.audit("pin_match")
-	t.PinID, t.PinVersion, t.PinnedIPs, t.NameOnlyEffective = pin.ID, pin.Version, pin.PinnedIPs, nameOnly || (pin.NameOnlyEffective && !DirectHop(c.ctx))
+	t.PinID, t.PinVersion, t.PinnedIPs, t.NameOnlyEffective = pin.ID, pin.Version, pin.PinnedIPs, nameOnly
 	c.log("allowed", fmt.Sprintf("Target %s is covered by pin v%d of %s.", ct.Target, pin.Version, c.scope.scopeName()), "", t)
 }
 
@@ -637,13 +644,13 @@ func exemptionHolds(ct *checkedTarget) bool {
 }
 
 // coveringPin returns the pin that covers the resolved addresses: the first
-// candidate that is name-only, or that holds every address. A direct hop does
-// not accept a name-only pin on its name alone: the connection is opened to the
-// addresses the decision compared, so such a pin covers only when it holds them
-// too. The address sets of two pins are never merged.
-func coveringPin(pins []*db.TargetPin, resolved []string, nameOnly, direct bool) *db.TargetPin {
+// candidate when the check is name-only, else the first that holds every
+// address. The pin's name_only_effective mark plays no role: it records how
+// the pin was approved, not the path of this check. The address sets of two
+// pins are never merged.
+func coveringPin(pins []*db.TargetPin, resolved []string, nameOnly bool) *db.TargetPin {
 	for _, p := range pins {
-		if nameOnly || (!direct && p.NameOnlyEffective) || subset(resolved, p.PinnedIPs) {
+		if nameOnly || subset(resolved, p.PinnedIPs) {
 			return p
 		}
 	}

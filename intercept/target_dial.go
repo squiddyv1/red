@@ -114,9 +114,12 @@ func (i *Interceptor) baseDialer() func(ctx context.Context, network, addr strin
 // address names, with a fresh lookup. URL rules are not matched: they ran on
 // the URL at the hook and on each hop in RedirectCheck.
 //
-// A derived exemption, and a pin that is name-only for this connection, dial
-// the address as received. A stored exemption that holds, and a pin that
-// holds every address of the lookup, dial those addresses and nothing else.
+// The connection is the dialer's own: whatever proxy is set for other traffic
+// and whatever state a pin was approved in, no proxy chooses this address, so
+// no cover is name-only. A derived exemption dials the address as received.
+// Every other cover (a stored exemption that holds, a pin that holds every
+// address of the lookup, a grant) dials the addresses the lookup compared and
+// nothing else; an address outside them fails closed.
 //
 // at, when not empty, is the one address another layer allowed for addr
 // (PinnedDialerDirectAt): it is what a derived exemption or a gate switched
@@ -137,7 +140,7 @@ func (i *Interceptor) dialTarget(ctx context.Context, scope TargetScope, toolNam
 	blocked := func(res TargetResult) error {
 		return &dialError{code: res.Code, target: t.String(), reason: res.Reason}
 	}
-	c := &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true}
+	c := &targetCheck{i: i, ctx: ctx, scope: scope, tool: toolName, input: input, fresh: true, direct: true}
 	unpinned, res := c.run([]Target{t})
 	if res.Code != "" {
 		return nil, blocked(res)
@@ -156,7 +159,7 @@ func (i *Interceptor) dialTarget(ctx context.Context, scope TargetScope, toolNam
 		return nil, blocked(res)
 	}
 	switch ct := c.checked[0]; ct.cover {
-	case coverDerived, coverNameOnly:
+	case coverDerived:
 		return i.baseDialer()(ctx, network, open)
 	default:
 		// coverScope lands here too: the grant covers the name, but the

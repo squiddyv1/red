@@ -302,20 +302,22 @@ func TestPinnedDialNameOnlyPinStillDialsPinnedAddress(t *testing.T) {
 	}
 }
 
-// A pin is name-only when the tool itself carries a proxy, the same as behind
-// the upstream proxy: a custom tool's proxy enforces no approved address.
-func TestPinnedDialToolProxyMakesPinNameOnly(t *testing.T) {
+// A tool's own proxy makes the call's check name-only, the same as behind the
+// upstream proxy, but the pinned dialer still opens its connection itself: the
+// dial goes to the pinned address it compared, never to the name.
+func TestPinnedDialToolProxyStillDialsPinnedAddress(t *testing.T) {
 	g, rec := dialGate(t)
-	srv, _, port := pinnedServer(t, "tool-name-only")
+	srv, _, port := pinnedServer(t, "tool-pinned")
+	rec.route("203.0.113.7:"+port, srv.Listener.Addr().String())
 	rec.route("app.example.com:"+port, srv.Listener.Addr().String())
-	g.res.set("app.example.com", "203.0.113.9")
+	g.res.set("app.example.com", "203.0.113.7")
 	g.pin("app.example.com", atoiPort(t, port), "203.0.113.7")
 	g.ic.SetToolProxyCheck(func(tool string) bool { return tool == "my_http_tool" })
-	if body, err := get(g.ctx(), pinnedClientFor("my_http_tool", true), "http://app.example.com:"+port+"/"); err != nil || body != "tool-name-only" {
+	if body, err := get(g.ctx(), pinnedClientFor("my_http_tool", true), "http://app.example.com:"+port+"/"); err != nil || body != "tool-pinned" {
 		t.Fatalf("fetch: %q, %v", body, err)
 	}
-	if got := rec.calls(); !slices.Equal(got, []string{"app.example.com:" + port}) {
-		t.Fatalf("dialled %v, want the name", got)
+	if got := rec.calls(); !slices.Equal(got, []string{"203.0.113.7:" + port}) {
+		t.Fatalf("dialled %v, want the pinned address", got)
 	}
 }
 
@@ -530,14 +532,18 @@ func TestRedirectContextCarriesScope(t *testing.T) {
 	}
 }
 
-// D-2: a request raised while the upstream proxy is set says the platform does
-// not bind the connection.
+// D-2: a request raised for traffic a proxy carries says the platform does not
+// bind that connection, and that its own connections stay bound.
 func TestNameOnlyReasonSaysConnectionNotBound(t *testing.T) {
 	scope := TargetScope{TaskID: "7"}
 	r := target("app.example.com", 443, "203.0.113.7")
-	const sentence = "This approval is name-only. The platform does not bind the connection to these addresses."
-	if got := targetReason(scope, r, nil, true); !strings.Contains(got, sentence) {
-		t.Fatalf("name-only reason = %q", got)
+	for _, sentence := range []string{
+		"For traffic through a proxy this approval is name-only: the platform does not bind that connection to these addresses.",
+		"A connection the platform opens itself, without a proxy, still goes only to the addresses listed.",
+	} {
+		if got := targetReason(scope, r, nil, true); !strings.Contains(got, sentence) {
+			t.Fatalf("name-only reason = %q, want %q", got, sentence)
+		}
 	}
 	if got := targetReason(scope, r, nil, false); strings.Contains(got, "does not bind") {
 		t.Fatalf("reason without the upstream proxy = %q", got)
