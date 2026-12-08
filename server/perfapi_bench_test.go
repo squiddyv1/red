@@ -837,6 +837,50 @@ FROM assets WHERE type=$1 ORDER BY last_seen DESC, id DESC LIMIT 50 OFFSET 0`,
 	}
 }
 
+// replayWriter cancels the request after n writes so a streaming handler that
+// would otherwise stay open returns once its replay is done.
+type replayWriter struct {
+	n      int
+	writes int
+	cancel context.CancelFunc
+}
+
+func (w *replayWriter) Header() http.Header { return http.Header{} }
+func (w *replayWriter) WriteHeader(int)     {}
+func (w *replayWriter) Flush()              {}
+func (w *replayWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.writes >= w.n {
+		w.cancel()
+	}
+	return len(p), nil
+}
+
+// BenchmarkSSELogReplay is the log stream's 1000-line catch-up. The baseline
+// verified the JWT once per line; the fix verifies at connect and on pings.
+func BenchmarkSSELogReplay(b *testing.B) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	s := &Server{jwtKey: key}
+	s.pwdState.Store(pwdReady)
+	tok, err := signJWTVersion(key, 0)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 0; i < 1000; i++ {
+		logSink.add(LogLine{Level: "info", Tag: "bench", Text: "replay line"})
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		req := httptest.NewRequest(http.MethodGet, "/api/logs/stream?since=0", nil)
+		req.Header.Set("Authorization", "Bearer "+tok)
+		ctx, cancel := context.WithCancel(req.Context())
+		w := &replayWriter{n: 1000, cancel: cancel}
+		s.streamLogs(w, req.WithContext(ctx))
+		cancel()
+	}
+}
+
 // BenchmarkSessionOK measures the per-event token re-check the SSE handlers do
 // for every replayed row (streamActivity / streamLogs).
 func BenchmarkSessionOK(b *testing.B) {

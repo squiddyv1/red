@@ -11,6 +11,11 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
+// ssePingInterval is how often an open SSE stream emits a keep-alive and
+// re-checks the session token. A password change therefore closes an already
+// open stream within one interval. A variable so tests can shorten it.
+var ssePingInterval = 20 * time.Second
+
 // streamActivity is the live SSE tail: it replays history after ?since=<seq>, then
 // pushes each newly appended activity for the task. The seq cursor makes history +
 // live join gap-free; on reconnect the client passes its last seq to catch any
@@ -93,9 +98,6 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	lines, cursor := logSink.recent(since, 1000)
 	for _, l := range lines {
-		if !s.sessionOK(tok) {
-			return
-		}
 		send(l)
 	}
 	if cursor > since {
@@ -104,14 +106,14 @@ func (s *Server) streamLogs(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	ctx := r.Context()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(ssePingInterval)
 	defer ping.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case l, ok := <-ch:
-			if !ok || !s.sessionOK(tok) {
+			if !ok {
 				return
 			}
 			if l.Seq <= since {
@@ -195,9 +197,6 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, a := range items {
-			if !s.sessionOK(tok) {
-				return
-			}
 			sendSSE(a)
 		}
 		if cursor > since {
@@ -210,14 +209,14 @@ func (s *Server) streamActivity(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	ctx := r.Context()
-	ping := time.NewTicker(20 * time.Second)
+	ping := time.NewTicker(ssePingInterval)
 	defer ping.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case a, ok := <-ch:
-			if !ok || !s.sessionOK(tok) {
+			if !ok {
 				return
 			}
 			if a.ID <= since {
