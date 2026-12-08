@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Autumn-27/artex/db"
 )
@@ -106,4 +107,37 @@ func TestReportPoCFenceGolden(t *testing.T) {
 		Quality:     map[int64]db.FindingQuality{},
 	})
 	assertGolden(t, "report_poc_fence", md)
+}
+
+// Severity is free text from the model. A label outside critical/high/medium/low
+// ("info", "informational", a legacy capitalised "High") must not sort ahead of
+// critical, as a missing map hit would; everything unknown goes after low.
+func TestSortFindingsUnknownSeverityLast(t *testing.T) {
+	md := Markdown(Input{Title: "t", Findings: []*db.Node{
+		reportNode(1, "info", "banner-disclosure"),
+		reportNode(2, "low", "cookie-flag"),
+		reportNode(3, "critical", "rce"),
+		reportNode(4, "High", "idor"),
+		reportNode(5, "", "unrated"),
+	}})
+	order := []string{"rce", "idor", "cookie-flag", "banner-disclosure", "unrated"}
+	last := -1
+	for _, name := range order {
+		i := strings.Index(md, "] "+name+"\n")
+		if i < 0 || i < last {
+			t.Fatalf("report order is not %v:\n%s", order, md)
+		}
+		last = i
+	}
+
+	now := time.Now()
+	fs := []*db.DBFinding{
+		{ID: 1, Name: "banner-disclosure", Severity: "informational", CreatedAt: now},
+		{ID: 2, Name: "cookie-flag", Severity: "low", CreatedAt: now},
+		{ID: 3, Name: "rce", Severity: "critical", CreatedAt: now},
+	}
+	sortFindingsForExport(fs)
+	if got := []string{fs[0].Name, fs[1].Name, fs[2].Name}; strings.Join(got, ",") != "rce,cookie-flag,banner-disclosure" {
+		t.Fatalf("export order = %v, want rce, cookie-flag, banner-disclosure", got)
+	}
 }
