@@ -103,16 +103,173 @@ func (t *Traffic) record(f *mproxy.Flow) {
 	t.recordViews(flowRequestView(f.Request), flowResponseView(f.Response), nil)
 }
 
+// maxCommitBatch bounds how many exchanges one transaction commits. A burst
+// larger than this is split, so one batch cannot hold the write lock (and every
+// writer queued behind it) for an unbounded time.
+const maxCommitBatch = 512
+
+// exchangeWrite is one exchange handed to the group-commit writer. Bodies stay
+// raw until the writer runs: bodies are spilled inside the write lock, so a
+// blob never exists on disk without the committed reference that protects it
+// from collection.
+type exchangeWrite struct {
+	id          string
+	ts          int64
+	host        string
+	method      string
+	urlTemplate string
+	rawURL      string
+	status      int
+	contentType string
+	reqLen      int
+	respLen     int
+	reqHead     string
+	reqBody     []byte
+	reqCT       string
+	respHead    string
+	respBody    []byte
+	respCT      string
+	lines       []rewrite.TraceLine
+
+	err  error
+	done chan struct{}
+}
+
+// commitQueue is one store's group-commit queue. A capture appends its exchange
+// and waits; whichever capture finds no leader becomes the leader, drains the
+// queue into one transaction, and wakes every caller only after it commits. So
+// a burst of concurrent captures shares one commit instead of serializing one
+// commit each, and no caller is ever acknowledged before its row is durable.
+type commitQueue struct {
+	mu      sync.Mutex
+	pending []*exchangeWrite
+	leading bool
+}
+
+// commitQueues maps a store to its commit queue. Keeping the queue here rather
+// than on Traffic means the writer needs no lifecycle of its own: the leader is
+// an ordinary capture goroutine, and an idle queue is dropped from the map.
+var commitQueues sync.Map // *Traffic -> *commitQueue
+
+func (t *Traffic) commitQueue() *commitQueue {
+	if q, ok := commitQueues.Load(t); ok {
+		return q.(*commitQueue)
+	}
+	q, _ := commitQueues.LoadOrStore(t, &commitQueue{})
+	return q.(*commitQueue)
+}
+
+// commitExchange queues one exchange for the group-commit writer and returns
+// once the transaction containing it has committed.
+func (t *Traffic) commitExchange(w *exchangeWrite) error {
+	q := t.commitQueue()
+	q.mu.Lock()
+	q.pending = append(q.pending, w)
+	if q.leading {
+		q.mu.Unlock()
+		<-w.done
+		return w.err
+	}
+	q.leading = true
+	q.mu.Unlock()
+	t.leadCommits(q)
+	return w.err
+}
+
+// leadCommits drains a commit queue until it stays empty, one transaction per
+// batch. Batches are taken before the write lock is acquired, so captures can
+// keep joining the next batch while this one commits.
+func (t *Traffic) leadCommits(q *commitQueue) {
+	for {
+		q.mu.Lock()
+		batch := q.pending
+		q.pending = nil
+		if len(batch) > maxCommitBatch {
+			rest := batch[maxCommitBatch:]
+			batch = batch[:maxCommitBatch]
+			q.pending = append(rest, q.pending...)
+		}
+		q.mu.Unlock()
+		if len(batch) == 0 {
+			q.mu.Lock()
+			if len(q.pending) == 0 {
+				q.leading = false
+				commitQueues.CompareAndDelete(t, q)
+				q.mu.Unlock()
+				return
+			}
+			q.mu.Unlock()
+			continue
+		}
+		t.wmu.Lock()
+		t.writeExchangeBatch(batch)
+		t.wmu.Unlock()
+		for _, w := range batch {
+			close(w.done)
+		}
+	}
+}
+
+// writeExchangeBatch records one batch under the write lock. If a statement
+// fails the transaction is rolled back and every exchange is retried on its own,
+// so one bad exchange cannot drop the rest of its batch — each exchange's
+// outcome stays what it was when every exchange had its own transaction.
+func (t *Traffic) writeExchangeBatch(batch []*exchangeWrite) {
+	if len(batch) > 1 {
+		if err := t.insertExchangeBatch(batch); err == nil {
+			return
+		}
+	}
+	for _, w := range batch {
+		w.err = t.insertQueuedExchange(w)
+	}
+}
+
+// insertExchangeBatch writes every exchange of batch in one transaction. It
+// reports the first error; nothing is committed in that case.
+func (t *Traffic) insertExchangeBatch(batch []*exchangeWrite) error {
+	tx, release, err := t.beginWriteTx()
+	if err != nil {
+		return err
+	}
+	defer release()
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
+	for _, w := range batch {
+		reqB, respB, extras := t.spillExchange(w)
+		if err := t.writeExchangeInTx(tx, w.id, w.ts, w.host, w.method, w.urlTemplate, w.rawURL, w.status, w.contentType,
+			w.reqLen, w.respLen, w.reqHead, reqB, w.respHead, respB, extras...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// insertQueuedExchange records one queued exchange in a transaction of its own.
+// Callers hold the write lock, which is what orders its blob writes against
+// DeleteHost's blob collection.
+func (t *Traffic) insertQueuedExchange(w *exchangeWrite) error {
+	reqB, respB, extras := t.spillExchange(w)
+	return t.insertExchange(w.id, w.ts, w.host, w.method, w.urlTemplate, w.rawURL, w.status, w.contentType,
+		w.reqLen, w.respLen, w.reqHead, reqB, w.respHead, respB, extras...)
+}
+
+// spillExchange places one queued exchange's bodies and, when it carries a
+// rewrite trace, its spilled trace values. Callers hold the write lock.
+func (t *Traffic) spillExchange(w *exchangeWrite) (reqB, respB storedBody, extras []exchangeTrace) {
+	reqB = t.spill(w.reqBody, w.reqCT)
+	respB = t.spill(w.respBody, w.respCT)
+	if len(w.lines) > 0 {
+		extras = []exchangeTrace{{lines: w.lines, spill: t.spillTrace(w.lines)}}
+	}
+	return reqB, respB, extras
+}
+
 // recordViews writes one exchange from explicit views, with its rewrite trace,
-// in one transaction: the exchange row, its bodies, blob references, the trace
-// and the full-text index of the views only. A failure rolls everything back,
-// so there is never a rewritten exchange without its trace. Without trace
-// lines this is exactly what record always wrote.
+// via the group-commit writer: the exchange row, its bodies, blob references,
+// the trace and the full-text index of the views only. A batch is all-or-
+// nothing per transaction, so there is never a rewritten exchange without its
+// trace. Without trace lines this is exactly what record always wrote.
 func (t *Traffic) recordViews(rq requestView, rs responseView, lines []rewrite.TraceLine) {
-	// The write lock covers blob + index writes, so DeleteHost (and its blob GC)
-	// can run under the same lock without racing a concurrent record.
-	t.wmu.Lock()
-	defer t.wmu.Unlock()
 	var host, tmpl, urlString, uri string
 	if rq.url != nil {
 		host = rq.url.Hostname()
@@ -120,20 +277,17 @@ func (t *Traffic) recordViews(rq requestView, rs responseView, lines []rewrite.T
 		urlString = rq.url.String()
 		uri = rq.url.RequestURI()
 	}
-	method := rq.method
-	id, ts := t.nextExchangeID()
-
 	ct := rs.header.Get("Content-Type")
-	reqHead := requestHead(rq, uri)
-	respHead := fmt.Sprintf("HTTP %d\n%s", rs.status, headerLines(rs.header))
-	// Bodies are spilled before the transaction opens: blob writes are filesystem
-	// work and must not sit inside the SQLite write lock.
-	reqB := t.spill(rq.body, rq.header.Get("Content-Type"))
-	respB := t.spill(rs.body, ct)
-	trace := t.spillTrace(lines)
-
-	if err := t.insertExchange(id, ts, host, method, tmpl, urlString, rs.status, ct,
-		len(rq.body), len(rs.body), reqHead, reqB, respHead, respB, exchangeTrace{lines: lines, spill: trace}); err != nil {
+	id, ts := t.nextExchangeID()
+	w := &exchangeWrite{
+		id: id, ts: ts, host: host, method: rq.method,
+		urlTemplate: tmpl, rawURL: urlString, status: rs.status, contentType: ct,
+		reqLen: len(rq.body), respLen: len(rs.body),
+		reqHead: requestHead(rq, uri), reqBody: rq.body, reqCT: rq.header.Get("Content-Type"),
+		respHead: fmt.Sprintf("HTTP %d\n%s", rs.status, headerLines(rs.header)), respBody: rs.body, respCT: ct,
+		lines: lines, done: make(chan struct{}),
+	}
+	if err := t.commitExchange(w); err != nil {
 		// A rewritten exchange is logged by host, step and rule ids only: its URL
 		// and the error text may carry a value a rule wrote.
 		rewritten, ruleIDs := appliedRules(lines)

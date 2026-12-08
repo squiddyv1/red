@@ -214,7 +214,6 @@ func (t *Traffic) ImportHAR(raw []byte, opts HARImportOptions) (HARImportResult,
 	if len(doc.Log.Entries) > opts.MaxEntries {
 		return HARImportResult{}, fmt.Errorf("%w: HAR contains %d entries, exceeding limit of %d", ErrInvalidHAR, len(doc.Log.Entries), opts.MaxEntries)
 	}
-
 	var res HARImportResult
 	addErr := func(idx int, rawURL, reason string) {
 		if len(res.Errors) < maxHARImportErrors {
@@ -609,9 +608,33 @@ func sanitizeHARProto(v string) string {
 func (t *Traffic) insertHARExchange(ex parsedHARExchange) (bool, error) {
 	t.wmu.Lock()
 	defer t.wmu.Unlock()
+	return t.insertHARExchangeLocked(ex)
+}
 
+// insertHARExchangeLocked is insertHARExchange for callers that already hold
+// the write lock.
+func (t *Traffic) insertHARExchangeLocked(ex parsedHARExchange) (bool, error) {
+	tx, release, err := t.beginWriteTx()
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	defer tx.Rollback() //nolint:errcheck // no-op once committed
+	inserted, err := t.insertHARExchangeTx(tx, ex)
+	if err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return inserted, nil
+}
+
+// insertHARExchangeTx inserts one HAR exchange idempotently inside tx. Callers
+// hold wmu.
+func (t *Traffic) insertHARExchangeTx(tx *sql.Tx, ex parsedHARExchange) (bool, error) {
 	var exists int
-	if err := t.db.QueryRow(`SELECT 1 FROM exchanges WHERE id=?`, ex.id).Scan(&exists); err == nil {
+	if err := tx.QueryRow(`SELECT 1 FROM exchanges WHERE id=?`, ex.id).Scan(&exists); err == nil {
 		return false, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return false, err
@@ -620,7 +643,7 @@ func (t *Traffic) insertHARExchange(ex parsedHARExchange) (bool, error) {
 	reqB := t.spill(ex.reqBody, ex.reqCT)
 	respB := t.spill(ex.respBody, ex.respCT)
 
-	err := t.insertExchangeOnce(ex.id, ex.ts, ex.host, ex.method, ex.urlTemplate, ex.rawURL, ex.status, ex.respCT,
+	err := t.writeExchangeRows(tx, ex.id, ex.ts, ex.host, ex.method, ex.urlTemplate, ex.rawURL, ex.status, ex.respCT,
 		len(ex.reqBody), len(ex.respBody), ex.reqHead, reqB, ex.respHead, respB)
 	if errors.Is(err, errExchangeIDConflict) {
 		// Lost a race with a concurrent import of the same entry.
