@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"net/http/httptest"
@@ -613,5 +614,52 @@ func TestTargetPinRoutes(t *testing.T) {
 	}
 	if code, _ := g.do(t, "POST", "/api/tasks/"+task.ID+"/target-pins/notanumber/revoke", ""); code != 400 {
 		t.Fatalf("revoke with a bad pin id: %d, want 400", code)
+	}
+}
+
+// Switching a task's target gate off closes its open target requests as a
+// system decision, so a late click cannot pin. It never closes a classic ask.
+func TestTaskTargetGateSwitchOffClosesOpenRequests(t *testing.T) {
+	g := newGateServer(t)
+	on := true
+	task := g.newTask(t, db.TaskCreateOptions{TargetGate: &on})
+	scope := taskRef(t, task)
+	path := "/api/tasks/" + task.ID
+	id := openTargetRow(t, g.m.pg, scope, "app.example.com", "203.0.113.7")
+
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":true}`); code != 200 || body["target_gate"] != true {
+		t.Fatalf("true to true: %d %v", code, body)
+	}
+	if row, err := g.m.pg.GetInterceptPending(id); err != nil || row == nil || row.Status != "pending" {
+		t.Fatalf("request after true to true = %+v, %v; want pending", row, err)
+	}
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":false}`); code != 200 || body["target_gate"] != false {
+		t.Fatalf("switch off: %d %v", code, body)
+	}
+	row, err := g.m.pg.GetInterceptDetail(id)
+	if err != nil || row == nil || row.Status != "denied" || row.DecidedBy != "system" || row.Audit == nil ||
+		row.Audit.EffectiveAction != "deny" || row.Audit.DecisionReason != "the target gate was switched off; nothing was pinned" ||
+		row.Audit.ExecutionStatus != "not_executed" {
+		t.Fatalf("request after switch off = %+v, %v", row, err)
+	}
+	if err := g.m.interceptor.Decide(id, true, "ARTEX", "192.0.2.1"); !errors.Is(err, intercept.ErrAlreadyDecided) {
+		t.Fatalf("late approval = %v, want ErrAlreadyDecided", err)
+	}
+	if got, err := g.m.pg.ListTargetPins(scope); err != nil || len(got) != 0 {
+		t.Fatalf("pins after late approval = %+v, %v", got, err)
+	}
+
+	// Neither false-to-true nor true-to-true closes an open row.
+	stillOpen := openTargetRow(t, g.m.pg, scope, "next.example.com", "203.0.113.8")
+	for n := 0; n < 2; n++ {
+		if code, body := g.do(t, "PATCH", path, `{"target_gate":true}`); code != 200 || body["target_gate"] != true {
+			t.Fatalf("switch on %d: %d %v", n, code, body)
+		}
+		if row, err := g.m.pg.GetInterceptPending(stillOpen); err != nil || row == nil || row.Status != "pending" {
+			t.Fatalf("request after switch on %d = %+v, %v; want pending", n, row, err)
+		}
+	}
+	if err := g.m.interceptor.Decide(stillOpen, false, "ARTEX", "192.0.2.1"); err != nil {
+		t.Fatal(err)
 	}
 }
