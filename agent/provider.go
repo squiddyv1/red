@@ -40,8 +40,9 @@ type Config struct {
 	BaseURL string
 	APIKey  string
 	Model   string
-	// Proxy routes all LLM requests through the given proxy URL (http/https/socks5,
-	// optionally with user:pass@ credentials). Empty means direct — it does NOT
+	// Proxy routes all LLM requests through the given proxy URL (http/https only,
+	// optionally with user:pass@ credentials; SOCKS5 is refused because the
+	// address guard cannot see its destination). Empty means direct — it does NOT
 	// fall back to the standard *_PROXY environment variables.
 	Proxy string
 	// RatePerSecond / RatePerMinute cap the shared request rate across ALL agents
@@ -265,7 +266,7 @@ func defaultsFor(prov string) providerDefaults {
 //	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|ollama (default: inferred from keys)
 //	ARTEX_LLM_MODEL    = model id        (default: per provider)
 //	ARTEX_LLM_BASE_URL = endpoint        (optional; ollama defaults to localhost:11434/v1)
-//	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
+//	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https only)
 //	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials (unused for ollama)
 func FromEnv() (Config, bool) {
 	// Case- and space-insensitive: "Ollama" used to miss every case below and
@@ -595,11 +596,11 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 			return nil, errors.New("llm: proxy address is not a valid URL")
 		}
 		switch proxyURL.Scheme {
-		case "http", "https", "socks5":
+		case "http", "https":
 		case "":
-			return nil, errors.New("llm: proxy address is missing a scheme (use http://, https://, or socks5://)")
+			return nil, errors.New("llm: proxy address is missing a scheme (use http:// or https://; SOCKS5 is refused because its destination cannot be checked)")
 		default:
-			return nil, errors.New("llm: unsupported proxy scheme (use http, https, or socks5)")
+			return nil, errors.New("llm: unsupported proxy scheme (use http or https; SOCKS5 is refused because its destination cannot be checked)")
 		}
 		if proxyURL.Host == "" {
 			return nil, errors.New("llm: proxy address is missing a host")

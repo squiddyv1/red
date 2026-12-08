@@ -273,7 +273,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if cfg.Format == agent.FormatOllama && strings.TrimSpace(req.BaseURL) == "" {
+	if isDefaultOllama(cfg) {
 		guard.allowDefaultOllama()
 	} else if strings.TrimSpace(cfg.BaseURL) != "" {
 		if _, err := guard.validateURL(r.Context(), cfg.BaseURL, "endpoint"); err != nil {

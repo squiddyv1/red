@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -128,6 +129,7 @@ func (s *Server) lookupModelIPs(ctx context.Context, host string) ([]netip.Addr,
 type modelURLGuard struct {
 	s                *Server
 	privateEndpoints map[string]bool
+	defaultOllama    atomic.Bool
 	mu               sync.Mutex
 	allowedDialAddrs map[string]bool
 }
@@ -177,19 +179,24 @@ func (g *modelURLGuard) blockDial(_, address string, _ syscall.RawConn) error {
 	return nil
 }
 
-// allowDefaultOllama lets the guard dial the exact host:port of the built-in
-// Ollama default. That URL is code-owned, not caller input: caller-supplied URLs
-// are not relaxed.
+// allowDefaultOllama lets the guard dial the built-in Ollama endpoint under its
+// usual addresses. That URL is code-owned, not caller input: caller-supplied
+// URLs are not relaxed.
 func (g *modelURLGuard) allowDefaultOllama() {
 	du, err := url.Parse(agent.DefaultOllamaBaseURL)
 	if err != nil {
 		return
 	}
-	addr, err := netip.ParseAddr(du.Hostname())
-	if err != nil {
+	port, ok := urlEffectivePort(du)
+	if !ok {
 		return
 	}
-	if port, ok := urlEffectivePort(du); ok {
+	g.defaultOllama.Store(true)
+	for _, raw := range []string{"127.0.0.1", "::1"} {
+		addr, err := netip.ParseAddr(raw)
+		if err != nil {
+			continue
+		}
 		g.allowDialAddr(addr, port)
 	}
 }
@@ -212,6 +219,12 @@ func (g *modelURLGuard) CheckRedirect(req *http.Request, via []*http.Request) er
 			if !(prevScheme == "http" && nextScheme == "https" && sameRedirectHost(prev, req.URL)) {
 				return modelRefusal("redirect scheme change is not allowed")
 			}
+		}
+	}
+	if g.defaultOllama.Load() && len(via) > 0 && via[0].URL != nil {
+		origin := via[0].URL
+		if strings.EqualFold(req.URL.Scheme, origin.Scheme) && strings.EqualFold(req.URL.Host, origin.Host) {
+			return nil
 		}
 	}
 	if _, err := g.validateURL(req.Context(), req.URL.String(), "redirect"); err != nil {
@@ -277,6 +290,64 @@ func (g *modelURLGuard) validateURL(ctx context.Context, rawURL, role string) (*
 	return u, nil
 }
 
+// proxyAddrBlocked decides one address for the operator-supplied transport
+// proxy. A proxy may sit on loopback or a private LAN, but never on link-local,
+// metadata, unspecified, multicast or reserved addresses.
+func proxyAddrBlocked(addr netip.Addr) bool {
+	if !addr.IsValid() {
+		return true
+	}
+	addr = netguard.Normalize(addr)
+	return netguard.IsNonPublic(addr) && !netguard.AllowlistedPrivate(addr)
+}
+
+// validateProxyURL validates the transport proxy. A proxy is operator input,
+// not a model endpoint: loopback and private proxies are allowed so a local or
+// corporate proxy keeps working, while metadata/link-local targets and SOCKS5
+// are still refused. The proxy's dial addresses are allow-listed for blockDial;
+// the model endpoint is validated separately.
+func (g *modelURLGuard) validateProxyURL(ctx context.Context, raw string) (*url.URL, error) {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return nil, modelRefusal("invalid proxy URL")
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return nil, modelRefusal("proxy URL must use http or https")
+	}
+	if u.Opaque != "" || u.Host == "" {
+		return nil, modelRefusal("invalid proxy URL")
+	}
+	port, ok := urlEffectivePort(u)
+	if !ok {
+		return nil, modelRefusal("invalid proxy URL")
+	}
+	normHost, ok := netguard.NormalizeHost(u.Hostname())
+	if !ok {
+		return nil, modelRefusal("invalid proxy URL host")
+	}
+	if addr, err := netip.ParseAddr(normHost); err == nil {
+		if proxyAddrBlocked(addr) {
+			return nil, modelRefusal("proxy URL host is not allowed")
+		}
+		g.allowDialAddr(addr, port)
+		return u, nil
+	}
+	addrs, err := g.s.lookupModelIPs(ctx, normHost)
+	if err != nil || len(addrs) == 0 {
+		return nil, modelRefusal("failed to resolve proxy host")
+	}
+	for _, addr := range addrs {
+		if proxyAddrBlocked(addr) {
+			return nil, modelRefusal("proxy URL host is not allowed")
+		}
+	}
+	for _, addr := range addrs {
+		g.allowDialAddr(addr, port)
+	}
+	return u, nil
+}
+
 // modelTransport returns a transport that dials through the guard (every
 // connection, to the target or to the proxy, is checked on the address it
 // connects to), never reads the *_PROXY environment, and uses proxyURL when
@@ -296,11 +367,38 @@ func (s *Server) modelTransport(guard *modelURLGuard, proxyURL *url.URL) *http.T
 	return transport
 }
 
-// isDefaultOllama reports whether cfg targets the code-owned default Ollama URL
-// (an empty base URL becomes it).
+// isDefaultOllama reports whether cfg targets the built-in local Ollama
+// endpoint. An empty base URL becomes it, and its usual names on port 11434
+// (127.0.0.1, localhost, ::1) are the same code-owned service.
 func isDefaultOllama(cfg agent.Config) bool {
+	if cfg.Format != agent.FormatOllama {
+		return false
+	}
 	base := strings.TrimSpace(cfg.BaseURL)
-	return cfg.Format == agent.FormatOllama && (base == "" || base == agent.DefaultOllamaBaseURL)
+	if base == "" {
+		return true
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	if u.Opaque != "" || u.Host == "" {
+		return false
+	}
+	host, ok := netguard.NormalizeHost(u.Hostname())
+	if !ok || (host != "127.0.0.1" && host != "localhost" && host != "::1") {
+		return false
+	}
+	port, ok := urlEffectivePort(u)
+	if !ok || port != 11434 {
+		return false
+	}
+	path := strings.TrimRight(u.Path, "/")
+	return path == "" || path == "/v1"
 }
 
 // checkModelRoute runs the connection test's guard over a config about to be
@@ -308,7 +406,7 @@ func isDefaultOllama(cfg agent.Config) bool {
 func (s *Server) checkModelRoute(ctx context.Context, cfg agent.Config) error {
 	guard := newModelURLGuard(s)
 	if p := strings.TrimSpace(cfg.Proxy); p != "" {
-		if _, err := guard.validateURL(ctx, p, "proxy"); err != nil {
+		if _, err := guard.validateProxyURL(ctx, p); err != nil {
 			return err
 		}
 	}
@@ -332,8 +430,12 @@ func (s *Server) guardModelConfig(cfg agent.Config) agent.Config {
 	}
 	proxy := strings.TrimSpace(cfg.Proxy)
 	var proxyURL *url.URL
-	if u, err := url.Parse(proxy); proxy != "" && err == nil && (u.Scheme == "http" || u.Scheme == "https") {
-		proxyURL = u
+	if u, err := url.Parse(proxy); proxy != "" && err == nil {
+		scheme := strings.ToLower(u.Scheme)
+		if scheme == "http" || scheme == "https" {
+			u.Scheme = scheme
+			proxyURL = u
+		}
 	}
 	cfg.HTTPTransport = &guardedModelTransport{guard: guard, base: s.modelTransport(guard, proxyURL), proxy: proxy, checkURL: checkURL}
 	cfg.RedirectPolicy = sameOriginModelRedirects{guard: guard}
@@ -357,7 +459,7 @@ func (t *guardedModelTransport) RoundTrip(req *http.Request) (*http.Response, er
 		return nil, err
 	}
 	if t.proxy != "" {
-		if _, err := t.guard.validateURL(req.Context(), t.proxy, "proxy"); err != nil {
+		if _, err := t.guard.validateProxyURL(req.Context(), t.proxy); err != nil {
 			return refuse(err)
 		}
 	}
