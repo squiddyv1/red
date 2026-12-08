@@ -38,7 +38,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useQueryState } from "@/hooks/use-query-state";
 import { api } from "@/lib/api";
-import type { LLMProfile, Task } from "@/lib/types";
+import type { LLMProfile, Stats, Task } from "@/lib/types";
 
 import { AssetsTab } from "./_tabs/assets-tab";
 import { BroadcastTab } from "./_tabs/broadcast-tab";
@@ -222,6 +222,7 @@ function TaskDetailInner() {
   const searchParams = useSearchParams();
   const id = searchParams.get("id") ?? "";
   const [task, setTask] = React.useState<Task | null>(null);
+  const [stats, setStats] = React.useState<Stats | null>(null);
   const [paused, setPaused] = React.useState(false);
   const [loaded, setLoaded] = React.useState(false);
   const [tab, setTab] = useQueryState(
@@ -268,6 +269,7 @@ function TaskDetailInner() {
       .then(([task, s]) => {
         if (taskLoadInFlight.current !== id) return;
         const base = { ...task };
+        setStats(s);
         const at = s?.active_task;
         if (at) {
           base.in_flight = at.in_flight;
@@ -506,7 +508,7 @@ function TaskDetailInner() {
             <SessionsTab taskId={id} taskPaused={task?.status === "paused"} />
           </TabsContent>
           <TabsContent value="overview" className="mt-0">
-            <OverviewTab taskId={id} />
+            <OverviewTab taskId={id} task={task} stats={stats} />
           </TabsContent>
           <TabsContent value="graph" className="mt-0">
             <GraphTab taskId={id} />

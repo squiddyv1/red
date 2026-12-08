@@ -189,6 +189,25 @@ export default function DashboardPage() {
     };
   }, []);
 
+  // Configuration sources the cards only read, never change live: load once per
+  // visit instead of on every poll (settings/skills/tools).
+  React.useEffect(() => {
+    let alive = true;
+    Promise.all([api.settings(), api.skills(), api.tools()])
+      .then(([nextSettings, skillList, toolList]) => {
+        if (!alive) return;
+        setSettings(nextSettings);
+        setSkills(skillList);
+        setTools(toolList);
+      })
+      .catch(() => {
+        /* keep the empty defaults; a reload retries */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // The remaining fast sources stay batched so one poll causes a single render.
   React.useEffect(() => {
     let alive = true;
@@ -197,10 +216,9 @@ export default function DashboardPage() {
       if (loading) return;
       loading = true;
       try {
-        const [findings, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
+        const [findings, stats, pending, activity, tokens, conversationTokens] = await Promise.all([
           api.findings(undefined, company),
           api.stats(),
-          api.settings(),
           api.interceptPending(),
           api.activity(undefined, { limit: 30 }),
           api.tokenStats(),
@@ -209,7 +227,6 @@ export default function DashboardPage() {
         if (!alive) return;
         setFindings(findings);
         setStats(stats);
-        setSettings(settings);
         setPending(pending);
         setActivity(activity.items);
         setTokens(tokens.total ?? null);
@@ -228,18 +245,16 @@ export default function DashboardPage() {
     };
   }, [company]);
 
-  // slow poll: traffic, assets, system-static (every 15s)
+  // slow poll: traffic, assets, agent/MCP/profile state (every 15s)
   React.useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
-        const [traf, counts, agentList, mcpList, skillList, toolList, profileList, usage] = await Promise.all([
+        const [traf, counts, agentList, mcpList, profileList, usage] = await Promise.all([
           api.traffic(0, 50),
           api.assetCounts(),
           api.agents(),
           api.mcpServers(),
-          api.skills(),
-          api.tools(),
           api.llmProfiles(),
           api.usageStats(365),
         ]);
@@ -248,8 +263,6 @@ export default function DashboardPage() {
         setAssetCounts(counts ?? {});
         setAgents(agentList);
         setMcpServers(mcpList);
-        setSkills(skillList);
-        setTools(toolList);
         setLLMProfiles(profileList);
         setUsageStats(usage);
       } catch {
