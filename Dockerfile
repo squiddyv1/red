@@ -53,10 +53,13 @@ FROM --platform=$BUILDPLATFORM golang:1.26-bookworm@sha256:ea47ee45f1284d60f9cc0
 WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/artex-exec-wrap/ ./cmd/artex-exec-wrap/
+COPY cmd/artex-nmap/ ./cmd/artex-nmap/
 ARG TARGETOS=linux
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" \
-    -o /out/artex-exec-wrap ./cmd/artex-exec-wrap
+    -o /out/artex-exec-wrap ./cmd/artex-exec-wrap \
+ && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" \
+    -o /out/artex-nmap ./cmd/artex-nmap
 
 # ------------------------------------------------------- agent toolset ---
 # Everything an agent process may run, shared by the panel and the sandbox
@@ -201,8 +204,12 @@ RUN find / -xdev -perm /6000 -type f -exec chmod a-s {} + && chmod 0711 /root
 # artex-worker:local; `docker build .` still produces the panel (last stage).
 FROM tools AS worker
 COPY --from=wrap-build /out/artex-exec-wrap /usr/local/bin/artex-exec-wrap
+# nmap on the worker PATH is the task-proxy TCP connect scan (cmd/artex-nmap):
+# /usr/local/bin comes before /usr/bin, and the stock /usr/bin/nmap has no
+# default route, so it reports every approved port filtered (net-unreach).
+COPY --from=wrap-build /out/artex-nmap /usr/local/bin/nmap
 RUN set -eux; \
-    chmod 0755 /usr/local/bin/artex-exec-wrap; \
+    chmod 0755 /usr/local/bin/artex-exec-wrap /usr/local/bin/nmap; \
     groupadd -g 10001 exec; \
     useradd -u 10001 -g 10001 -d /home/exec -m -s /bin/bash exec; \
     mkdir -p /workspace /home/exec; \
