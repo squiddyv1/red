@@ -181,3 +181,34 @@ func TestFactProvenanceRequiresEveryEvidenceLine(t *testing.T) {
 		t.Fatalf("stored fact with free text: want a refusal, got IsError=%v %q", res.IsError, res.Flatten())
 	}
 }
+
+// A fact the server verified against a recorded tool result is an observation,
+// even when the model omits the optional confidence field: the label was the
+// only thing the model still had to supply, and local models omit it routinely.
+func TestVerifiedFactWithoutConfidenceIsObserved(t *testing.T) {
+	e := newEchoTestIntent(t)
+	e.call("Bash", map[string]string{"command": "redis-cli INFO server"}, "# Server\nredis_version:7.2.4\n")
+	in, _ := json.Marshal(map[string]string{"summary": "redis version", "evidence": "redis_version:7.2.4"})
+	out := callGuardTool(t, e.tsx.recordFact(), string(in)).Flatten()
+	if !strings.HasPrefix(out, "fact recorded: ") {
+		t.Fatalf("record_fact: %q", out)
+	}
+	id, err := strconv.ParseInt(strings.TrimPrefix(out, "fact recorded: "), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := e.s.GetNode(id)
+	if err != nil || n == nil {
+		t.Fatalf("node %d: %v", id, err)
+	}
+	var payload map[string]any
+	_ = json.Unmarshal(n.Payload, &payload)
+	if payload["provenance"] != "recorded_activity" || payload["confidence"] != "observed" {
+		t.Fatalf("payload provenance=%v confidence=%v, want recorded_activity/observed", payload["provenance"], payload["confidence"])
+	}
+	goal := addGuardNode(t, e.s, db.KindGoal, map[string]any{"text": "explain redis"}, "open")
+	res := callGuardTool(t, e.tsx.proveGoal(), `{"goal_id":`+strconv.FormatInt(goal, 10)+`,"evidence_id":`+strconv.FormatInt(id, 10)+`,"reason":"x"}`)
+	if res.IsError || nodeState(t, e.s, goal) != "met" {
+		t.Fatalf("verified fact without confidence did not prove the goal: %q", res.Flatten())
+	}
+}
