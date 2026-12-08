@@ -240,7 +240,10 @@ func run() int {
 	// Wait for a stop signal.
 	<-ctx.Done()
 
-	log.Println("shutting down...")
+	// Restore default signal handling: srv.Shutdown below waits for agent runs to
+	// stop, and a second Ctrl-C or SIGTERM must still be able to kill the process.
+	stop()
+	log.Println("shutting down... (signal again to force exit)")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
