@@ -40,9 +40,7 @@ CREATE TABLE IF NOT EXISTS exchanges (
   resp_len     INTEGER,
   path         TEXT
 );
-CREATE INDEX IF NOT EXISTS idx_ex_host ON exchanges(host);
 CREATE INDEX IF NOT EXISTS idx_ex_tmpl ON exchanges(host, url_template);
-CREATE INDEX IF NOT EXISTS idx_ex_ts   ON exchanges(ts);
 CREATE INDEX IF NOT EXISTS idx_ex_status ON exchanges(status);
 CREATE INDEX IF NOT EXISTS idx_ex_resp   ON exchanges(resp_len);
 
@@ -100,6 +98,16 @@ CREATE TABLE IF NOT EXISTS exchange_rewrites (
   after_blob    TEXT,
   PRIMARY KEY (exchange_id, seq)
 );
+
+-- Console traffic list (Page) orders by ts DESC, id DESC; the trailing id avoids
+-- the temp b-tree that makes an OFFSET walk every skipped row.
+CREATE INDEX IF NOT EXISTS idx_ex_ts_id ON exchanges(ts DESC, id DESC);
+-- Console host picker (Hosts): GROUP BY host ORDER BY MAX(ts) DESC.
+CREATE INDEX IF NOT EXISTS idx_ex_host_ts ON exchanges(host, ts DESC);
+-- Both lead with ts or host, so the single-column indexes are redundant; the
+-- per-exchange write stays at five.
+DROP INDEX IF EXISTS idx_ex_ts;
+DROP INDEX IF EXISTS idx_ex_host;
 `
 
 // ftsSchema is applied separately from indexSchema: a driver build without FTS5

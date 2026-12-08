@@ -1767,3 +1767,20 @@ CREATE TABLE IF NOT EXISTS risk_coverage_history (
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_risk_coverage_history_task ON risk_coverage_history(task_id, id);
+
+-- Asset lists (QueryByType / QueryByCompany / QueryByTask) page newest first.
+-- ORDER BY must name assets.last_seen for this to serve the scan+sort.
+CREATE INDEX IF NOT EXISTS idx_av2_type_seen_id ON assets(type, last_seen DESC, id DESC);
+
+-- Global findings page: the severity-rank expression keeps the CASE sort off a
+-- seq scan + top-N heapsort.
+CREATE INDEX IF NOT EXISTS idx_findings_severity_rank ON findings (
+    (CASE severity WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END) DESC,
+    created_at DESC, id DESC);
+-- Global findings stat cards aggregate total/pending/report/severity counts and
+-- the distinct vuln-class list in one pass; cover those columns for that pass.
+CREATE INDEX IF NOT EXISTS idx_findings_stats ON findings (severity, status, report_state, vulnclass);
+
+-- Token dashboard (TokenDailyAll) sums kind='result' rows in a day window; the
+-- existing result index is keyed by exploration_id, so a partial index serves it.
+CREATE INDEX IF NOT EXISTS idx_act_result_created ON activity(created_at) WHERE kind='result';

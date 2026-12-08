@@ -273,6 +273,12 @@ func TestAbsentPasswordVersionKeepsSessions(t *testing.T) {
 }
 
 func TestStreamLogsStopsWhenPasswordVersionChanges(t *testing.T) {
+	// The stream re-checks the session on its keep-alive tick, so shorten the
+	// interval to keep the test fast.
+	oldPing := ssePingInterval
+	ssePingInterval = 50 * time.Millisecond
+	defer func() { ssePingInterval = oldPing }()
+
 	key := []byte("0123456789abcdef0123456789abcdef")
 	s := &Server{jwtKey: key}
 	s.applyPasswordVersion(1)

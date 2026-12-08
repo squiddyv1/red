@@ -82,12 +82,15 @@ func TestTaskListMetricsAll(t *testing.T) {
 
 	resultAt := time.Now().Add(-time.Second).Truncate(time.Second)
 	latestAt := resultAt.Add(time.Second)
+	// The third row is inserted last but carries an older timestamp: latest activity
+	// must stay the max created_at, not the newest row id.
 	if _, err := d.Exec(`
 INSERT INTO activity(
     exploration_id, kind, input_tokens, output_tokens,
     cache_read_tokens, cache_write_tokens, created_at
-) VALUES ($1,'result',11,7,3,2,$2), ($1,'tool_result',999,999,999,999,$3)`,
-		task.ExplorationID, resultAt, latestAt); err != nil {
+) VALUES ($1,'result',11,7,3,2,$2), ($1,'tool_result',999,999,999,999,$3),
+         ($1,'thinking',0,0,0,0,$4)`,
+		task.ExplorationID, resultAt, latestAt, resultAt.Add(-2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Exec(`

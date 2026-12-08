@@ -20,7 +20,7 @@ func (s *AssetStore) QueryByType(typ string, limit, offset int) ([]*Asset, error
 	}
 	q := assetSelectCols + `
 WHERE type = $1
-ORDER BY last_seen DESC, id DESC
+ORDER BY assets.last_seen DESC, assets.id DESC
 LIMIT $2 OFFSET $3`
 	rows, err := s.db.Query(q, typ, limit, offset)
 	if err != nil {
@@ -68,7 +68,9 @@ func (s *AssetStore) CountByCompany(companyID int64, typ string) (int, error) {
 }
 
 func pageClause(args *[]any, limit, offset int) string {
-	q := ` ORDER BY last_seen DESC, id DESC`
+	// Qualify the column: the projected last_seen::text output shares the name, so
+	// an unqualified ORDER BY sorts the text cast and the index cannot serve it.
+	q := ` ORDER BY assets.last_seen DESC, assets.id DESC`
 	if limit > 0 {
 		*args = append(*args, limit)
 		q += fmt.Sprintf(` LIMIT $%d`, len(*args))

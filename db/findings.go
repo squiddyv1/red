@@ -676,6 +676,9 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 		and = where + " AND "
 	}
 	const from = ` FROM findings f LEFT JOIN tasks t ON f.task_id = t.id`
+	// The vuln-class picker rides along with the counters instead of a second
+	// DISTINCT scan over the table.
+	var classesRaw []byte
 	err = d.QueryRow(`SELECT
 		COUNT(*),
 		COUNT(*) FILTER (WHERE f.status = 'pending'),
@@ -684,25 +687,16 @@ func (d *DB) FindingStatsForCompany(company string) (*FindingStats, error) {
 		COUNT(*) FILTER (WHERE f.severity = 'critical'),
 		COUNT(*) FILTER (WHERE f.severity = 'high'),
 		COUNT(*) FILTER (WHERE f.severity = 'medium'),
-		COUNT(*) FILTER (WHERE f.severity = 'low')`+from+where, args...).Scan(&st.Total, &st.Pending, &st.Submitted, &st.Accepted, &st.Critical, &st.High, &st.Medium, &st.Low)
+		COUNT(*) FILTER (WHERE f.severity = 'low'),
+		COALESCE(jsonb_agg(DISTINCT f.vulnclass) FILTER (WHERE f.vulnclass <> ''), '[]'::jsonb)`+from+where, args...).
+		Scan(&st.Total, &st.Pending, &st.Submitted, &st.Accepted, &st.Critical, &st.High, &st.Medium, &st.Low, &classesRaw)
 	if err != nil {
 		return nil, err
 	}
-	rows, err := d.Query(`SELECT DISTINCT f.vulnclass`+from+and+`f.vulnclass <> '' ORDER BY f.vulnclass`, args...)
-	if err != nil {
+	if err := json.Unmarshal(classesRaw, &st.VulnClasses); err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var vc string
-		if err := rows.Scan(&vc); err != nil {
-			return nil, err
-		}
-		st.VulnClasses = append(st.VulnClasses, vc)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+	sort.Strings(st.VulnClasses)
 
 	// Task dropdown: tasks that have findings, with description (empty after the
 	// task is deleted; the frontend falls back to the id) and count, the most
@@ -1016,13 +1010,27 @@ const findingTrafficCountCol = `(SELECT count(*) FROM finding_traffic_bindings b
 // edit the same status — and the same anchored assets and proof strength — as
 // the global findings page.
 func (d *DB) FindingMetaByNodeID(taskID int64) (map[int64]FindingMeta, error) {
+	return d.findingMetaArgs(taskID, `node_id IS NOT NULL`, nil)
+}
+
+// FindingMetaByNodeIDs is FindingMetaByNodeID restricted to the given node ids.
+func (d *DB) FindingMetaByNodeIDs(taskID int64, nodeIDs []int64) (map[int64]FindingMeta, error) {
+	out := map[int64]FindingMeta{}
+	if len(nodeIDs) == 0 {
+		return out, nil
+	}
+	return d.findingMetaArgs(taskID, `node_id = ANY($2)`, []any{nodeIDs})
+}
+
+func (d *DB) findingMetaArgs(taskID int64, where string, extra []any) (map[int64]FindingMeta, error) {
 	out := map[int64]FindingMeta{}
 	if taskID <= 0 {
 		return out, nil
 	}
+	args := append([]any{taskID}, extra...)
 	rows, err := d.Query(`SELECT node_id, id, COALESCE(status,'pending'), asset_ids, `+findingTrafficCountCol+`, duplicate_of,
 		poe_level, COALESCE(verification_status,'unverified'), COALESCE(verification_note,'') FROM findings
-		WHERE task_id=$1 AND node_id IS NOT NULL`, taskID)
+		WHERE task_id=$1 AND `+where, args...)
 	if err != nil {
 		return out, err
 	}

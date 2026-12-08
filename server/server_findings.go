@@ -60,7 +60,8 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tid, _ := strconv.ParseInt(t.ID, 10, 64)
-	meta, err := s.m.pg.FindingMetaByNodeID(tid)
+	// Only the rendered nodes need metadata; a task can hold thousands of findings.
+	meta, err := s.m.pg.FindingMetaByNodeIDs(tid, findingNodeIDs(f))
 	if err != nil {
 		log.Printf("[findings] task=%s meta: %v", t.ID, err)
 	}
@@ -88,7 +89,7 @@ func (s *Server) findings(w http.ResponseWriter, r *http.Request) {
 			node.SourceTaskID = source.Task.TaskID
 			node.Inherited = true
 		}
-		sourceMeta, metaErr := s.m.pg.FindingMetaByNodeID(source.Task.TaskID)
+		sourceMeta, metaErr := s.m.pg.FindingMetaByNodeIDs(source.Task.TaskID, findingNodeIDs(nodes))
 		if metaErr != nil {
 			log.Printf("[findings] source_task=%d meta: %v", source.Task.TaskID, metaErr)
 		}
@@ -114,6 +115,16 @@ func normFilter(v string) string {
 		return ""
 	}
 	return v
+}
+
+func findingNodeIDs(nodes []*db.Node) []int64 {
+	ids := make([]int64, 0, len(nodes))
+	for _, n := range nodes {
+		if n.ID > 0 {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
 }
 
 // resolveFindingAssets loads every asset anchored by the given findings, keyed by
