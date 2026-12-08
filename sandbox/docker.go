@@ -852,6 +852,7 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond+12*time.Second)
 	defer cancel()
 
+	execStart := time.Now()
 	startResp, err := b.dockerDo(execCtx, http.MethodPost, "/exec/"+url.PathEscape(created.ID)+"/start", map[string]any{
 		"Detach": false,
 		"Tty":    false,
@@ -878,7 +879,7 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 		}
 	}
 
-	timedOut := exitCode == 124
+	timedOut := exitCode == 124 && time.Since(execStart) >= time.Duration(req.TimeoutMS)*time.Millisecond
 	return ExecResponse{
 		ExitCode:   exitCode,
 		Stdout:     stdout,
