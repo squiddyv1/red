@@ -1,9 +1,5 @@
 package db
 
-// Boot-path benchmarks: what db.Open does before the HTTP listener opens.
-// Open runs the whole embedded schema.sql (idempotent DDL) plus seedBuiltins
-// under the schema advisory lock; both are paid on every process start.
-//
 // Requires ARTEX_PG_DSN (skips otherwise). Run with -cpu 1:
 //   go test ./db -run '^$' -bench 'BenchmarkBoot' -cpu 1 -benchmem -count 5
 //   go test ./db -run 'TestBootPhases' -v
@@ -92,8 +88,6 @@ func BenchmarkBootSeedBuiltins(b *testing.B) {
 	}
 }
 
-// TestBootPhases prints a median-ish breakdown of db.Open on this database so
-// the report can attribute the cold-start milliseconds to a phase.
 func TestBootPhases(t *testing.T) {
 	dsn := bootDSN(t)
 	for i := 0; i < 5; i++ {

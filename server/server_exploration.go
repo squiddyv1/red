@@ -138,13 +138,9 @@ func taskIntentHistoryPage(store *db.ExplorationStore, before int64, limit int, 
 	}
 }
 
-// explorationGraph returns the whole exploration chain (task graph) as nodes+edges.
-// explorationGraph serves the task graph. The body is large (several MB at the
-// 2 000-node / 5 000-edge cap) and the graph tab polls it every 20 s, so the
-// handler computes a weak ETag over the exact response bytes and answers 304
-// when the client already has them. Hashing the encoded body keeps the header
-// honest for every field the DTO renders; content_version alone does not cover
-// payload updates.
+// explorationGraph serves the whole exploration chain (task graph) as nodes+edges.
+// The body reaches several MB and the graph tab polls it, so the response carries
+// a weak ETag over the encoded body — content_version alone misses payload updates.
 func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
@@ -184,9 +180,8 @@ func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 	writeGraphJSON(w, r, map[string]any{"nodes": taskNodeDTOs(nodes), "edges": edgeDTOs(edges)})
 }
 
-// writeGraphJSON writes v with the same encoding writeJSON uses, but from a
-// buffer so the response can be hashed first. On a matching If-None-Match it
-// answers 304 with no body instead.
+// writeGraphJSON encodes v into a buffer so the body can be hashed for the ETag
+// before any of it is written.
 func writeGraphJSON(w http.ResponseWriter, r *http.Request, v any) {
 	var buf bytes.Buffer
 	if err := json.NewEncoder(&buf).Encode(v); err != nil {
@@ -205,8 +200,8 @@ func writeGraphJSON(w http.ResponseWriter, r *http.Request, v any) {
 	_, _ = w.Write(body)
 }
 
-// graphETagMatches reports whether an If-None-Match header already carries the
-// current weak validator. A weak comparison ignores the W/ prefix.
+// graphETagMatches does a weak comparison (RFC 9110): the W/ prefix on either
+// side is ignored.
 func graphETagMatches(header, etag string) bool {
 	if header == "" {
 		return false

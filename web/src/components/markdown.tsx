@@ -2,8 +2,8 @@
 
 import dynamic from "next/dynamic";
 
-// react-markdown + remark-gfm are ~144 KB raw and were on six routes' first
-// load even when no markdown rendered. The renderer is fetched on first use.
+// react-markdown + remark-gfm are ~144 KB raw; the renderer is fetched on first
+// use so routes with no markdown never ship it.
 const MarkdownBody = dynamic(() => import("./markdown-body").then((m) => m.MarkdownBody), {
   ssr: false,
   loading: () => <div className="min-w-0" />,

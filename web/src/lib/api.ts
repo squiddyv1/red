@@ -766,9 +766,8 @@ export const api = {
       .then(arr)
       .catch(() => [] as ConvTokenSummary[]),
   explorationGraph: (task?: string) => get<{ nodes: TaskNode[]; edges: Edge[] }>(`/exploration/graph${tq(task)}`),
-  // explorationGraphConditional revalidates the large graph payload: the server
-  // returns 304 when the ETag still matches, so the 20 s poll stops re-sending
-  // several MB. In mock mode there is no ETag; the mock graph is returned whole.
+  // The graph body is several MB and polled every 20 s, so the server answers 304
+  // when the ETag still matches; mock mode has no ETag and returns it whole.
   explorationGraphConditional: async (task?: string, etag?: string | null) => {
     const path = `/exploration/graph${tq(task)}`;
     if (MOCK) {

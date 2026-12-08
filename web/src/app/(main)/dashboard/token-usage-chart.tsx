@@ -10,7 +10,6 @@ function fmtTokens(n: number): string {
   return String(n);
 }
 
-// Lazy-loaded by the dashboard so recharts only ships when the chart mounts.
 export function TokenUsageChart({
   data,
   config,

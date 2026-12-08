@@ -10,9 +10,6 @@ import (
 	"github.com/Autumn-27/artex/db"
 )
 
-// TestExplorationGraphETag pins the 200 body and the 304 round trip: the graph
-// tab sends the previous ETag, gets 304 with no body, and a later full 200 is
-// byte-identical to the first. A changed graph must produce a different ETag.
 func TestExplorationGraphETag(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {

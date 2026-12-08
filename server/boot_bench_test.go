@@ -1,10 +1,5 @@
 package server
 
-// Boot-path benchmarks for the server package: the eager work between process
-// start and the HTTP listener becoming ready. NewManager opens PostgreSQL,
-// applies secrets/tables/settings and starts the traffic store; New seeds
-// prompts/tools/agents, starts the scheduler and notifier, and loads LLM config.
-//
 // Requires ARTEX_PG_DSN (skips otherwise). Run with -cpu 1:
 //   go test ./server -run '^$' -bench 'BenchmarkBoot' -cpu 1 -benchmem -count 5
 //   go test ./server -run 'TestBootPhases' -v
@@ -76,7 +71,6 @@ func BenchmarkBootServerNew(b *testing.B) {
 	}
 }
 
-// TestBootPhases prints the phase split behind process start → ready.
 func TestBootPhases(t *testing.T) {
 	bootDSN(t)
 	skillDir := bootSkillDir(t)
