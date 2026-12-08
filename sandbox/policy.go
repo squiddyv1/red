@@ -253,6 +253,10 @@ func (p *EgressPolicy) inNever(addr netip.Addr) bool {
 	return false
 }
 
+// AllowsDomain reports whether host matches the scope domains without resolving
+// it, the name check ResolveAndCheck makes before it resolves.
+func (p *EgressPolicy) AllowsDomain(host string) bool { return p.domainAllowed(host) }
+
 func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	if p.inNever(addr) {

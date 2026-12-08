@@ -137,11 +137,11 @@ func insertAssetsRuleLoadFailure(err error) (actool.Result, bool) {
 // types the engine can act on are triggered — an IP, app, endpoint or non-HTTP
 // service has nothing to resolve or probe on its own.
 //
-// The trigger is best-effort by design: the engine dedups by cooldown and drops
-// the job when its queue is full. ctx is the insert_assets call's context: it carries
-// the task's target-gate scope, which the probe's pinned dialer needs when the gate
-// is on (it fails closed without one). A nil engine — no manager, or a tool set
-// built outside a worker run — is a no-op.
+// The trigger is best-effort by design: the engine dedups by cooldown, drops a
+// job when its queue is full, and gates both jobs on the target scope ctx
+// carries: a lookup with no scope resolves nothing, under a gated scope only a
+// name the scope approves when the job runs is resolved, and a probe with no
+// scope dials nothing. A nil engine is a no-op.
 func (t *ToolSet) triggerEnrichment(ctx context.Context, typ string, id int64, item assetInputItem) {
 	if t.enrich == nil || id <= 0 {
 		return
@@ -149,7 +149,7 @@ func (t *ToolSet) triggerEnrichment(ctx context.Context, typ string, id int64, i
 	switch typ {
 	case "root_domain", "subdomain":
 		if host := strings.TrimSpace(item.Domain); host != "" {
-			t.enrich.ResolveDomain(id, host)
+			t.enrich.ResolveDomain(ctx, id, host)
 		}
 	case "service":
 		// Only the HTTP branch (url set) has something to probe; a non-HTTP
@@ -789,11 +789,19 @@ func (t *ToolSet) MainAgentTools() []actool.CoreTool {
 // deduped by name (mainagent order wins). Used by the server to build a registry
 // for injecting domain tools into agents (Auto, custom) that don't own a per-task
 // ToolSet. The caller provides real stores; tools are callable at taskID=0 scope.
+//
+// The coverage-only tools are excluded: this tool set is task-less, so
+// record_coverage/list_untested_assets can only answer "requires a task context"
+// and would be re-injected into a run whose own ToolSet dropped them
+// (coverage_enabled=false).
 func (t *ToolSet) AllDomainTools() []actool.CoreTool {
 	seen := map[string]bool{}
 	var out []actool.CoreTool
 	all := append(append(t.MainAgentTools(), t.PlannerTools()...), t.WorkerTools()...)
 	for _, tool := range all {
+		if coverageOnlyTools[tool.Name()] {
+			continue
+		}
 		if !seen[tool.Name()] {
 			seen[tool.Name()] = true
 			out = append(out, tool)

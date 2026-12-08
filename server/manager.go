@@ -23,6 +23,7 @@ import (
 	"github.com/Autumn-27/artex/enrich"
 	"github.com/Autumn-27/artex/guard"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/artex/traffic"
 	"github.com/Autumn-27/artex/traffic/rewrite"
 	actool "github.com/Autumn-27/norma/tool"
@@ -517,6 +518,21 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		m.webSearchProxy = v
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
+	// Panel-side asset probes are agent-triggered: while the sandbox is required,
+	// they leave through the task's sandbox egress policy, as WebFetch and custom
+	// HTTP tools do, instead of the recording proxy that has no destination check.
+	m.enrich.SetSandboxPolicy(func(ctx context.Context) *sandbox.EgressPolicy {
+		if !agent.SandboxRequired() {
+			return nil
+		}
+		if policy := agent.EgressPolicyForRun(ctx); policy != nil {
+			return policy
+		}
+		// Required mode with no run scope must deny, never fall through to the
+		// recording proxy: an empty policy allows no destination at all.
+		policy, _ := sandbox.NewEgressPolicy("", nil, nil, nil)
+		return policy
+	})
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
 	// restart with capture already on keeps Playwright routed through the proxy.
 	m.syncBrowserMCPProxy()
