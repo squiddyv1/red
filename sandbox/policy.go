@@ -443,7 +443,7 @@ func (p *EgressPolicy) CheckURL(ctx context.Context, rawURL string) error {
 	if !p.domainAllowed(host) {
 		return fmt.Errorf(scopeDeniedDomainMsg+egressScopeHint, host)
 	}
-	// If DNS resolves, reject when every address is denied/private/IPv6.
+	// Every answer must be allowed: whoever connects may pick any of them.
 	addrs, err := p.resolve(ctx, host)
 	if err != nil {
 		return fmt.Errorf("egress denied: dns lookup failed for %q: %v", host, err)
