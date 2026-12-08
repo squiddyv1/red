@@ -730,10 +730,422 @@ func ruleMatches(r compiledRule, toolName string, input []byte) bool {
 	default:
 		return false
 	}
+	if textRuleMatches(r, subject) {
+		return true
+	}
+	// Bash runs a command only after it removes quotes and backslashes and
+	// decodes $'...', so r\m -rf runs rm -rf. A deny or ask rule also meets the
+	// command decoded that way; an allow rule meets the text as written only,
+	// so decoding never widens what it allows.
+	if r.MatchTarget != "tool_input" || (r.Action != "deny" && r.Action != "ask") {
+		return false
+	}
+	decoded, ok := bashDecodedInput(toolName, input)
+	return ok && textRuleMatches(r, decoded)
+}
+
+// textRuleMatches matches a regex or string rule against subject.
+func textRuleMatches(r compiledRule, subject string) bool {
 	if r.MatchType == "regex" {
 		return r.re != nil && r.re.MatchString(subject)
 	}
 	return strings.Contains(subject, r.Pattern)
+}
+
+// bashDecodedInput returns the input of a Bash call with the command replaced
+// by the simple commands the shell runs, joined by "; ", each word decoded as
+// the shell decodes it (quote and backslash removal, line continuations,
+// ANSI-C $'...'), so a text rule written for "rm -rf" also meets r\m -rf. A
+// word that holds an expansion is kept as written. ok is false for another
+// tool, or when the command is empty or does not parse.
+func bashDecodedInput(toolName string, input []byte) (string, bool) {
+	if toolName != "Bash" {
+		return "", false
+	}
+	var in map[string]json.RawMessage
+	if json.Unmarshal(input, &in) != nil {
+		return "", false
+	}
+	var command string
+	if json.Unmarshal(in["command"], &command) != nil || strings.TrimSpace(command) == "" {
+		return "", false
+	}
+	decoded, ok := decodeShellCommand(command)
+	if !ok {
+		return "", false
+	}
+	marshal := func(v any) (string, bool) {
+		var sb strings.Builder
+		enc := json.NewEncoder(&sb)
+		enc.SetEscapeHTML(false)
+		if enc.Encode(v) != nil {
+			return "", false
+		}
+		return strings.TrimSpace(sb.String()), true
+	}
+	cmdJSON, ok := marshal(decoded)
+	if !ok {
+		return "", false
+	}
+	in["command"] = json.RawMessage(cmdJSON)
+	// "; " and not a newline: JSON writes a newline as \n, and its "n" would
+	// glue to the next word (no word boundary before "rm" in "\nrm"). No HTML
+	// escaping, so < > & read as they do in the input as written.
+	return marshal(in)
+}
+
+// decodeShellCommand decodes one Bash command the way the shell reads it: it
+// splits it into simple commands, removes quotes and backslashes and decodes
+// $'...' in each word, and joins the simple commands with "; " and the words
+// of each with a single space. Expansions are kept as written. ok is false when
+// a quote is not closed.
+func decodeShellCommand(s string) (string, bool) {
+	var cmds, words []string
+	var word strings.Builder
+	inWord := false
+	flushWord := func() {
+		if inWord {
+			words = append(words, word.String())
+			word.Reset()
+			inWord = false
+		}
+	}
+	flushCmd := func() {
+		flushWord()
+		if len(words) > 0 {
+			cmds = append(cmds, strings.Join(words, " "))
+			words = nil
+		}
+	}
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		switch c {
+		case ' ', '\t', '\r':
+			flushWord()
+			i++
+		case '\n':
+			flushCmd()
+			i++
+		case ';', '&', '|', '(', ')':
+			// Control operators end the current simple command. Shell syntax
+			// grouped here is only ever a separator for a text rule.
+			flushCmd()
+			i++
+			for i < len(s) && s[i] == c {
+				i++
+			}
+		case '#':
+			if inWord {
+				word.WriteByte(c)
+				i++
+				continue
+			}
+			// A comment runs to the end of the line; the newline still ends the
+			// command.
+			for i < len(s) && s[i] != '\n' {
+				i++
+			}
+		case '\\':
+			if i+1 < len(s) && s[i+1] == '\n' {
+				// A backslash-newline is a line continuation: both bytes go
+				// away and the word continues.
+				i += 2
+				continue
+			}
+			if i+1 < len(s) {
+				word.WriteByte(s[i+1])
+				inWord = true
+				i += 2
+				continue
+			}
+			i++
+		case '\'':
+			j := strings.IndexByte(s[i+1:], '\'')
+			if j < 0 {
+				return "", false
+			}
+			word.WriteString(s[i+1 : i+1+j])
+			inWord = true
+			i += j + 2
+		case '"':
+			val, next, ok := decodeDoubleQuoted(s, i)
+			if !ok {
+				return "", false
+			}
+			word.WriteString(val)
+			inWord = true
+			i = next
+		case '$':
+			if i+1 < len(s) && s[i+1] == '\'' {
+				val, next, ok := decodeANSIQuoted(s, i+1)
+				if !ok {
+					return "", false
+				}
+				word.WriteString(val)
+				inWord = true
+				i = next
+				continue
+			}
+			if i+1 < len(s) && s[i+1] == '"' {
+				// $"..." is a double-quoted string.
+				i++
+				continue
+			}
+			end := scanExpansion(s, i)
+			word.WriteString(s[i:end])
+			inWord = true
+			i = end
+		case '`':
+			end, ok := scanBacktick(s, i)
+			if !ok {
+				return "", false
+			}
+			word.WriteString(s[i:end])
+			inWord = true
+			i = end
+		default:
+			word.WriteByte(c)
+			inWord = true
+			i++
+		}
+	}
+	flushCmd()
+	if len(cmds) == 0 {
+		return "", false
+	}
+	return strings.Join(cmds, "; "), true
+}
+
+// decodeDoubleQuoted decodes one "..." word body, starting at the opening
+// quote: a backslash keeps only $, `, " and \ from being literal (and removes
+// a line continuation); expansions are kept as written.
+func decodeDoubleQuoted(s string, i int) (string, int, bool) {
+	var b strings.Builder
+	i++
+	for i < len(s) {
+		switch c := s[i]; c {
+		case '"':
+			return b.String(), i + 1, true
+		case '\\':
+			if i+1 >= len(s) {
+				b.WriteByte('\\')
+				i++
+				continue
+			}
+			switch n := s[i+1]; n {
+			case '$', '`', '"', '\\':
+				b.WriteByte(n)
+				i += 2
+			case '\n':
+				i += 2
+			default:
+				b.WriteByte('\\')
+				i++
+			}
+		case '$':
+			if i+1 < len(s) && (s[i+1] == '{' || s[i+1] == '(') {
+				end := scanExpansion(s, i)
+				b.WriteString(s[i:end])
+				i = end
+				continue
+			}
+			b.WriteByte(c)
+			i++
+		case '`':
+			if end, ok := scanBacktick(s, i); ok {
+				b.WriteString(s[i:end])
+				i = end
+				continue
+			}
+			b.WriteByte(c)
+			i++
+		default:
+			b.WriteByte(c)
+			i++
+		}
+	}
+	return "", i, false
+}
+
+// decodeANSIQuoted decodes one $'...' word body, starting at the opening
+// quote.
+func decodeANSIQuoted(s string, i int) (string, int, bool) {
+	j := i + 1
+	for j < len(s) {
+		if s[j] == '\\' {
+			j += 2
+			continue
+		}
+		if s[j] == '\'' {
+			return unescapeANSIC(s[i+1 : j]), j + 1, true
+		}
+		j++
+	}
+	return "", 0, false
+}
+
+// unescapeANSIC decodes the body of a $'...' string as Bash does: \a \b \e \E
+// \f \n \r \t \v \\ \' \" \?, octal \nnn, \xHH, \uHHHH, \UHHHHHHHH and \cX.
+// An unknown escape is kept as written, backslash included.
+func unescapeANSIC(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' || i+1 >= len(s) {
+			sb.WriteByte(s[i])
+			continue
+		}
+		i++
+		switch e := s[i]; e {
+		case 'a':
+			sb.WriteByte('\a')
+		case 'b':
+			sb.WriteByte('\b')
+		case 'e', 'E':
+			sb.WriteByte(0x1b)
+		case 'f':
+			sb.WriteByte('\f')
+		case 'n':
+			sb.WriteByte('\n')
+		case 'r':
+			sb.WriteByte('\r')
+		case 't':
+			sb.WriteByte('\t')
+		case 'v':
+			sb.WriteByte('\v')
+		case '\\', '\'', '"', '?':
+			sb.WriteByte(e)
+		case 'c':
+			if i+1 < len(s) {
+				i++
+				sb.WriteByte(s[i] & 0x1f)
+			} else {
+				sb.WriteString(`\c`)
+			}
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			j := i
+			for j < len(s) && j < i+3 && s[j] >= '0' && s[j] <= '7' {
+				j++
+			}
+			v, _ := strconv.ParseUint(s[i:j], 8, 16)
+			sb.WriteByte(byte(v))
+			i = j - 1
+		case 'x', 'u', 'U':
+			digits := map[byte]int{'x': 2, 'u': 4, 'U': 8}[e]
+			j := i + 1
+			for j < len(s) && j <= i+digits && strings.IndexByte("0123456789abcdefABCDEF", s[j]) >= 0 {
+				j++
+			}
+			if j == i+1 {
+				sb.WriteByte('\\')
+				sb.WriteByte(e)
+				continue
+			}
+			v, _ := strconv.ParseUint(s[i+1:j], 16, 32)
+			if e == 'x' {
+				sb.WriteByte(byte(v))
+			} else {
+				sb.WriteRune(rune(v))
+			}
+			i = j - 1
+		default:
+			sb.WriteByte('\\')
+			sb.WriteByte(e)
+		}
+	}
+	return sb.String()
+}
+
+// scanExpansion returns the end of the expansion that starts at s[i] ('$').
+// The expansion is kept as written, so a separator inside it is not a command
+// boundary.
+func scanExpansion(s string, i int) int {
+	j := i + 1
+	if j >= len(s) {
+		return len(s)
+	}
+	switch s[j] {
+	case '{':
+		depth := 0
+		for k := j; k < len(s); k++ {
+			switch s[k] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					return k + 1
+				}
+			}
+		}
+		return len(s)
+	case '(':
+		return scanDollarParen(s, i)
+	}
+	if isNameByte(s[j]) {
+		for j < len(s) && isNameByte(s[j]) {
+			j++
+		}
+		return j
+	}
+	// $?, $$, $#, $@, $*, $!, $-, $0 (a digit is a name byte above).
+	return j + 1
+}
+
+// scanDollarParen returns the end of the $(...) or $((...)) expansion at s[i].
+func scanDollarParen(s string, i int) int {
+	depth := 0
+	for j := i + 1; j < len(s); j++ {
+		switch s[j] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return j + 1
+			}
+		case '\\':
+			j++
+		case '\'':
+			k := strings.IndexByte(s[j+1:], '\'')
+			if k < 0 {
+				return len(s)
+			}
+			j += k + 1
+		case '"':
+			for j++; j < len(s) && s[j] != '"'; j++ {
+				if s[j] == '\\' {
+					j++
+				}
+			}
+		case '`':
+			k := strings.IndexByte(s[j+1:], '`')
+			if k < 0 {
+				return len(s)
+			}
+			j += k + 1
+		}
+	}
+	return len(s)
+}
+
+// scanBacktick returns the end of the `...` expansion at s[i].
+func scanBacktick(s string, i int) (int, bool) {
+	for j := i + 1; j < len(s); j++ {
+		if s[j] == '\\' {
+			j++
+			continue
+		}
+		if s[j] == '`' {
+			return j + 1, true
+		}
+	}
+	return 0, false
+}
+
+func isNameByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
 }
 
 func defaultMessage(action, name string) string {
