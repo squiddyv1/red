@@ -125,6 +125,15 @@ type Engine struct {
 	// waits for all goroutines, then releases every task-level Engine reference.
 	runtimeMu sync.Mutex
 	runtimes  map[string]*taskRuntime
+	// shuttingDown fences Shutdown against new work: once set (under runtimeMu),
+	// no routine can be registered and no detached run can start, so Shutdown's
+	// waits can never race a concurrent Add.
+	shuttingDown bool
+	shutdownOnce sync.Once
+	// detachedWG covers runs the engine starts outside a task runtime (a human
+	// message continuing one paused intent). Shutdown waits for them too, so an
+	// agent cannot write a transcript after the caller closed the data dir.
+	detachedWG sync.WaitGroup
 
 	// per-task execution context: each planner.Plan / worker.Execute runs under it,
 	// so pausing can CANCEL an in-flight run (not just skip the next one). Recreated
@@ -316,9 +325,14 @@ func (e *Engine) IsDeleting(taskID string) bool {
 
 // registerTaskRoutines reserves count goroutines in the task runtime. Callers
 // hold deleteMu for reading so StopTask cannot race WaitGroup.Add with Wait.
+// It returns nil once Shutdown started: no goroutine may be added to a runtime
+// that Shutdown is about to wait on.
 func (e *Engine) registerTaskRoutines(parent context.Context, taskID string, count int) *taskRuntime {
 	e.runtimeMu.Lock()
 	defer e.runtimeMu.Unlock()
+	if e.shuttingDown {
+		return nil
+	}
 	rt := e.runtimes[taskID]
 	if rt == nil {
 		ctx, cancel := context.WithCancel(parent)
@@ -329,7 +343,56 @@ func (e *Engine) registerTaskRoutines(parent context.Context, taskID string, cou
 	return rt
 }
 
+// Shutdown stops every task runtime and detached run and waits for their
+// goroutines to return. Once it returns, no planner or worker run started by
+// this engine is still writing transcripts, activities or workspace files.
+func (e *Engine) Shutdown() {
+	if e == nil {
+		return
+	}
+	e.shutdownOnce.Do(func() {
+		// deleteMu fences registration: task runtimes are only added under its
+		// read lock (Run, startDeadlineCoordinator), so holding the write lock
+		// guarantees the snapshot below is complete.
+		e.deleteMu.Lock()
+		e.runtimeMu.Lock()
+		e.shuttingDown = true
+		runtimes := make([]*taskRuntime, 0, len(e.runtimes))
+		for _, rt := range e.runtimes {
+			runtimes = append(runtimes, rt)
+		}
+		e.runtimeMu.Unlock()
+		e.deleteMu.Unlock()
+		for _, rt := range runtimes {
+			rt.cancel()
+		}
+		for _, rt := range runtimes {
+			rt.wg.Wait()
+		}
+		// shuttingDown was set before this Wait, and beginDetachedRun checks it
+		// under runtimeMu, so no Add can race the Wait.
+		e.detachedWG.Wait()
+	})
+}
+
+// beginDetachedRun reserves one detached run; false means the engine is
+// shutting down and the run must not start.
+func (e *Engine) beginDetachedRun() bool {
+	e.runtimeMu.Lock()
+	defer e.runtimeMu.Unlock()
+	if e.shuttingDown {
+		return false
+	}
+	e.detachedWG.Add(1)
+	return true
+}
+
+func (e *Engine) endDetachedRun() { e.detachedWG.Done() }
+
 func runTaskRoutine(rt *taskRuntime, fn func(context.Context)) {
+	if rt == nil {
+		return
+	}
 	go func() {
 		defer rt.wg.Done()
 		fn(rt.ctx)
@@ -986,6 +1049,9 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	}
 	rt := e.registerTaskRoutines(ctx, t.ID, 1+workers)
 	e.deleteMu.RUnlock()
+	if rt == nil {
+		return
+	}
 	e.touch(t.ID)
 	runTaskRoutine(rt, func(loopCtx context.Context) { e.plannerLoop(loopCtx, t) })
 	for i := 0; i < workers; i++ {
@@ -1577,6 +1643,15 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 			e.decInflight(t.ID)
 		}
 	}()
+	if !e.beginDetachedRun() {
+		return fmt.Errorf("server is shutting down")
+	}
+	releaseRun := true
+	defer func() {
+		if releaseRun {
+			e.endDetachedRun()
+		}
+	}()
 	_, worker := e.snapshotFor(t)
 	if worker == nil {
 		return fmt.Errorf("worker not ready yet")
@@ -1603,8 +1678,10 @@ func (e *Engine) runDetachedIntent(ctx context.Context, t *Task, intentID int64,
 	uid := intentID
 	e.emitActivity(t, db.Activity{NodeID: &uid, Worker: "user", Kind: "user", Summary: message, Detail: message})
 	release = false // ownership of the admission passes to the goroutine
+	releaseRun = false
 	go func() {
 		defer e.decInflight(t.ID)
+		defer e.endDetachedRun()
 		e.runIntent(ctx, t, "chat", worker, node, requestID, agentMessage)
 	}()
 	return nil

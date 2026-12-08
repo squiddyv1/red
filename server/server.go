@@ -25,6 +25,14 @@ type Server struct {
 	m      *Manager
 	engine *Engine
 	ctx    context.Context
+	// cancel stops ctx and every context derived from it.
+	cancel context.CancelFunc
+	// Shutdown coordination. workMu guards closed, which fences new background
+	// goroutines so workWG.Add can never race workWG.Wait.
+	shutdownOnce sync.Once
+	workMu       sync.Mutex
+	closed       bool
+	workWG       sync.WaitGroup
 
 	skillDir string // root directory for skill subdirectories
 	jwtKey   []byte // HS256 signing key loaded from / generated into keyDir/jwt.key
@@ -176,12 +184,15 @@ type triggeredRun struct {
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string, opts ...Option) *Server {
+	// The server's own root: Shutdown cancels it, which stops agent runs even
+	// when the caller passed context.Background() (tests, CLI embeddings).
+	ctx, cancel := context.WithCancel(ctx)
 	key, err := loadOrCreateJWTKey(keyDir, dataDir)
 	if err != nil {
 		log.Fatalf("[auth] JWT key: %v", err)
 	}
 	health, healthSync := newLLMHealthRegistry(ctx, m.pg)
-	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, skillDir: skillDir, jwtKey: key,
+	s := &Server{m: m, engine: NewEngine(m), ctx: ctx, cancel: cancel, skillDir: skillDir, jwtKey: key,
 		taskChatRuns: newChatRuns(), convRuns: newChatRuns(),
 		triggerQ:      map[string][]triggeredRun{},
 		triggerActive: map[string]int{}, triggerCfg: map[string]triggerBehavior{},
@@ -189,6 +200,7 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		provByProfile:  map[int64]*provEntry{}, llmHealth: health, llmHealthSync: healthSync,
 		taskAgents: map[string]*taskAgentBundle{}, archiveWake: make(chan struct{}, 1),
 		loginLimit: newLoginLimiter(time.Now), pwdLimit: newLoginLimiter(time.Now)}
+	m.attachServer(s) // Manager.Close stops the server before it closes the pool
 	for _, o := range opts {
 		o(s)
 	}
@@ -289,12 +301,12 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 		if err := s.seedFindingRetester(); err != nil {
 			log.Printf("[retester] seed: %v", err)
 		}
-		go s.evidenceStore().RunGC(s.ctx)
-		s.seedPythonInterpreter()     // custom script tool: detect the python interpreter at boot and store it (only when empty)
-		go newScheduler(s).Run(s.ctx) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
+		s.goLoop(func() { s.evidenceStore().RunGC(s.ctx) })
+		s.seedPythonInterpreter()                       // custom script tool: detect the python interpreter at boot and store it (only when empty)
+		s.goLoop(func() { newScheduler(s).Run(s.ctx) }) // P3 trigger scheduling (scheduled/finding/goal events), custom agents only
 		// Vulnerability IM push delivery engine. Sits beside the Scheduler but independent: push latency demands (3s)
 		// differ from the triggers' business cadence, and neither's failures drag the other down — a stuck push must not affect agent triggers.
-		go newNotifier(s).Run(s.ctx)
+		s.goLoop(func() { newNotifier(s).Run(s.ctx) })
 		logSink.SetDB(ctx, m.pg) // restore last 100 log rows and enable async persistence
 	}
 	// precedence: persisted DB config > env.
@@ -324,10 +336,61 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	// seeded browser MCP on first run). Async so it never blocks startup.
 	go s.discoverEmptyMCPsOnStartup()
 	s.restoreTaskRuntimes()
-	go s.reconcileConcurrency()
+	s.goRun(s.reconcileConcurrency)
 	s.startTaskArchiveWorker()
 	s.wireInterceptReviewer() // LLM fallback approval: commands that hit no interception rule go to the model for judgment
 	return s
+}
+
+// goRun launches fn as a server-owned goroutine that may run agents or write
+// under the data directory. It refuses once Shutdown has started, so its
+// WaitGroup Add can never race Shutdown's Wait.
+func (s *Server) goRun(fn func()) bool {
+	s.workMu.Lock()
+	if s.closed {
+		s.workMu.Unlock()
+		return false
+	}
+	s.workWG.Add(1)
+	s.workMu.Unlock()
+	go func() {
+		defer s.workWG.Done()
+		fn()
+	}()
+	return true
+}
+
+// goLoop is goRun for a long-lived loop the server starts at boot.
+func (s *Server) goLoop(fn func()) { s.goRun(fn) }
+
+// Shutdown stops this server's background work and waits for it to return.
+//
+// Cancelling the root context stops agent runs and every other goroutine derived
+// from it; then the engine's planner/worker goroutines and the server-owned runs
+// drain. When it returns no goroutine started by this server can still create or
+// write files under the data directory or issue a database write, so the caller
+// may close the directory and the pool. It is idempotent.
+func (s *Server) Shutdown() {
+	if s == nil {
+		return
+	}
+	s.shutdownOnce.Do(func() {
+		s.workMu.Lock()
+		s.closed = true
+		s.workMu.Unlock()
+		if s.cancel != nil {
+			s.cancel()
+		}
+		s.engine.Shutdown()
+		s.workWG.Wait()
+		s.archiveWG.Wait()
+		// The health writer exits on ctx cancellation; wait for its final flush
+		// before the caller closes the database.
+		s.FlushLLMHealth()
+		if s.side != nil && s.side.done != nil {
+			<-s.side.done
+		}
+	})
 }
 
 // Restored deadline and worker loops must inherit the same context as new tasks,

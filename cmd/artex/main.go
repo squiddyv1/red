@@ -240,14 +240,16 @@ func run() int {
 	// Wait for a stop signal.
 	<-ctx.Done()
 
-	log.Println("shutting down...")
+	// Restore default signal handling: srv.Shutdown below waits for agent runs to
+	// stop, and a second Ctrl-C or SIGTERM must still be able to kill the process.
+	stop()
+	log.Println("shutting down... (signal again to force exit)")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
-	// The health writer flushes on ctx cancellation. Wait for it before the
-	// deferred manager close, so the last cooling-off window is not written at a
-	// closed database.
-	srv.FlushLLMHealth()
+	// Stop and drain every agent/background goroutine before the deferred manager
+	// close releases the database pool and the data directory.
+	srv.Shutdown()
 	return 0
 }
 
