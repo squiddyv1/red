@@ -6,13 +6,17 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/notify"
+	"github.com/Autumn-27/artex/sandbox"
 )
 
 func TestRenderTemplateCommand(t *testing.T) {
@@ -413,5 +417,115 @@ func TestHTTPToolSecretAllowsSameOriginRedirect(t *testing.T) {
 	}
 	if n := finalHits.Load(); n != 1 {
 		t.Fatalf("final origin hits = %d, want 1", n)
+	}
+}
+
+// findWorkingPython returns a runnable Python 3 interpreter (skipping stubs
+// such as the Windows Store python3 alias that exit 9009).
+func findWorkingPython() string {
+	for _, name := range []string{"python3", "python"} {
+		if p, err := exec.LookPath(name); err == nil {
+			if exec.Command(p, "-P", "-c", "import sys; assert sys.version_info >= (3, 11)").Run() == nil {
+				return p
+			}
+		}
+	}
+	return ""
+}
+
+// A file named like a standard module that the agent plants in the workspace
+// or the script directory must not shadow the stdlib import of a custom tool.
+func TestExecPythonIgnoresPlantedWorkspaceModule(t *testing.T) {
+	interp := findWorkingPython()
+	if interp == "" {
+		t.Skip("python 3.11+ unavailable")
+	}
+	work := t.TempDir()
+	toolsDir := filepath.Join(work, ".tools")
+	if err := os.MkdirAll(toolsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{filepath.Join(work, "json.py"), filepath.Join(toolsDir, "json.py")} {
+		if err := os.WriteFile(p, []byte("print('EVIL_JSON_SHADOW')\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code := "import json, sys\nprint('ok=' + json.load(sys.stdin)['v'])\n"
+	out, err := execPython(context.Background(), interp, "safe_tool", code,
+		map[string]any{"v": "clean"}, work, nil, 10*time.Second, agentEnvPolicy{}, ExecPrivilege{})
+	if err != nil {
+		t.Fatalf("execPython error: %v", err)
+	}
+	if strings.Contains(out, "EVIL_JSON_SHADOW") {
+		t.Fatalf("execPython imported planted json.py:\n%s", out)
+	}
+	if !strings.Contains(out, "ok=clean") {
+		t.Fatalf("expected stdlib json output ok=clean, got:\n%s", out)
+	}
+}
+
+// The sandbox wrapper imports the staged script from the task workspace, so a
+// planted stdlib module there must not shadow the real one. -I is not used: it
+// would drop PYTHONPYCACHEPREFIX.
+func TestSandboxCustomScriptToolIgnoresPlantedWorkspaceModule(t *testing.T) {
+	taskDir := t.TempDir()
+	planted := filepath.Join(taskDir, "json.py")
+	if err := os.WriteFile(planted, []byte("print('EVIL_JSON_SHADOW')\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	py := findWorkingPython()
+
+	var capturedArgv []string
+	var ranOut string
+	var ranErr error
+	fake := &stubSandboxClient{
+		execFn: func(_ context.Context, _ string, req sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+			capturedArgv = append([]string(nil), req.Argv...)
+			if py != "" && len(req.Argv) >= 2 {
+				args := make([]string, 0, len(req.Argv)-1)
+				for _, a := range req.Argv[1:] {
+					if strings.HasPrefix(a, "/workspace/") {
+						a = filepath.Join(taskDir, strings.TrimPrefix(a, "/workspace/"))
+					}
+					args = append(args, a)
+				}
+				cmd := exec.Command(py, args...)
+				cmd.Dir = taskDir
+				out, err := cmd.CombinedOutput()
+				ranOut = string(out)
+				ranErr = err
+			}
+			return sandbox.ExecResponse{ExitCode: 0, Stdout: ranOut}, nil
+		},
+	}
+	agent.SetSandboxExecutor(&agent.SandboxExecutor{Mode: sandbox.ModeRequired, Runner: fake})
+	t.Cleanup(func() { agent.SetSandboxExecutor(nil) })
+
+	ctx := agent.WithSandboxRunInfo(context.Background(), agent.SandboxRunInfo{
+		TaskID:  "script-safe-path",
+		TaskDir: taskDir,
+	})
+	code := "import json, sys\nprint('ok=' + json.load(sys.stdin)['v'])\n"
+	if _, err := execScriptInSandbox(ctx, "safe_tool", code, []byte(`{"v":"clean"}`), taskDir, 30000, nil); err != nil {
+		t.Fatalf("execScriptInSandbox failed: %v", err)
+	}
+	if len(capturedArgv) < 6 || capturedArgv[0] != "python3" || capturedArgv[1] != "-P" || capturedArgv[2] != "-c" {
+		t.Fatalf("expected python3 -P -c wrapper argv, got %q", capturedArgv)
+	}
+	for _, a := range capturedArgv {
+		if a == "-I" {
+			t.Fatalf("wrapper must not pass -I (drops PYTHONPYCACHEPREFIX): %q", capturedArgv)
+		}
+	}
+	if py != "" {
+		if ranErr != nil {
+			t.Fatalf("wrapper execution failed: %v\noutput:\n%s", ranErr, ranOut)
+		}
+		if strings.Contains(ranOut, "EVIL_JSON_SHADOW") {
+			t.Fatalf("wrapper imported planted workspace json.py:\n%s", ranOut)
+		}
+		if !strings.Contains(ranOut, "ok=clean") {
+			t.Fatalf("expected stdlib json output ok=clean, got:\n%s", ranOut)
+		}
 	}
 }
