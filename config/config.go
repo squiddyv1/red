@@ -255,9 +255,25 @@ func (d Database) buildDSN() string {
 
 var libpqPassword = regexp.MustCompile(`(?i)\b((?:ssl|pg)?password|passwd|auth)\s*=\s*`)
 
+// hasNonASCII reports whether s holds a byte outside ASCII.
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
 // isDSNSecretParam reports whether a URL query or fragment parameter carries a
 // secret.
 func isDSNSecretParam(key string) bool {
+	if hasNonASCII(key) {
+		// Unicode case folding can change the byte length of a word (U+017F
+		// folds to "s", the Kelvin sign K to "k"), so the length switch below
+		// cannot decide on the raw spelling.
+		key = strings.ToLower(key)
+	}
 	switch len(key) {
 	case 4:
 		return strings.EqualFold(key, "auth")
