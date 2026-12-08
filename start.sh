@@ -37,6 +37,12 @@ trap forward INT TERM
 
 delay=1
 while :; do
+	# A stop that arrived after the last check (e.g. during the backoff below) must not start artex again.
+	if [ "$stopping" -eq 1 ]; then
+		echo "[artex] stopped"
+		exit 0
+	fi
+
 	"$BIN" "$@" &
 	child=$!
 
@@ -62,7 +68,12 @@ while :; do
 			;;
 		*)
 			echo "[artex] abnormal exit (code=$code), restarting in ${delay}s" >&2
-			sleep "$delay"
+			# A trap interrupts wait at once but runs only after a foreground command
+			# returns; forward() kills this sleep, so a stop during the backoff exits now.
+			sleep "$delay" &
+			child=$!
+			wait "$child"
+			child=0
 			delay=$((delay * 2))
 			[ "$delay" -gt "$MAX_DELAY" ] && delay=$MAX_DELAY
 			;;
