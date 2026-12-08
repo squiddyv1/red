@@ -284,9 +284,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if err = s.m.pg.EditFindingTraffic(ctx, f.FindingID, list.Bindings[0].ID, 1, nil, nil, true, nil); err == nil {
 		t.Fatal("write allowed after archive queued")
 	}
-	if err = s.runOneTaskArchiveJob(); err != nil {
-		t.Fatal(err)
-	}
+	runTaskArchiveJob(t, s, job.ID)
 	if got, _ := s.m.pg.GetFinding(f.FindingID); got != nil {
 		t.Fatal("archive retained hot finding")
 	}
@@ -313,8 +311,8 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.m.pg.Exec(`DROP FUNCTION IF EXISTS fail_evidence_restore_test() CASCADE`)
-	if err = s.runOneTaskArchiveJob(); err == nil {
-		t.Fatal("expected restore failure")
+	if a := settleTaskArchiveJob(t, s, job.ID); a == nil || a.State != db.RestoreFailed {
+		t.Fatalf("expected restore failure, archive = %+v", a)
 	}
 	if got, _ := s.m.pg.GetFinding(f.FindingID); got != nil {
 		t.Fatal("partial restore")
@@ -325,9 +323,7 @@ func TestFindingTrafficArchiveV3RoundTripAndRetry(t *testing.T) {
 	if _, err = s.m.pg.QueueTaskArchiveRestore(job.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.runOneTaskArchiveJob(); err != nil {
-		t.Fatal(err)
-	}
+	runTaskArchiveJob(t, s, job.ID)
 	restored, err := s.m.pg.GetFindingTraffic(ctx, f.FindingID)
 	if err != nil {
 		t.Fatal(err)
