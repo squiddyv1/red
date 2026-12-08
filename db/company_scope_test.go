@@ -167,7 +167,7 @@ func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
 		{Kind: "icp", Value: icp},
 		{Kind: "cidr", Value: network},
 	}
-	if added, _, invalid, errs := cs.AddScopeInputs(autoCompany, rules, "test"); added != len(rules) || invalid != 0 {
+	if added, _, invalid, errs := cs.AddScopeInputs(autoCompany, rules, "test", false); added != len(rules) || invalid != 0 {
 		t.Fatalf("AddScopeInputs: added=%d invalid=%d errors=%v", added, invalid, errs)
 	}
 
@@ -189,7 +189,7 @@ func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
 	// Replacing every matching rule detaches only the automatically-owned row.
 	if _, invalid, errs := cs.UpdateScopeInputs(autoCompany, []ScopeInput{
 		{Kind: "domain", Value: fmt.Sprintf("replacement-%d.invalid", stamp)},
-	}, "test"); invalid != 0 || len(errs) != 0 {
+	}, "test", false); invalid != 0 || len(errs) != 0 {
 		t.Fatalf("UpdateScopeInputs: invalid=%d errors=%v", invalid, errs)
 	}
 	assertCompany(assetID, explicitCompany, "explicit")
@@ -214,7 +214,7 @@ func TestExplicitCompanyAttributionSurvivesScopeRebuild(t *testing.T) {
 	if _, invalid, errs := cs.UpdateScopeInputs(autoCompany, []ScopeInput{
 		{Kind: "domain", Value: domain},
 		{Kind: "icp", Value: icp},
-	}, "test"); invalid != 0 || len(errs) != 0 {
+	}, "test", false); invalid != 0 || len(errs) != 0 {
 		t.Fatalf("restore fallback scope: invalid=%d errors=%v", invalid, errs)
 	}
 	if err := cs.DeleteCompany(explicitCompany); err != nil {
@@ -287,7 +287,7 @@ func TestCompanyICPAttribution(t *testing.T) {
 	added, _, invalid, errs := cs.AddScopeInputs(companyID, []ScopeInput{
 		{Kind: "icp", Value: "Beijing ICP filing 998877"},
 		{Kind: "keyword", Value: "ICP Scope"},
-	}, "unit test")
+	}, "unit test", false)
 	if added != 2 || invalid != 0 || len(errs) != 0 {
 		t.Fatalf("add structured scope: added=%d invalid=%d errors=%v", added, invalid, errs)
 	}
@@ -391,7 +391,7 @@ func TestCompanyScopeAttribution(t *testing.T) {
 		t.Fatalf("pre-scope asset should be unattributed, got %v", *preCompanyID)
 	}
 
-	cs.AddScope(cid, []string{root, cidr}, "unit test")
+	cs.AddScope(cid, []string{root, cidr}, "unit test", false)
 
 	mustCid := func(id int64, want int64, label string) {
 		var cID *int64
@@ -476,7 +476,7 @@ func TestCompanyScopeWildcardAttribution(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpsertCompany: %v", err)
 	}
-	cs.AddScope(cid, []string{"*." + root}, "unit test")
+	cs.AddScope(cid, []string{"*." + root}, "unit test", false)
 
 	var domain string
 	if err := d.QueryRow(`SELECT domain FROM company_scope WHERE company_id = $1 AND kind = 'domain'`, cid).Scan(&domain); err != nil {

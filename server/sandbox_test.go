@@ -183,7 +183,8 @@ func TestSandboxCustomCommandRoutesThroughRunner(t *testing.T) {
 
 // TestTaskSandboxRunInfoOnlyApprovedScope proves the egress allowlist comes
 // from operator-approved rows only, and that an approved company expands to its
-// scope and attributed assets. Agent-written scope must never widen egress.
+// operator-approved company_scope rules but not to attributed assets (the agent
+// can write assets). Agent-written scope must never widen egress.
 func TestTaskSandboxRunInfoOnlyApprovedScope(t *testing.T) {
 	g := newGateServer(t)
 	suffix := strconv.FormatInt(time.Now().UnixNano(), 10)
@@ -195,7 +196,7 @@ func TestTaskSandboxRunInfoOnlyApprovedScope(t *testing.T) {
 		[]db.ScopeInput{
 			{Kind: "domain", Value: scopeDom},
 			{Kind: "cidr", Value: "198.51.100.0/24"},
-		}, "test")
+		}, "test", true)
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope: %v", err)
 	}
@@ -215,18 +216,24 @@ func TestTaskSandboxRunInfoOnlyApprovedScope(t *testing.T) {
 	info := taskSandboxRunInfo(g.m.pg, t.TempDir(), task.ID)
 	domJoined := strings.Join(info.ScopeDomains, ",")
 	cidrJoined := strings.Join(info.ScopeCIDRs, ",")
-	for _, wantDom := range []string{scopeDom, subDom, rootDom} {
-		if !strings.Contains(domJoined, wantDom) {
-			t.Fatalf("approved company domain %q missing from ScopeDomains=%v", wantDom, info.ScopeDomains)
+	if !strings.Contains(domJoined, scopeDom) {
+		t.Fatalf("approved company domain %q missing from ScopeDomains=%v", scopeDom, info.ScopeDomains)
+	}
+	if !strings.Contains(cidrJoined, "198.51.100.0/24") {
+		t.Fatalf("approved company CIDR %q missing from ScopeCIDRs=%v", "198.51.100.0/24", info.ScopeCIDRs)
+	}
+	// Attributed assets are not promoted: a worker can write them, so a host
+	// needs its own operator-approved company or task scope rule.
+	for _, asset := range []string{subDom, rootDom} {
+		if strings.Contains(domJoined, asset) {
+			t.Fatalf("attributed asset domain %q reached ScopeDomains=%v", asset, info.ScopeDomains)
 		}
+	}
+	if strings.Contains(cidrJoined, "203.0.113.42") {
+		t.Fatalf("attributed asset IP reached ScopeCIDRs=%v", info.ScopeCIDRs)
 	}
 	if strings.Contains(domJoined, "agent-only-"+suffix) {
 		t.Fatalf("agent scope widened sandbox egress: %v", info.ScopeDomains)
-	}
-	for _, wantCIDR := range []string{"198.51.100.0/24", "203.0.113.42"} {
-		if !strings.Contains(cidrJoined, wantCIDR) {
-			t.Fatalf("approved company CIDR/IP %q missing from ScopeCIDRs=%v", wantCIDR, info.ScopeCIDRs)
-		}
 	}
 
 	// An unapproved company table would grant nothing: a task without approved

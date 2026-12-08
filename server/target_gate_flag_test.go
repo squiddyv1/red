@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"net/http/httptest"
@@ -437,7 +438,8 @@ func TestConversationTargetGateOverHTTP(t *testing.T) {
 // address; decided_by stays the actor class.
 func TestInterceptDecideRecordsApproverOverHTTP(t *testing.T) {
 	g := newGateServer(t)
-	task := g.newTask(t, db.TaskCreateOptions{})
+	on := true
+	task := g.newTask(t, db.TaskCreateOptions{TargetGate: &on})
 	scope := taskRef(t, task)
 	pg := g.m.pg
 	decide := func(id int64, decision string) int {
@@ -539,8 +541,9 @@ func TestJWTSubject(t *testing.T) {
 func TestTargetPinRoutes(t *testing.T) {
 	g := newGateServer(t)
 	pg := g.m.pg
-	task, other := g.newTask(t, db.TaskCreateOptions{}), g.newTask(t, db.TaskCreateOptions{})
-	conv, err := pg.CreateConversation("auto", "pin routes", nil)
+	on := true
+	task, other := g.newTask(t, db.TaskCreateOptions{TargetGate: &on}), g.newTask(t, db.TaskCreateOptions{TargetGate: &on})
+	conv, err := pg.CreateConversationGated("auto", "pin routes", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -613,5 +616,129 @@ func TestTargetPinRoutes(t *testing.T) {
 	}
 	if code, _ := g.do(t, "POST", "/api/tasks/"+task.ID+"/target-pins/notanumber/revoke", ""); code != 400 {
 		t.Fatalf("revoke with a bad pin id: %d, want 400", code)
+	}
+}
+
+// Switching a task's target gate off closes its open target requests as a
+// system decision, so a late click cannot pin. It never closes a classic ask.
+func TestTaskTargetGateSwitchOffClosesOpenRequests(t *testing.T) {
+	g := newGateServer(t)
+	on := true
+	task := g.newTask(t, db.TaskCreateOptions{TargetGate: &on})
+	scope := taskRef(t, task)
+	path := "/api/tasks/" + task.ID
+	id := openTargetRow(t, g.m.pg, scope, "app.example.com", "203.0.113.7")
+
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":true}`); code != 200 || body["target_gate"] != true {
+		t.Fatalf("true to true: %d %v", code, body)
+	}
+	if row, err := g.m.pg.GetInterceptPending(id); err != nil || row == nil || row.Status != "pending" {
+		t.Fatalf("request after true to true = %+v, %v; want pending", row, err)
+	}
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":false}`); code != 200 || body["target_gate"] != false {
+		t.Fatalf("switch off: %d %v", code, body)
+	}
+	row, err := g.m.pg.GetInterceptDetail(id)
+	if err != nil || row == nil || row.Status != "denied" || row.DecidedBy != "system" || row.Audit == nil ||
+		row.Audit.EffectiveAction != "deny" || row.Audit.DecisionReason != "the target gate was switched off; nothing was pinned" ||
+		row.Audit.ExecutionStatus != "not_executed" {
+		t.Fatalf("request after switch off = %+v, %v", row, err)
+	}
+	if err := g.m.interceptor.Decide(id, true, "ARTEX", "192.0.2.1"); !errors.Is(err, intercept.ErrAlreadyDecided) {
+		t.Fatalf("late approval = %v, want ErrAlreadyDecided", err)
+	}
+	if got, err := g.m.pg.ListTargetPins(scope); err != nil || len(got) != 0 {
+		t.Fatalf("pins after late approval = %+v, %v", got, err)
+	}
+
+	// Neither false-to-true nor true-to-true closes an open row.
+	stillOpen := openTargetRow(t, g.m.pg, scope, "next.example.com", "203.0.113.8")
+	for n := 0; n < 2; n++ {
+		if code, body := g.do(t, "PATCH", path, `{"target_gate":true}`); code != 200 || body["target_gate"] != true {
+			t.Fatalf("switch on %d: %d %v", n, code, body)
+		}
+		if row, err := g.m.pg.GetInterceptPending(stillOpen); err != nil || row == nil || row.Status != "pending" {
+			t.Fatalf("request after switch on %d = %+v, %v; want pending", n, row, err)
+		}
+	}
+	if err := g.m.interceptor.Decide(stillOpen, false, "ARTEX", "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Switching a conversation's target gate off closes its open target requests
+// as a system decision, so a late click cannot pin. A true-to-true patch
+// leaves an open row alone.
+func TestConversationTargetGateSwitchOffClosesOpenRequests(t *testing.T) {
+	g := newGateServer(t)
+	conv, err := g.m.pg.CreateConversationGated("auto", "gate switch", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = g.m.pg.DeleteConversation(conv.ID)
+		_, _ = g.m.pg.Exec(`DELETE FROM target_pins WHERE conversation_id=$1`, conv.ID)
+	})
+	scope := db.TargetScopeRef{ConversationID: conv.ID}
+	path := "/api/conversations/" + strconv.FormatInt(conv.ID, 10)
+	id := openTargetRow(t, g.m.pg, scope, "chat.example.com", "203.0.113.7")
+
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":true}`); code != 200 || body["target_gate"] != true {
+		t.Fatalf("true to true: %d %v", code, body)
+	}
+	if row, err := g.m.pg.GetInterceptPending(id); err != nil || row == nil || row.Status != "pending" {
+		t.Fatalf("request after true to true = %+v, %v; want pending", row, err)
+	}
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":false}`); code != 200 || body["target_gate"] != false {
+		t.Fatalf("switch off: %d %v", code, body)
+	}
+	row, err := g.m.pg.GetInterceptDetail(id)
+	if err != nil || row == nil || row.Status != "denied" || row.DecidedBy != "system" || row.Audit == nil ||
+		row.Audit.EffectiveAction != "deny" || row.Audit.DecisionReason != db.TargetGateDisabledReason ||
+		row.Audit.ExecutionStatus != "not_executed" {
+		t.Fatalf("request after switch off = %+v, %v", row, err)
+	}
+	if err := g.m.interceptor.Decide(id, true, "ARTEX", "192.0.2.1"); !errors.Is(err, intercept.ErrAlreadyDecided) {
+		t.Fatalf("late approval = %v, want ErrAlreadyDecided", err)
+	}
+	if got, err := g.m.pg.ListTargetPins(scope); err != nil || len(got) != 0 {
+		t.Fatalf("pins after late approval = %+v, %v", got, err)
+	}
+
+	// A switch back on does not close a row opened while the gate is on.
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":true}`); code != 200 || body["target_gate"] != true {
+		t.Fatalf("switch on: %d %v", code, body)
+	}
+	stillOpen := openTargetRow(t, g.m.pg, scope, "next.example.com", "203.0.113.8")
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":true}`); code != 200 || body["target_gate"] != true {
+		t.Fatalf("true to true: %d %v", code, body)
+	}
+	if row, err := g.m.pg.GetInterceptPending(stillOpen); err != nil || row == nil || row.Status != "pending" {
+		t.Fatalf("request after true to true = %+v, %v; want pending", row, err)
+	}
+	if err := g.m.interceptor.Decide(stillOpen, false, "ARTEX", "192.0.2.1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The scope a running conversation turn holds reads the live flag, so a switch
+// off reaches a call that is already waiting instead of only the next turn.
+func TestConversationTargetGateScopeReadsLiveFlag(t *testing.T) {
+	g := newGateServer(t)
+	conv, err := g.m.pg.CreateConversationGated("auto", "live gate", nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = g.m.pg.DeleteConversation(conv.ID) })
+	enabled := g.s.conversationTargetGate(conv.ID, true)
+	if !enabled() {
+		t.Fatal("the live scope reports the gate off while the stored flag is on")
+	}
+	path := "/api/conversations/" + strconv.FormatInt(conv.ID, 10)
+	if code, body := g.do(t, "PATCH", path, `{"target_gate":false}`); code != 200 || body["target_gate"] != false {
+		t.Fatalf("switch off: %d %v", code, body)
+	}
+	if enabled() {
+		t.Fatal("the scope handed out before the switch still reports the gate on")
 	}
 }

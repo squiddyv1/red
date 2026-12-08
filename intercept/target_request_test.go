@@ -2,6 +2,7 @@ package intercept
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
@@ -69,7 +70,8 @@ func targetTestDB(t *testing.T) *db.DB {
 // on and the given wait bound.
 func taskScope(t *testing.T, d *db.DB, ic *Interceptor, wait time.Duration) TargetScope {
 	t.Helper()
-	task, err := d.CreateTaskWithOptions("target requests", "request, wait, decide", db.TaskCreateOptions{})
+	gateOn := true
+	task, err := d.CreateTaskWithOptions("target requests", "request, wait, decide", db.TaskCreateOptions{TargetGate: &gateOn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -749,6 +751,145 @@ func TestRequestTargetsRejectsBadScope(t *testing.T) {
 		res := ic.RequestTargets(context.Background(), scope, "WebFetch", webFetchInput, []TargetRequest{target("app.example.com", 443, "203.0.113.7")}, nil)
 		if res.Code != TargetGateUnavailable {
 			t.Errorf("%s scope: %+v, want %s", name, res, TargetGateUnavailable)
+		}
+	}
+}
+
+// promptResult waits a few seconds for a call that should be released.
+func promptResult(t *testing.T, ch <-chan TargetResult) TargetResult {
+	t.Helper()
+	select {
+	case res := <-ch:
+		return res
+	case <-time.After(5 * time.Second):
+		t.Fatal("the call was not released within a few seconds")
+		return TargetResult{}
+	}
+}
+
+// onlyTargetRow returns the id of the scope's only target request, whether it
+// is still pending or has already been decided.
+func onlyTargetRow(t *testing.T, d *db.DB, scope TargetScope) int64 {
+	t.Helper()
+	if n := allRows(t, d, scope); n != 1 {
+		t.Fatalf("%d target request rows, want one", n)
+	}
+	var id int64
+	if err := d.QueryRow(`SELECT id FROM intercept_pending
+WHERE COALESCE(task_id,'')=$1 AND COALESCE(conversation_id,0)=$2 AND target_key IS NOT NULL`,
+		scope.TaskID, scope.ConversationID).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestTargetGateSwitchOffReleasesPlainRequest: switching the gate off releases
+// a waiting call, closes its requests as a system decision, and a late click
+// cannot pin.
+func TestTargetGateSwitchOffReleasesPlainRequest(t *testing.T) {
+	d := targetTestDB(t)
+	ic := New(d)
+	var enabled atomic.Bool
+	enabled.Store(true)
+	scope := taskScope(t, d, ic, 30*time.Second)
+	scope.Enabled = enabled.Load
+	call := request(context.Background(), ic, scope, nil,
+		target("a.example.com", 443, "203.0.113.1"),
+		target("b.example.com", 443, "203.0.113.2"))
+	var ids []int64
+	eventually(t, "both target requests", func() bool {
+		ids = openRows(t, d, scope)
+		return len(ids) == 2
+	})
+	eventually(t, "the first target wait", func() bool { return waiters(ic, ids[0]) == 1 })
+
+	enabled.Store(false)
+	if res := promptResult(t, call); res.Code != "" {
+		t.Fatalf("call after the gate was switched off: %+v, want no block", res)
+	}
+	for _, id := range ids {
+		row, err := d.GetInterceptDetail(id)
+		if err != nil || row == nil || row.Status != "denied" || row.DecidedBy != "system" ||
+			row.Audit == nil || row.Audit.EffectiveAction != "deny" || row.Audit.ExecutionStatus != "not_executed" ||
+			row.Audit.DecisionReason != "the target gate was switched off while the call waited; nothing was pinned" {
+			t.Fatalf("closed target row %d = %+v, %v", id, row, err)
+		}
+		if err := ic.Decide(id, true, "ARTEX", "198.51.100.9"); !errors.Is(err, ErrAlreadyDecided) {
+			t.Fatalf("late approval of %d = %v, want ErrAlreadyDecided", id, err)
+		}
+	}
+	if got := pins(t, d, scope); len(got) != 0 {
+		t.Fatalf("late approvals created pins: %+v", got)
+	}
+}
+
+// TestTargetGateSystemCloseReleasesWaiterWithStaleFlag: another instance closed
+// the row after a gate switch-off, but this instance's flag still reads on. The
+// persisted reason releases the call instead of turning the close into a plain
+// denial.
+func TestTargetGateSystemCloseReleasesWaiterWithStaleFlag(t *testing.T) {
+	d := targetTestDB(t)
+	ic := New(d)
+	scope := taskScope(t, d, ic, 30*time.Second)
+	scope.Enabled = func() bool { return true } // this instance has not seen the switch
+	call := request(context.Background(), ic, scope, nil, target("stale.example.com", 443, "203.0.113.9"))
+	id := oneOpenRow(t, d, scope)
+	eventually(t, "the target wait", func() bool { return waiters(ic, id) == 1 })
+
+	if err := ic.CloseTargetRequests(scope.dbRef(t), db.TargetGateDisabledReason); err != nil {
+		t.Fatal(err)
+	}
+	if res := promptResult(t, call); res.Code != "" {
+		t.Fatalf("call after a system gate-off close = %+v, want no block", res)
+	}
+	row, err := d.GetInterceptDetail(id)
+	if err != nil || row == nil || row.Status != "denied" || row.DecidedBy != "system" ||
+		row.Audit == nil || row.Audit.DecisionReason != db.TargetGateDisabledReason {
+		t.Fatalf("closed target row = %+v, %v", row, err)
+	}
+	if got := pins(t, d, scope); len(got) != 0 {
+		t.Fatalf("the system close created pins: %+v", got)
+	}
+}
+
+// TestTargetGateOffOpensNoRequest: a call that reaches RequestTargets after the
+// gate was switched off opens no request.
+func TestTargetGateOffOpensNoRequest(t *testing.T) {
+	d := targetTestDB(t)
+	ic := New(d)
+	scope := taskScope(t, d, ic, 30*time.Second)
+	scope.Enabled = func() bool { return false }
+	res := ic.RequestTargets(context.Background(), scope, "WebFetch", webFetchInput,
+		[]TargetRequest{target("app.example.com", 443, "203.0.113.7")}, nil)
+	if res.Code != "" || res.PendingID != 0 {
+		t.Fatalf("call with the gate off = %+v, want no block", res)
+	}
+	var n int
+	if err := d.QueryRow(`SELECT COUNT(*) FROM intercept_pending WHERE task_id=$1`, scope.TaskID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("the call opened %d request rows with the gate off", n)
+	}
+}
+
+// TestTargetScopeRefRejectsMixedAndNonPositive: a scope names exactly one task
+// or one conversation, with a positive id. A mixed or non-positive scope would
+// write pins and requests against an uncovered scope.
+func TestTargetScopeRefRejectsMixedAndNonPositive(t *testing.T) {
+	for _, ok := range []TargetScope{{TaskID: "7"}, {ConversationID: 9}} {
+		if _, err := ok.ref(); err != nil {
+			t.Errorf("valid scope %+v: %v", ok, err)
+		}
+	}
+	for _, bad := range []TargetScope{
+		{TaskID: "0"},
+		{TaskID: "-1"},
+		{ConversationID: 0},
+		{TaskID: "7", ConversationID: 9},
+	} {
+		if _, err := bad.ref(); err == nil {
+			t.Errorf("scope %+v was accepted, want an error", bad)
 		}
 	}
 }

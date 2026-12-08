@@ -327,7 +327,8 @@ func newGateDB(t *testing.T) *gateDB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { d.Close() })
-	task, err := d.CreateTaskWithOptions("guard target gate", "the gate in the hook", db.TaskCreateOptions{})
+	gateOn := true
+	task, err := d.CreateTaskWithOptions("guard target gate", "the gate in the hook", db.TaskCreateOptions{TargetGate: &gateOn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -995,12 +996,13 @@ func TestProxySetAfterApprovalNeitherBlocksNorAsks(t *testing.T) {
 	}
 }
 
-// Chat and retester sessions are scoped to their conversation. Gate off (the
-// default): the hook behaves as before. Gate on: the request, the pin and the
-// rows of the gate belong to the conversation.
+// Chat and retester sessions are scoped to their conversation. The hook's
+// scope flag decides the gate per call. Gate off: the hook behaves as before.
+// Gate on: the request, the pin and the rows of the gate belong to the
+// conversation. The stored row is gated so an approval can pin.
 func TestTargetGateConversationScope(t *testing.T) {
 	g := newGateDB(t)
-	conv, err := g.d.CreateConversation("assistant", "guard target gate", nil)
+	conv, err := g.d.CreateConversationGated("assistant", "guard target gate", nil, true)
 	if err != nil {
 		t.Fatal(err)
 	}

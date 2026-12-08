@@ -196,7 +196,25 @@ func (s *Server) pgRenameConversation(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "conversation not found")
 		return
 	}
+	if c.TargetGate && !updated.TargetGate {
+		if err := s.m.interceptor.CloseTargetRequests(db.TargetScopeRef{ConversationID: c.ID}, db.TargetGateDisabledReason); err != nil {
+			log.Printf("[target-gate] close requests for conversation %d: %v", c.ID, err)
+		}
+	}
 	writeJSON(w, 200, updated)
+}
+
+// conversationTargetGate reads the live opt-in flag so switching the gate off
+// reaches a turn that is already running. It falls back to the value captured
+// when the turn started if the row cannot be read.
+func (s *Server) conversationTargetGate(id int64, captured bool) func() bool {
+	return func() bool {
+		c, err := s.m.pg.GetConversation(id)
+		if err != nil || c == nil {
+			return captured
+		}
+		return c.TargetGate
+	}
 }
 
 func (s *Server) pgDeleteConversation(w http.ResponseWriter, r *http.Request) {
@@ -534,11 +552,11 @@ func (s *Server) runConversationTurn(ctx context.Context, cancel context.CancelC
 			log.Printf("[conv %d] append activity failed: %v", c.ID, err)
 		}
 	}
-	// Approval scope of this turn's tool calls for the target gate (chat and retester).
-	// The conversation's opt-in flag is the one read when the turn started: a
-	// switch through the API applies from the next turn.
-	gate := c.TargetGate
-	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID, Enabled: func() bool { return gate },
+	// Approval scope of this turn's tool calls for the target gate (chat and
+	// retester). The flag is read live, so switching the gate off releases a
+	// call that is already waiting instead of only applying from the next turn.
+	gctx := intercept.WithTargetScope(ctx, intercept.TargetScope{ConversationID: c.ID,
+		Enabled:   s.conversationTargetGate(c.ID, c.TargetGate),
 		WaitBound: intercept.DefaultTargetWaitBound, Interceptor: s.m.interceptor})
 	// On a manual stop ctx is cancelled; Chat already emits a clean "stopped by the user"
 	// step, so skip the raw-error entry — only surface genuine failures.
