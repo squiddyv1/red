@@ -2,9 +2,16 @@
 
 import * as React from "react";
 
-import { ExplorationGraph } from "@/components/exploration-graph";
+import dynamic from "next/dynamic";
+
 import { api } from "@/lib/api";
 import type { Edge, TaskNode } from "@/lib/types";
+
+// @xyflow/react is ~188 KB raw; keep it off the finding page's first load.
+const ExplorationGraph = dynamic(() => import("@/components/exploration-graph").then((m) => m.ExplorationGraph), {
+  ssr: false,
+  loading: () => <div className="h-[68vh]" />,
+});
 
 // FindingLineageView renders the exploration sub-graph from the task's initial
 // node down to this finding's node — the same exploration graph canvas as the task graph,
