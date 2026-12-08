@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -114,11 +116,11 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 		})
 }
 
-// resolveAskOperatorImage maps image_path onto a regular file inside taskDir.
-// Relative paths are resolved from the task working directory (the agent CWD).
-// ".." segments, paths that EvalSymlinks outside taskDir, and non-images are
-// refused: the tool used to open any readable image on the host.
-func resolveAskOperatorImage(taskDir, src string) (string, error) {
+// askOperatorImageRel maps image_path onto a path relative to the task root.
+// Relative paths resolve from taskDir (the agent CWD). An absolute path must be
+// inside taskDir. ".." segments, paths outside the task directory and non-images
+// are refused.
+func askOperatorImageRel(taskDir, src string) (string, error) {
 	src = strings.TrimSpace(src)
 	ext := strings.ToLower(filepath.Ext(src))
 	if !askOperatorImageExt[ext] {
@@ -129,22 +131,81 @@ func resolveAskOperatorImage(taskDir, src string) (string, error) {
 			return "", fmt.Errorf("image_path must stay inside the task working directory")
 		}
 	}
-	if !filepath.IsAbs(src) {
-		src = filepath.Join(taskDir, src)
+	var rel string
+	if filepath.IsAbs(src) {
+		r, err := filepath.Rel(taskDir, filepath.Clean(src))
+		if err != nil {
+			return "", fmt.Errorf("image_path must stay inside the task working directory")
+		}
+		rel = r
+	} else {
+		rel = filepath.Clean(src)
 	}
-	realRoot, err := filepath.EvalSymlinks(taskDir)
-	if err != nil {
-		return "", fmt.Errorf("image not readable")
-	}
-	real, err := filepath.EvalSymlinks(src)
-	if err != nil {
-		return "", fmt.Errorf("image not readable")
-	}
-	rel, err := filepath.Rel(realRoot, real)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+	if !filepath.IsLocal(rel) {
 		return "", fmt.Errorf("image_path must stay inside the task working directory")
 	}
-	return real, nil
+	return rel, nil
+}
+
+// askOperatorRejectSymlinks refuses a symlink in any component of rel below the
+// task root. os.Root follows links that stay inside the root, so a link from
+// one task directory to another (or to a run directory) would otherwise be read.
+func askOperatorRejectSymlinks(root *os.Root, rel string) error {
+	parts := strings.Split(rel, string(filepath.Separator))
+	prefix := parts[0]
+	for i, part := range parts {
+		if i > 0 {
+			prefix = filepath.Join(prefix, part)
+		}
+		info, err := root.Lstat(prefix)
+		if err != nil {
+			return fmt.Errorf("image not readable")
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("image_path must stay inside the task working directory")
+		}
+		if i < len(parts)-1 && !info.IsDir() {
+			return fmt.Errorf("image not readable")
+		}
+	}
+	return nil
+}
+
+// openAskOperatorImage opens rel under the task root and requires the opened file
+// to be the regular file lst describes. The root refuses a path outside the task
+// and a symlink that leaves it; Lstat does not follow the last component.
+func openAskOperatorImage(root *os.Root, rel string, lst os.FileInfo) (*os.File, error) {
+	if !lst.Mode().IsRegular() {
+		return nil, fmt.Errorf("image_path must be a regular file")
+	}
+	f, err := root.Open(rel)
+	if err != nil {
+		return nil, fmt.Errorf("image not readable")
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(lst, opened) {
+		f.Close()
+		return nil, fmt.Errorf("image changed while it was read")
+	}
+	return f, nil
+}
+
+// askOperatorUploadsRoot returns tasks/<id>/uploads as a root anchored at the
+// task directory. A symlink or anything else that is not a directory is refused:
+// the copy would be written through it.
+func askOperatorUploadsRoot(taskRoot *os.Root) (*os.Root, error) {
+	if err := taskRoot.Mkdir("uploads", 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+		return nil, err
+	}
+	fi, err := taskRoot.Lstat("uploads")
+	if err != nil || fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return nil, fmt.Errorf("the task uploads directory is not a directory")
+	}
+	uploads, err := taskRoot.OpenRoot("uploads")
+	if err != nil {
+		return nil, fmt.Errorf("the task uploads directory is not a directory")
+	}
+	return uploads, nil
 }
 
 // stageAskOperatorImage copies the referenced image into the task's uploads dir
@@ -155,39 +216,70 @@ func stageAskOperatorImage(dataDir, taskID, src string) ([]chatAttachment, error
 	if src == "" {
 		return nil, nil
 	}
-	taskDir := filepath.Join(dataDir, "tasks", taskID)
-	resolved, err := resolveAskOperatorImage(taskDir, src)
-	if err != nil {
-		return nil, err
-	}
-	st, err := os.Stat(resolved)
+	taskRel := filepath.Join("tasks", taskID)
+	// Every lookup is anchored at the task directory: a directory swapped for a
+	// symlink cannot leave the task.
+	dataRoot, err := os.OpenRoot(dataDir)
 	if err != nil {
 		return nil, fmt.Errorf("image not readable")
 	}
-	if !st.Mode().IsRegular() {
-		return nil, fmt.Errorf("image_path must be a regular file")
+	defer dataRoot.Close()
+	info, err := dataRoot.Lstat(taskRel)
+	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return nil, fmt.Errorf("image not readable")
+	}
+	taskRoot, err := dataRoot.OpenRoot(taskRel)
+	if err != nil {
+		return nil, fmt.Errorf("image not readable")
+	}
+	defer taskRoot.Close()
+	rel, err := askOperatorImageRel(filepath.Join(dataDir, taskRel), src)
+	if err != nil {
+		return nil, err
+	}
+	if err := askOperatorRejectSymlinks(taskRoot, rel); err != nil {
+		return nil, err
+	}
+	st, err := taskRoot.Lstat(rel)
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, fmt.Errorf("image not readable")
 	}
 	if st.Size() > askOperatorMaxImage {
 		return nil, fmt.Errorf("image too large (%s, max 10MB)", humanBytes(st.Size()))
 	}
-	dir := filepath.Join(taskDir, "uploads")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return nil, err
-	}
-	ext := strings.ToLower(filepath.Ext(resolved))
-	name := fmt.Sprintf("ask-operator-%d%s", time.Now().Unix(), ext)
-	in, err := os.Open(resolved)
+	in, err := openAskOperatorImage(taskRoot, rel, st)
 	if err != nil {
-		return nil, fmt.Errorf("image not readable")
+		return nil, err
 	}
 	defer in.Close()
-	out, err := os.Create(filepath.Join(dir, name))
+	uploads, err := askOperatorUploadsRoot(taskRoot)
 	if err != nil {
 		return nil, err
 	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
+	defer uploads.Close()
+	ext := strings.ToLower(filepath.Ext(rel))
+	name := fmt.Sprintf("ask-operator-%d%s", time.Now().UnixNano(), ext)
+	out, err := uploads.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o640)
+	if err != nil {
 		return nil, err
 	}
-	return []chatAttachment{{Name: name, Path: "uploads/" + name, Size: st.Size()}}, nil
+	committed := false
+	defer func() {
+		if !committed {
+			_ = out.Close()
+			_ = uploads.Remove(name)
+		}
+	}()
+	n, err := io.Copy(out, io.LimitReader(in, askOperatorMaxImage+1))
+	if err != nil {
+		return nil, err
+	}
+	if n > askOperatorMaxImage {
+		return nil, fmt.Errorf("image too large (%s, max 10MB)", humanBytes(n))
+	}
+	if err := out.Close(); err != nil {
+		return nil, err
+	}
+	committed = true
+	return []chatAttachment{{Name: name, Path: "uploads/" + name, Size: n}}, nil
 }

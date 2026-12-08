@@ -119,6 +119,81 @@ func TestStageAskOperatorImageRejectsUploadsSymlink(t *testing.T) {
 	}
 }
 
+// The task-rooted open must refuse a file swapped after it was listed, and a
+// symlink that leaves the task root.
+func TestOpenAskOperatorImageRefusesSwap(t *testing.T) {
+	taskDir := t.TempDir()
+	src := filepath.Join(taskDir, "shot.png")
+	if err := os.WriteFile(src, []byte("fakepng"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(taskDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	lst, err := root.Lstat("shot.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := openAskOperatorImage(root, "shot.png", lst)
+	if err != nil {
+		t.Fatalf("unchanged file: %v", err)
+	}
+	f.Close()
+
+	other := filepath.Join(taskDir, "other.png")
+	if err := os.WriteFile(other, []byte("other"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(other, src); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := openAskOperatorImage(root, "shot.png", lst); err == nil {
+		f.Close()
+		t.Fatal("opened a file that replaced the checked one")
+	}
+
+	outside := filepath.Join(t.TempDir(), "outside.png")
+	if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(src); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, src); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	if lst, err = root.Lstat("shot.png"); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := openAskOperatorImage(root, "shot.png", lst); err == nil {
+		f.Close()
+		t.Fatal("opened the target of a symlink that replaced the checked file")
+	}
+}
+
+// A symlink inside the task directory must not lead to a sibling directory.
+func TestStageAskOperatorImageRejectsSiblingSymlink(t *testing.T) {
+	dir := t.TempDir()
+	taskDir := filepath.Join(dir, "tasks", "7")
+	otherDir := filepath.Join(dir, "tasks", "8")
+	for _, d := range []string{taskDir, otherDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(otherDir, "shot.png"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "8"), filepath.Join(taskDir, "sibling")); err != nil {
+		t.Skipf("no symlink here: %v", err)
+	}
+	if att, err := stageAskOperatorImage(dir, "7", filepath.Join("sibling", "shot.png")); err == nil {
+		t.Fatalf("staged %v through a sibling symlink", att)
+	}
+}
+
 // The emitted activity must carry the {text, attachments} Detail shape the
 // transcript parser expects, so the operator sees the question with the
 // attachment card for the screenshot.
