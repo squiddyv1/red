@@ -111,7 +111,7 @@ func (t *ToolSet) SetNotifyFinding(fn func(int64, string)) { t.notifyFinding = f
 // EnrichTrigger is the enrichment engine seen from the tool layer (see package
 // enrich). Kept as an interface here to avoid coupling agent → enrich.
 type EnrichTrigger interface {
-	ResolveDomain(id int64, host string)
+	ResolveDomain(ctx context.Context, id int64, host string)
 	// ProbeSite takes the context of the call that asks for the probe: the
 	// probe connects under that call's target scope (see package enrich).
 	ProbeSite(ctx context.Context, id int64, url string)

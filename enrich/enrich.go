@@ -2,17 +2,20 @@
 // in the asset model and auto-association design doc §5: an async worker pool that
 // resolves domains (dnsx) and probes web assets (HTTP, through the recording proxy)
 // and writes the results back into the asset graph — creating IP/port nodes,
-// resolves/exposes edges, and filling attrs.dns / attrs.http. DNS is ungated; HTTP
+// resolves/exposes edges, and filling attrs.dns / attrs.http. A domain is resolved
+// only for a name the target scope of the asking call approves (lookupAllowed); HTTP
 // probing is gated by RoE (§5.2).
 package enrich
 
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"html"
 	"io"
 	"log"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
+	"github.com/Autumn-27/artex/sandbox"
 
 	"github.com/miekg/dns"
 	"github.com/projectdiscovery/dnsx/libs/dnsx"
@@ -38,7 +42,7 @@ type job struct {
 	kind jobKind
 	id   int64           // asset id (domain for DNS, site for HTTP)
 	arg  string          // host (DNS) or url (HTTP)
-	ctx  context.Context // HTTP: carries the target scope the probe dials under
+	ctx  context.Context // carries the target scope the lookup or the probe runs under
 }
 
 // Engine owns the resolver, the proxy-routed HTTP client, and the worker pool.
@@ -46,6 +50,10 @@ type Engine struct {
 	as     *db.AssetStore
 	resolv *dnsx.DNSX
 	client *http.Client
+
+	// sandboxPolicy returns the task's egress policy while the panel runs in
+	// ARTEX_SANDBOX=required mode, nil otherwise. It is set once, before jobs.
+	sandboxPolicy func(context.Context) *sandbox.EgressPolicy
 
 	jobs   chan job
 	cool   sync.Map // dedup/cooldown: "kind:id" -> time.Time (last run)
@@ -133,10 +141,12 @@ func buildClient(proxy func() string) *http.Client {
 	}
 }
 
-// ResolveDomain enqueues a DNS resolution for a domain asset (ungated). host is the
-// FQDN. No-op for an empty engine.
-func (e *Engine) ResolveDomain(id int64, host string) {
-	e.enqueue(job{kind: jobDNS, id: id, arg: host})
+// ResolveDomain enqueues a DNS resolution for a domain asset. host is the FQDN.
+// ctx carries the target scope of the call that asks for the lookup: the lookup
+// runs only if that scope approves host when the job runs (see lookupAllowed).
+// No-op for an empty engine.
+func (e *Engine) ResolveDomain(ctx context.Context, id int64, host string) {
+	e.enqueue(job{kind: jobDNS, id: id, arg: host, ctx: ctx})
 }
 
 // ProbeSite enqueues an HTTP probe for a web-asset (site). rawURL is the site URL.
@@ -199,7 +209,11 @@ func (e *Engine) run(j job) {
 	}
 	switch j.kind {
 	case jobDNS:
-		e.doDNS(j.id, j.arg)
+		if err := e.lookupAllowed(j.ctx, j.arg); err != nil {
+			log.Printf("[enrich] DNS lookup refused: host=%s err=%v", j.arg, err)
+		} else {
+			e.doDNS(j.id, j.arg)
+		}
 	case jobHTTP:
 		e.doHTTP(j.ctx, j.id, j.arg)
 	}
@@ -220,6 +234,42 @@ func (e *Engine) onCooldown(j job) bool {
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
 
 // ---- DNS ----
+
+// gateAllowsName is the target gate's decision on a name the panel is about to
+// resolve on its own. A lookup leaves the panel through its resolver, so it
+// takes the decision an HTTP probe of the name takes: the gate on the scope ctx
+// carries (intercept.LookupAllowed: no scope refuses, a gated scope needs the
+// name approved). An address is not resolved by the gate, so it passes here;
+// the sandbox policy checks it without a lookup.
+func (e *Engine) gateAllowsName(ctx context.Context, host string) error {
+	if isIPLiteral(host) {
+		return nil
+	}
+	return intercept.LookupAllowed(ctx, host)
+}
+
+// lookupAllowed decides, when a DNS job is about to run, whether the panel may
+// resolve host for the call that queued it: the target gate on the scope ctx
+// carries (gateAllowsName) and, while ARTEX_SANDBOX is required, the task's
+// sandbox egress scope, checked on the name before anything is resolved.
+func (e *Engine) lookupAllowed(ctx context.Context, host string) error {
+	if err := e.gateAllowsName(ctx, host); err != nil {
+		return err
+	}
+	if e.sandboxPolicy != nil {
+		if policy := e.sandboxPolicy(ctx); policy != nil && !policy.AllowsDomain(host) {
+			return fmt.Errorf("sandbox egress denied: domain %q is not in the task scope", host)
+		}
+	}
+	return nil
+}
+
+// isIPLiteral reports whether host is an address, which has nothing to resolve.
+func isIPLiteral(host string) bool {
+	h := strings.TrimPrefix(strings.TrimSuffix(strings.TrimSpace(host), "]"), "[")
+	_, err := netip.ParseAddr(h)
+	return err == nil
+}
 
 func (e *Engine) doDNS(id int64, host string) {
 	if e.resolv == nil {

@@ -9,12 +9,14 @@ import (
 // Before insert_assets called the engine, the ToolSet field was assigned but
 // never read, so no asset was ever resolved or probed (see triggerEnrichment).
 type fakeEnrich struct {
-	resolved []string
-	probed   []string
+	resolved   []string
+	resolveCtx []context.Context
+	probed     []string
 }
 
-func (f *fakeEnrich) ResolveDomain(id int64, host string) {
+func (f *fakeEnrich) ResolveDomain(ctx context.Context, id int64, host string) {
 	f.resolved = append(f.resolved, host)
+	f.resolveCtx = append(f.resolveCtx, ctx)
 }
 
 func (f *fakeEnrich) ProbeSite(_ context.Context, id int64, url string) {
@@ -49,11 +51,17 @@ func TestInsertAssetsTriggersEnrichment(t *testing.T) {
 			enr := &fakeEnrich{}
 			ts := NewToolSet(nil, "worker")
 			ts.SetEnrich(enr)
-			ts.triggerEnrichment(context.Background(), tc.typ, 7, tc.item)
+			ctx := context.Background()
+			ts.triggerEnrichment(ctx, tc.typ, 7, tc.item)
 
 			if tc.wantDomain != "" {
 				if len(enr.resolved) != 1 || enr.resolved[0] != tc.wantDomain {
 					t.Fatalf("resolved %v, want [%s]", enr.resolved, tc.wantDomain)
+				}
+				// The lookup keeps the caller's context too: the engine decides
+				// on the target scope it carries whether the name may be resolved.
+				if len(enr.resolveCtx) != 1 || enr.resolveCtx[0] != ctx {
+					t.Fatalf("lookup did not receive the caller context")
 				}
 			} else if len(enr.resolved) != 0 {
 				t.Fatalf("resolved %v, want no DNS job", enr.resolved)
