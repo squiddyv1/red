@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -132,13 +133,16 @@ func containerWorkdir(taskDir, workingDir string) string {
 // notifies OnUnavailable when the runner cannot be reached so the engine
 // pauses the task.
 func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeoutMS int, env []string) (sandbox.ExecResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return sandbox.ExecResponse{}, err
+	}
 	ex := activeSandboxExecutor.Load()
 	if ex == nil || ex.Mode != sandbox.ModeRequired {
 		return sandbox.ExecResponse{}, errors.New("sandbox executor not in required mode")
 	}
 	info, ok := SandboxRunInfoFromContext(ctx)
 	if !ok || info.TaskID == "" {
-		return sandbox.ExecResponse{}, fmt.Errorf("%w: missing task sandbox context (no local fallback)", sandbox.ErrRunnerUnavailable)
+		return sandbox.ExecResponse{}, fmt.Errorf("%w (no local fallback)", sandbox.ErrMissingSandboxContext)
 	}
 	if ex.Runner == nil {
 		err := fmt.Errorf("%w: runner client is not configured", sandbox.ErrRunnerUnavailable)
@@ -158,7 +162,8 @@ func ExecInSandbox(ctx context.Context, argv []string, workingDir string, timeou
 	}
 	resp, err := ex.Runner.Exec(ctx, info.TaskID, req)
 	RecordScopeDenials(ctx, resp.Stdout+"\n"+resp.Stderr)
-	if err != nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
+	// A run deadline or task cancellation says nothing about runner health.
+	if err != nil && ctx.Err() == nil && sandbox.IsUnavailable(err) && ex.OnUnavailable != nil {
 		ex.OnUnavailable(info.TaskID, err)
 	}
 	return resp, err
@@ -229,6 +234,23 @@ func formatSandboxExecResult(resp sandbox.ExecResponse, tc *actool.ToolContext) 
 		out = "(command produced no output)"
 	}
 	return actool.Text(out)
+}
+
+// sandboxRedirectCheck refuses a WebFetch redirect hop the task's egress policy
+// does not allow. Through a proxy the sandbox dialer only sees the proxy, so
+// this is where each hop is checked; the policy is re-read per hop so an
+// approval or revocation reaches a running run. A nil policy refuses every hop.
+func sandboxRedirectCheck(policy func() *sandbox.EgressPolicy, check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		pol := policy()
+		if pol == nil {
+			return errors.New("sandbox WebFetch blocked redirect: missing task egress policy")
+		}
+		if err := pol.CheckURL(req.Context(), req.URL.String()); err != nil {
+			return fmt.Errorf("sandbox WebFetch blocked redirect: %w", err)
+		}
+		return check(req, via)
+	}
 }
 
 // sandboxScopeDialContext wraps baseDial so every TCP connection made by panel

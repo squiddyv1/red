@@ -5,17 +5,33 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/artex/intercept"
-	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/harness"
 	"github.com/Autumn-27/norma/llm"
 	actool "github.com/Autumn-27/norma/tool"
 	"github.com/Autumn-27/norma/transcript"
 )
+
+// ExecTaskEnv names the task in the environment of the Bash processes an agent
+// run starts, so the local kill switch (server/killswitch_unix.go) finds them
+// after they leave the task directory. It is not a boundary: a process can
+// change it, for its own children only.
+const ExecTaskEnv = "ARTEX_EXEC_TASK"
+
+func taskEnv(taskID int64) string { return ExecTaskEnv + "=" + strconv.FormatInt(taskID, 10) }
+
+func taskBashEnv(proxyAddr, caCert string, taskID int64) []string {
+	env := proxyEnv(proxyAddr, caCert)
+	if taskID > 0 {
+		env = append(env, taskEnv(taskID))
+	}
+	return env
+}
 
 // Worker is an LLM work agent (docs §4.4): it claims ONE intent, completes it
 // with real tools (Bash: kali tooling through the recording proxy), writes the
@@ -455,7 +471,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("worker", []string{"Bash"}, clamped)
 	}
-	opts := w.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: runDir}, maxDur, settle, actool.NewTodoStore())
+	opts := w.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: runDir, taskID: taskID}, maxDur, settle, actool.NewTodoStore())
 	opts.MaxTurns = w.turnCap(ctx) // own cap, clamped by the intent run budget
 	if hooks != nil {              // typed-nil guard: only set when concrete (avoids harness panic)
 		opts.Hooks = hooks
@@ -485,7 +501,7 @@ func (w *Worker) execute(ctx context.Context, name string, taskID int64, as *db.
 	noaSession := WorkerSessionID(ts.ID(), intent.ID)
 	enableNoa(&opts, w.noaEnabledFn, w.workDir, noaSession, noaWarn(noaSession))
 	ctx = attachSideCapture(ctx, &opts)
-	s := agentcore.NewSession(opts)
+	s := newSession(opts)
 	defer s.Close() // release the session's background-task manager (temp dir + processes)
 
 	// Resume prior conversation if this intent was paused/blocked/exhausted and is

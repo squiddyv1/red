@@ -538,7 +538,7 @@ func (p *Planner) planOnce(ctx context.Context, taskID int64, as *db.AssetStore,
 	if tc.DeadlineUnix > 0 {
 		settle = wrapupSettlementForTask("planner", nil, clamped)
 	}
-	opts := p.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: taskDir}, maxDur, settle, p.todoFor(ts.ID()))
+	opts := p.runOptions(runInput{ctx: ctx, system: system, boundary: boundary, tools: tools, def: def, dir: taskDir, taskID: taskID}, maxDur, settle, p.todoFor(ts.ID()))
 	// The run budget clamps this round's turns and gates its tool calls; the
 	// provider guard fails closed once lifetime spend passed the hard ceiling.
 	opts.MaxTurns = p.turnCap(ctx)

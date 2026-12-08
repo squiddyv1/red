@@ -2,6 +2,8 @@ package sandbox
 
 import (
 	"fmt"
+	"log"
+	"net/netip"
 	"path"
 	"regexp"
 	"strings"
@@ -10,7 +12,12 @@ import (
 var (
 	taskIDRE  = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$`)
 	envNameRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
+	// A scope domain: labels of letters, digits, '-' or '_', optionally "*." first.
+	scopeDomainRE = regexp.MustCompile(`^(\*\.)?[\p{L}\p{N}_-]+(\.[\p{L}\p{N}_-]+)*\.?$`)
 )
+
+// MaxScopeEntries caps scope_domains and scope_cidrs (each) in one request.
+const MaxScopeEntries = 1024
 
 // ValidateTaskID verifies a task id is safe for Docker names, labels and
 // workspace paths.
@@ -43,14 +50,32 @@ func IsForbiddenEnvName(name string) bool {
 	return false
 }
 
-// ValidateEnv rejects forbidden names, invalid names, NUL bytes and values
-// over 8192 bytes. It is always an error, never a silent drop.
+// isReservedEnvName reports whether the worker sets name itself (proxy, PATH,
+// Python bytecode) or name makes a shell, loader or interpreter run code the
+// command did not ask for (LD_*, BASH_ENV, PYTHONPATH, ...). Neither backend may
+// accept it from a request.
+func isReservedEnvName(name string) bool {
+	u := strings.ToUpper(name)
+	switch u {
+	case "PATH", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+		"PYTHONPYCACHEPREFIX", "PYTHONDONTWRITEBYTECODE", "PYTHONNOUSERSITE",
+		"BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS", "PS4", "IFS", "PROMPT_COMMAND",
+		"GCONV_PATH", "GLIBC_TUNABLES", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONHOME",
+		"NODE_OPTIONS", "PERL5OPT", "PERL5LIB", "RUBYOPT", "JAVA_TOOL_OPTIONS",
+		"GIT_SSH_COMMAND", "GIT_CONFIG_PARAMETERS":
+		return true
+	}
+	return strings.HasPrefix(u, "LD_")
+}
+
+// ValidateEnv rejects forbidden or reserved variable names, invalid names, NUL
+// bytes and values over 8192 bytes. It is always an error, never a silent drop.
 func ValidateEnv(env map[string]string) error {
 	for k, v := range env {
 		if !envNameRE.MatchString(k) {
 			return fmt.Errorf("%w: invalid env variable name %q", ErrBadRequest, k)
 		}
-		if IsForbiddenEnvName(k) {
+		if IsForbiddenEnvName(k) || isReservedEnvName(k) {
 			return fmt.Errorf("%w: forbidden env variable %q", ErrBadRequest, k)
 		}
 		if len(v) > MaxEnvValueBytes {
@@ -63,19 +88,19 @@ func ValidateEnv(env map[string]string) error {
 	return nil
 }
 
-// FilterPanelEnv strips forbidden variables from the panel's per-call env
-// slice before they reach the runner (which validates strictly as well). Worker
-// proxy and home variables set by the runner are never overridden from the
-// panel process.
+// FilterPanelEnv strips forbidden and reserved variables from the panel's
+// per-call env slice before they reach the runner (which validates strictly as
+// well). Worker proxy and home variables set by the runner are never overridden
+// from the panel process.
 func FilterPanelEnv(kvs []string) map[string]string {
 	out := make(map[string]string)
 	for _, kv := range kvs {
 		k, v, ok := strings.Cut(kv, "=")
-		if !ok || !envNameRE.MatchString(k) || IsForbiddenEnvName(k) || len(v) > MaxEnvValueBytes || strings.ContainsRune(v, 0) {
+		if !ok || !envNameRE.MatchString(k) || IsForbiddenEnvName(k) || isReservedEnvName(k) || len(v) > MaxEnvValueBytes || strings.ContainsRune(v, 0) {
 			continue
 		}
 		switch strings.ToUpper(k) {
-		case "PATH", "HOME", "XDG_CACHE_HOME", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY":
+		case "HOME", "XDG_CACHE_HOME":
 			continue
 		}
 		out[k] = v
@@ -136,7 +161,42 @@ func ValidateExecRequest(req *ExecRequest, taskID, panelTasksRoot string) error 
 		}
 		req.Workdir = clean
 	}
+	if len(req.ScopeDomains) > MaxScopeEntries || len(req.ScopeCIDRs) > MaxScopeEntries {
+		return fmt.Errorf("%w: more than %d scope entries", ErrBadRequest, MaxScopeEntries)
+	}
+	var dropped int
+	req.ScopeDomains, dropped = filterScope(req.ScopeDomains, validScopeDomain)
+	n := dropped
+	req.ScopeCIDRs, dropped = filterScope(req.ScopeCIDRs, validScopeCIDR)
+	if n += dropped; n > 0 {
+		log.Printf("[runner] exec request: dropped %d invalid scope entries", n)
+	}
 	return ValidateEnv(req.Env)
+}
+
+// filterScope keeps the entries ok accepts. Scope entries end up joined by
+// commas in the egress proxy's environment, so an entry holding one would add
+// entries nobody approved: drop it whole, never split it. One odd entry must not
+// fail every command; the narrower scope fails closed at the deny-by-default
+// proxy.
+func filterScope(entries []string, ok func(string) bool) ([]string, int) {
+	out := entries[:0:0]
+	for _, e := range entries {
+		if ok(e) {
+			out = append(out, e)
+		}
+	}
+	return out, len(entries) - len(out)
+}
+
+func validScopeDomain(d string) bool { return len(d) <= 253 && scopeDomainRE.MatchString(d) }
+
+func validScopeCIDR(c string) bool {
+	if _, err := netip.ParsePrefix(c); err == nil {
+		return true
+	}
+	_, err := netip.ParseAddr(c)
+	return err == nil
 }
 
 // validateExecWorkdir accepts the worker's /workspace tree and the panel path

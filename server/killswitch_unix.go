@@ -11,16 +11,20 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Autumn-27/artex/agent"
 )
 
-// procEntry is one process from the /proc table. Only the fields the kill scan
-// needs are kept: identity, parent/group, state and the four UID fields.
+// procEntry is one process from the /proc table, with the fields the kill scan
+// needs.
 type procEntry struct {
 	pid  int
 	ppid int
 	pgrp int
 	stat string
 	uids []int
+	cwd  string
+	task string // agent.ExecTaskEnv at start, or ""
 }
 
 // readProcTable reads /proc directly. Nothing here trusts agent-writable state
@@ -63,6 +67,17 @@ func readProcTable() []procEntry {
 			continue
 		}
 		pe := procEntry{pid: pid, ppid: ppid, pgrp: pgrp, stat: fields[0]}
+		if cwd, err := os.Readlink(filepath.Join("/proc", name, "cwd")); err == nil {
+			pe.cwd = cwd
+		}
+		if envRaw, err := os.ReadFile(filepath.Join("/proc", name, "environ")); err == nil {
+			for _, kv := range strings.Split(string(envRaw), "\x00") {
+				if v, ok := strings.CutPrefix(kv, agent.ExecTaskEnv+"="); ok {
+					pe.task = v
+					break
+				}
+			}
+		}
 		if statusRaw, err := os.ReadFile(filepath.Join("/proc", name, "status")); err == nil {
 			for _, line := range strings.Split(string(statusRaw), "\n") {
 				if strings.HasPrefix(line, "Uid:") {
@@ -85,15 +100,19 @@ func (p procEntry) isZombie() bool {
 }
 
 // findLocalTaskPIDs returns every live descendant of this process that belongs
-// to the task: a descendant whose working directory is inside taskDir, and every
-// descendant of such a process (a `setsid`/`nohup` escape keeps its parent link or
-// is reparented to us by the subreaper, so the walk still reaches it).
+// to the task: one that names the task in agent.ExecTaskEnv or whose working
+// directory is inside taskDir, and every descendant of such a process (a
+// `setsid`/`nohup` escape keeps its parent link or is reparented to us by the
+// subreaper, so the walk still reaches it). The first process down the tree
+// that names a task decides the owner of its subtree, environment first and
+// working directory otherwise: a child of task A that cds into task B's
+// directory stays A's.
 //
 // Upstream also matched any descendant in a different process group. Red runs
 // every task's shells as children of this one process without a per-task UID or
 // sandbox, and Norma puts each shell in its own group, so that rule would kill
 // the other running tasks' commands when one task is paused. Matching by the
-// task directory keeps the kill to the paused task.
+// task name and directory keeps the kill to the paused task.
 func findLocalTaskPIDs(taskDir string) []int {
 	self := os.Getpid()
 	procs := readProcTable()
@@ -107,35 +126,50 @@ func findLocalTaskPIDs(taskDir string) []int {
 	}
 
 	cleanTaskDir := ""
+	taskID := ""
 	if strings.TrimSpace(taskDir) != "" {
 		if abs, err := filepath.Abs(taskDir); err == nil {
 			cleanTaskDir = abs
+			taskID = filepath.Base(abs)
 		}
+	}
+	// owner is "mine", "other" or "" (not decided yet), inherited by the
+	// subtree of the first process that names a task.
+	ownerOf := func(ch procEntry) string {
+		if ch.task != "" {
+			if taskID != "" && ch.task == taskID {
+				return "mine"
+			}
+			return "other"
+		}
+		if cleanTaskDir == "" {
+			return ""
+		}
+		if ch.cwd == cleanTaskDir || strings.HasPrefix(ch.cwd, cleanTaskDir+string(filepath.Separator)) {
+			return "mine"
+		}
+		return ""
 	}
 	var matched []int
 	seen := map[int]bool{}
-	var walk func(parent int, inheritedMatch bool)
-	walk = func(parent int, inheritedMatch bool) {
+	var walk func(parent int, owner string)
+	walk = func(parent int, owner string) {
 		for _, ch := range children[parent] {
 			if ch.pid == self || seen[ch.pid] {
 				continue
 			}
 			seen[ch.pid] = true
-			inTask := inheritedMatch
-			if !inTask && cleanTaskDir != "" {
-				if cwd, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(ch.pid), "cwd")); err == nil {
-					if cwd == cleanTaskDir || strings.HasPrefix(cwd, cleanTaskDir+string(filepath.Separator)) {
-						inTask = true
-					}
-				}
+			chOwner := owner
+			if chOwner == "" {
+				chOwner = ownerOf(ch)
 			}
-			if inTask && !ch.isZombie() {
+			if chOwner == "mine" && !ch.isZombie() {
 				matched = append(matched, ch.pid)
 			}
-			walk(ch.pid, inTask)
+			walk(ch.pid, chOwner)
 		}
 	}
-	walk(self, false)
+	walk(self, "")
 	return matched
 }
 

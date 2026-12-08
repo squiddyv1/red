@@ -60,6 +60,10 @@ const (
 
 	WorkerUID = 10001
 	WorkerGID = 10001
+
+	// WorkerPycachePrefix is prebuilt on the read-only rootfs; Python reads
+	// bytecode only from here, never from a workspace __pycache__.
+	WorkerPycachePrefix = "/usr/local/lib/artex-pycache"
 )
 
 // Typed client and runner errors. A caller can tell a refused request from an
@@ -70,6 +74,9 @@ var (
 	ErrBadRequest        = errors.New("sandbox runner invalid request")
 	ErrNotFound          = errors.New("sandbox task not found")
 	ErrDockerUnavailable = errors.New("sandbox runner cannot reach docker")
+	// ErrMissingSandboxContext means the caller ran a sandbox command without
+	// the per-task run metadata: a run-state error, never a runner outage.
+	ErrMissingSandboxContext = errors.New("missing task sandbox context")
 )
 
 // ExecRequest is the request body for POST /v1/tasks/{id}/exec.

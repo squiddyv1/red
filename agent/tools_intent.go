@@ -203,12 +203,32 @@ func (t *ToolSet) proveGoal() actool.CoreTool {
 			// conclusion, or one without a confidence, is refused and the goal stays open.
 			// The confidence is declared by the agent that recorded the fact.
 			if evidenceNode.Kind == db.KindFact {
+				prov := payloadString(evidenceNode, "provenance")
+				if prov == factProvenanceUnverified {
+					note := payloadString(evidenceNode, "provenance_note")
+					if note == "" {
+						note = "its evidence is not tied to a recorded activity"
+					}
+					return actool.Errorf(fmt.Sprintf("prove_goal refused: fact %d is unverified (%s). Goal %d stays open: prove it with a finding, or with an observed fact whose evidence quotes one tool output verbatim.", ev, note, goal)), nil
+				}
 				confidence := payloadString(evidenceNode, "confidence")
 				if strings.ToLower(strings.TrimSpace(confidence)) != "observed" {
 					if confidence == "" {
 						confidence = "none"
 					}
 					return actool.Errorf(fmt.Sprintf("prove_goal refused: fact %d has confidence %q, and a fact proves a goal only when its confidence is \"observed\" (seen directly in tool output). Goal %d stays open: prove it with a finding or with an observed fact.", ev, confidence, goal)), nil
+				}
+				// Re-check that every evidence line is still in the tied tool
+				// result, so a fact stored before that rule cannot carry free text.
+				if rawID, ok := payloadMap(evidenceNode)["provenance_activity_id"].(float64); ok && rawID > 0 {
+					quoted, fits := factQuotedLines(payloadString(evidenceNode, "evidence"))
+					holds, err := t.ts.ToolResultContainsQuotedLines(int64(rawID), quoted)
+					if err != nil {
+						return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): fact %d evidence verification unavailable (%v). Goal %d stays open.", ev, err, goal)), nil
+					}
+					if !fits || len(quoted) == 0 || !holds {
+						return actool.Errorf(fmt.Sprintf("prove_goal refused (fail-closed): a line of fact %d's evidence is not in the tool result it is tied to. Goal %d stays open: record a fact whose every evidence line quotes that tool output verbatim.", ev, goal)), nil
+					}
 				}
 			}
 			_ = t.ts.Link(ev, db.RelProves, goal)

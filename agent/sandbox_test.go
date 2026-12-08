@@ -291,3 +291,83 @@ func TestEgressPolicyForRun(t *testing.T) {
 		t.Fatalf("policy = %+v", pol)
 	}
 }
+
+type runnerFunc func(ctx context.Context, taskID string, req sandbox.ExecRequest) (sandbox.ExecResponse, error)
+
+func (f runnerFunc) Exec(ctx context.Context, taskID string, req sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+	return f(ctx, taskID, req)
+}
+
+// A cancelled run or deadline says nothing about runner health and must not
+// pause the task.
+func TestExecInSandboxCancellationDoesNotPause(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		name := "during"
+		if before {
+			name = "before"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			fr := runnerFunc(func(context.Context, string, sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+				calls++
+				cancel()
+				return sandbox.ExecResponse{}, sandbox.ErrRunnerUnavailable
+			})
+			paused := 0
+			withRequiredSandbox(t, fr, func(string, error) { paused++ })
+			if before {
+				cancel()
+			}
+			ctx = WithSandboxRunInfo(ctx, SandboxRunInfo{TaskID: "1"})
+			if _, err := ExecInSandbox(ctx, []string{"true"}, "", 1000, nil); err == nil {
+				t.Fatal("cancellation returned success")
+			}
+			if before && calls != 0 {
+				t.Fatal("an already-cancelled run reached the runner")
+			}
+			if paused != 0 {
+				t.Fatalf("a cancelled run paused the task %d time(s)", paused)
+			}
+		})
+	}
+}
+
+// The task env lets the local kill switch find a process that leaves the task
+// directory.
+func TestTaskBashEnvNamesTask(t *testing.T) {
+	env := taskBashEnv("http://127.0.0.1:18080", "", 42)
+	want := ExecTaskEnv + "=42"
+	found := false
+	for _, kv := range env {
+		if kv == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("task Bash env missing %q: %v", want, env)
+	}
+	for _, kv := range taskBashEnv("", "", 0) {
+		if strings.HasPrefix(kv, ExecTaskEnv+"=") {
+			t.Fatalf("a task-less run names a task: %q", kv)
+		}
+	}
+}
+
+// Missing task sandbox metadata is a run-state error, not a runner outage: the
+// operator must not be sent to debug a healthy runner.
+func TestExecInSandboxMissingContextIsNotUnavailable(t *testing.T) {
+	fr := &fakeRunner{}
+	withRequiredSandbox(t, fr, func(string, error) { t.Error("missing context paused the task") })
+	_, err := ExecInSandbox(context.Background(), []string{"true"}, "", 1000, nil)
+	if err == nil || !errors.Is(err, sandbox.ErrMissingSandboxContext) {
+		t.Fatalf("ExecInSandbox error = %v, want the missing-context error", err)
+	}
+	if sandbox.IsUnavailable(err) {
+		t.Fatalf("missing sandbox context reported as a runner outage: %v", err)
+	}
+	if len(fr.reqs) != 0 {
+		t.Fatal("a run without sandbox context reached the runner")
+	}
+}
