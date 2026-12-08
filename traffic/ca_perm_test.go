@@ -2,6 +2,7 @@ package traffic
 
 import (
 	"bytes"
+	"crypto/x509"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -179,5 +180,27 @@ func TestOpenRefusesHardLinkedCAKey(t *testing.T) {
 	}
 	if fi.Mode().Perm() != 0o644 {
 		t.Fatalf("the hard-linked file was chmodded to %o through the key", fi.Mode().Perm())
+	}
+}
+
+func TestLoadCASignsWithTheCAWrittenByMain(t *testing.T) {
+	dir := t.TempDir()
+	_, _, _, certPEM := writeMainCA(t, dir)
+	ca, err := loadCA(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc, err := ca.GetCert("example.test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(tc.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(certPEM)
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "example.test", Roots: roots}); err != nil {
+		t.Fatalf("leaf does not chain to the CA operators already trust: %v", err)
 	}
 }
