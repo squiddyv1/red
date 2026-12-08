@@ -223,7 +223,8 @@ RETURNING id`, taskKey, scope.ConversationID, reason)
 
 // TargetRequest is a new target approval request: the intercept_pending row a
 // gated call asks for when one of its targets has no pin that covers it.
-type TargetRequest struct {	Scope     TargetScopeRef
+type TargetRequest struct {
+	Scope     TargetScopeRef
 	Host      string
 	Port      int
 	RuleID    int64 // owning rule of a merged ask; 0 otherwise
