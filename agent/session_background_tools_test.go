@@ -13,6 +13,7 @@ import (
 	"github.com/Autumn-27/artex/sandbox"
 	"github.com/Autumn-27/norma/agentcore"
 	"github.com/Autumn-27/norma/llm"
+	actool "github.com/Autumn-27/norma/tool"
 )
 
 // Norma's background-task tools run commands in the panel process, outside
@@ -148,6 +149,22 @@ func TestSessionsWithoutShellOfferNoBackgroundTaskTools(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertNoBackgroundTaskTools(t, prov)
+}
+
+func TestHasShellTool(t *testing.T) {
+	if hasShellTool(nil) {
+		t.Fatal("nil tool list reported a shell tool")
+	}
+	tool := func(name string) actool.CoreTool { return actool.Build(actool.Spec{Name: name}) }
+	if hasShellTool([]actool.CoreTool{tool("Read"), tool("Grep")}) {
+		t.Fatal("a session without a shell tool reported one")
+	}
+	if !hasShellTool([]actool.CoreTool{tool("Read"), tool("Bash")}) {
+		t.Fatal("a session with Bash was not detected")
+	}
+	if !hasShellTool(append([]actool.CoreTool{tool("Read")}, actool.ShellSessionTools()...)) {
+		t.Fatal("a session with the interactive shell was not detected")
+	}
 }
 
 // TestNoDirectNormaSessions keeps every session behind newSession: a direct
