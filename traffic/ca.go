@@ -1,6 +1,8 @@
 package traffic
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
@@ -11,6 +13,7 @@ import (
 	"fmt"
 	"io/fs"
 	"math/big"
+	"net"
 	"os"
 	"sync"
 	"time"
@@ -192,7 +195,7 @@ func (m *mitmCA) GetCert(host string) (*tls.Certificate, error) {
 	if c != nil {
 		return c, nil
 	}
-	c, err := m.ca.DummyCert(host)
+	c, err := m.dummyCert(host)
 	if err != nil {
 		return nil, err
 	}
@@ -203,4 +206,41 @@ func (m *mitmCA) GetCert(host string) (*tls.Certificate, error) {
 	m.certs[host] = c
 	m.mu.Unlock()
 	return c, nil
+}
+
+// dummyCert mints a host certificate signed by the CA. The leaf gets its own
+// ECDSA P-256 key instead of reusing the CA's RSA-2048 key as go-mitmproxy's
+// DummyCert does: the CA stays RSA (operators already trust it, and its files
+// must not change), but every TLS handshake for a new connection signs with the
+// leaf key, and an ECDSA P-256 signature is ~25x cheaper than RSA-PSS. The
+// certificate is cached per host by GetCert, so this signing runs once per host,
+// not once per connection.
+func (m *mitmCA) dummyCert(host string) (*tls.Certificate, error) {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 128))
+	if err != nil {
+		return nil, err
+	}
+	template := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: host, Organization: []string{"mitmproxy"}},
+		NotBefore:             time.Now().Add(-time.Hour * 48),
+		NotAfter:              time.Now().Add(time.Hour * 24 * 365),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
+		BasicConstraintsValid: true,
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		template.IPAddresses = []net.IP{ip}
+	} else {
+		template.DNSNames = []string{host}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, &m.ca.RootCert, &key.PublicKey, &m.ca.PrivateKey)
+	if err != nil {
+		return nil, err
+	}
+	return &tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}, nil
 }

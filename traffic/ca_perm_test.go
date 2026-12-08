@@ -2,7 +2,13 @@ package traffic
 
 import (
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/tls"
 	"crypto/x509"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -195,5 +201,53 @@ func TestLoadCASignsWithTheCAWrittenByMain(t *testing.T) {
 	roots.AppendCertsFromPEM(certPEM)
 	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "example.test", Roots: roots}); err != nil {
 		t.Fatalf("leaf does not chain to the CA operators already trust: %v", err)
+	}
+}
+
+// A leaf served by the running proxy must chain to the CA already on disk (the
+// one operators trust) and carry its own ECDSA key: the CA's RSA key signs it,
+// but the per-connection TLS handshake signs with the leaf key.
+func TestServedLeafChainsToDiskCAWithECDSAKey(t *testing.T) {
+	tr, _, proxyURL := startProxy(t)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprint(w, "ok")
+	}))
+	defer srv.Close()
+
+	certPEM, err := os.ReadFile(tr.CACertPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(certPEM) {
+		t.Fatal("no CA in", tr.CACertPath())
+	}
+	u, err := url.Parse(proxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// ServerName fixes the SNI the proxy mints the leaf for; the root pool is the
+	// on-disk CA, so a chain mismatch fails the request itself.
+	client := &http.Client{Transport: &http.Transport{
+		Proxy:           http.ProxyURL(u),
+		TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "leaf.test"},
+	}}
+	resp, err := client.Get(srv.URL)
+	if err != nil {
+		t.Fatalf("request through the MITM proxy did not verify against the on-disk CA: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
+		t.Fatal("no leaf certificate served")
+	}
+	leaf := resp.TLS.PeerCertificates[0]
+	if _, ok := leaf.PublicKey.(*ecdsa.PublicKey); !ok {
+		t.Fatalf("served leaf key is %T, want ECDSA", leaf.PublicKey)
+	}
+	if leaf.PublicKeyAlgorithm != x509.ECDSA {
+		t.Fatalf("served leaf algorithm is %v, want ECDSA", leaf.PublicKeyAlgorithm)
+	}
+	if _, err := leaf.Verify(x509.VerifyOptions{DNSName: "leaf.test", Roots: roots}); err != nil {
+		t.Fatalf("served leaf does not chain to the on-disk CA: %v", err)
 	}
 }
