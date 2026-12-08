@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// dockerfiles returns every Dockerfile next to the module root, and fails when
-// one of the images the compose file builds is missing.
 func dockerfiles(t *testing.T) []string {
 	t.Helper()
 	files, err := filepath.Glob(filepath.Join("..", "Dockerfile*"))
@@ -22,7 +20,6 @@ func dockerfiles(t *testing.T) []string {
 	return files
 }
 
-// dockerfileLines yields the lines of a Dockerfile with their 1-based numbers.
 func dockerfileLines(t *testing.T, path string) []string {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -32,9 +29,9 @@ func dockerfileLines(t *testing.T, path string) []string {
 	return strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
 }
 
-// Every image the repository's Dockerfiles build from must be pinned by
-// digest (tag@sha256:...), so a rebuild runs the reviewed base and not
-// whatever the tag points to that day. Dependabot keeps the digests current.
+// Every image the Dockerfiles build from must be pinned by digest
+// (tag@sha256:...), so a rebuild runs the reviewed base, not whatever the tag
+// points to that day.
 func TestDockerfileBaseImagesArePinnedByDigest(t *testing.T) {
 	files := dockerfiles(t)
 	for _, want := range []string{"Dockerfile", "Dockerfile.runner", "Dockerfile.egress-proxy"} {
@@ -80,8 +77,8 @@ func TestDockerfileBaseImagesArePinnedByDigest(t *testing.T) {
 	}
 }
 
-// A service image the compose file pulls from a registry is executable content
-// too: pin it the same way. The locally built images end in :local.
+// A registry image the compose file pulls is executable content too; pin it the
+// same way.
 func TestComposeImagesArePinnedByDigest(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "docker-compose.yml"))
 	if err != nil {
@@ -108,9 +105,8 @@ func TestComposeImagesArePinnedByDigest(t *testing.T) {
 	}
 }
 
-// BuildKit sets TARGETARCH automatically from the build platform. A Dockerfile
-// that defaults it to amd64 overrides that, so a linux/arm64 build silently
-// produces an amd64 binary. Declare the ARG bare.
+// BuildKit sets TARGETARCH from the build platform; a Dockerfile that defaults
+// it to amd64 overrides that and silently builds amd64 for linux/arm64.
 func TestDockerfilesDoNotPinTargetArch(t *testing.T) {
 	re := regexp.MustCompile(`(?i)^\s*ARG\s+TARGETARCH\s*=\s*\S+`)
 	for _, f := range dockerfiles(t) {

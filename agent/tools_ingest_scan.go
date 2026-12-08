@@ -169,9 +169,9 @@ const (
 	nmapRawReasonMaxLen  = 64
 )
 
-// nmapUnreachReasons maps canonical and extrareasons-plural nmap unreachability
-// reasons to canonical singular tokens. Only these prove the scan did not reach
-// the target.
+// nmapUnreachReasons maps nmap's unreachability reasons, singular and the
+// extrareasons plural, to canonical tokens. Only these prove the scan did not
+// reach the target.
 var nmapUnreachReasons = map[string]string{
 	"net-unreach":       "net-unreach",
 	"net-unreaches":     "net-unreach",
@@ -191,8 +191,8 @@ var nmapUnreachReasons = map[string]string{
 	"no-routes":         "no-route",
 }
 
-// nmapFilteredReasons maps other known nmap filtered reasons (not proof of
-// unreachability) to canonical singular tokens.
+// nmapFilteredReasons maps other known nmap filtered reasons to canonical
+// tokens; they are not proof of unreachability.
 var nmapFilteredReasons = map[string]string{
 	"no-response":   "no-response",
 	"no-responses":  "no-response",

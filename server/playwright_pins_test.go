@@ -46,8 +46,8 @@ func dockerfilePlaywrightPins(t *testing.T) map[string]string {
 	return pins
 }
 
-// parseReleaseVersion accepts only a plain MAJOR.MINOR.PATCH release: a
-// prerelease or a tag such as "latest" does not name reviewed bytes.
+// parseReleaseVersion accepts only a plain MAJOR.MINOR.PATCH release; "latest"
+// does not name reviewed bytes.
 func parseReleaseVersion(v string) ([3]int, bool) {
 	var out [3]int
 	parts := strings.Split(v, ".")
@@ -88,8 +88,6 @@ func TestDockerfilePlaywrightPinsBundleFixedChromium(t *testing.T) {
 	}
 }
 
-// Skills that tell an agent to install a Playwright package must name the
-// version the image ships, never a floating tag.
 func TestSkillPlaywrightInstallsMatchDockerfilePins(t *testing.T) {
 	pins := dockerfilePlaywrightPins(t)
 	want := map[string]string{

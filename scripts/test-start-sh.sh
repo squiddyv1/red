@@ -40,7 +40,6 @@ in_4s_backoff() { grep -q 'restarting in 4s' "$tmp/log" 2>/dev/null; }
 second_run_up() { [ -e "$tmp/pid.2" ]; }
 sup_gone() { ! kill -0 "$sup" 2>/dev/null; }
 
-# wait_for <seconds> <function>: poll until the function succeeds.
 wait_for() {
   local deadline=$((SECONDS + $1))
   until "$2"; do
@@ -49,7 +48,6 @@ wait_for() {
   done
 }
 
-# launch <crashes>
 launch() {
   stop_all
   rm -f "$tmp"/runs "$tmp"/pid.* "$tmp"/events "$tmp"/log
@@ -66,10 +64,8 @@ report() {
 
 fail=0
 
-# 1. A stop signal during the crash backoff stops the supervisor at once and
-#    does not start artex again. Three crashes put it in the 4 s backoff
-#    (it grows to 60 s, against docker stop's 10 s grace period); it must be
-#    gone well before that backoff would end.
+# A stop during the backoff must stop at once and not relaunch artex; three
+# crashes reach the 4 s backoff, well under docker stop's 10 s grace period.
 launch 3
 if ! wait_for 10 in_4s_backoff; then
   report "three crashes did not reach the 4 s backoff"
@@ -82,8 +78,6 @@ else
   fi
 fi
 
-# 2. Without a signal, a crash is restarted after the backoff, and a later
-#    SIGTERM is forwarded to the running artex.
 launch 1
 if ! wait_for 5 second_run_up; then
   report "crash was not restarted"

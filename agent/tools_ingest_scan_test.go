@@ -411,10 +411,6 @@ func decodeScanDetail(t *testing.T, f factItem) map[string]any {
 	return out
 }
 
-// A host whose scan only ever produced filtered ports was not reached: the
-// proxy or a stock nmap in the worker gives the same filtered (net-unreach) for
-// a refused address and for a closed port, so the host must be recorded
-// inconclusive and must not become an asset.
 func TestScanIngestNmapFilteredInconclusive(t *testing.T) {
 	t.Run("inconclusive_net_unreach_omits_ip_asset", func(t *testing.T) {
 		const xml = `<?xml version="1.0" encoding="UTF-8"?><nmaprun>
@@ -501,8 +497,6 @@ func TestScanIngestNmapFilteredInconclusive(t *testing.T) {
 			}
 		}
 
-		// More than four distinct allowlisted unreachable reasons are capped in
-		// the summary and the notable item.
 		const manyAllowed = `<?xml version="1.0" encoding="UTF-8"?><nmaprun>
 <host><status state="up"/><address addr="198.51.100.22" addrtype="ipv4"/><ports>
 <port protocol="tcp" portid="1"><state state="filtered" reason="net-unreach"/></port>
@@ -629,8 +623,6 @@ func TestScanIngestNmapFilteredInconclusive(t *testing.T) {
 	})
 }
 
-// checkOneOpenHTTPHost asserts the ingestion of one host with port 80/tcp
-// open as http: a service URL asset, an ip asset with that open port, one fact.
 func checkOneOpenHTTPHost(t *testing.T, s *scanIngest, ip string) {
 	t.Helper()
 	checkScanFacts(t, s)
@@ -648,10 +640,6 @@ func checkOneOpenHTTPHost(t *testing.T, s *scanIngest, ip string) {
 	}
 }
 
-// A stock nmap -sT XML with an open port ingests as before, and so does the
-// XML of the worker's task-proxy scan (cmd/artex-nmap writes the testdata
-// file): its open port is recorded, and a host with no port reached records
-// nothing, no "0 open ports" fact.
 func TestScanIngestTaskProxyNmapXML(t *testing.T) {
 	t.Run("stock nmap", func(t *testing.T) {
 		s := parseScan(t, "nmap-xml", `<?xml version="1.0" encoding="UTF-8"?>

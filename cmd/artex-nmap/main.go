@@ -1,18 +1,10 @@
-// Command artex-nmap is installed as /usr/local/bin/nmap in the task worker
-// image (Dockerfile.worker), ahead of the stock /usr/bin/nmap on the worker
-// PATH. The worker has no default route: its only way out is the task egress
-// proxy, which applies the task scope, the never-list and the audit log. Stock
-// nmap ignores ALL_PROXY, so its connect scan fails with net-unreach and an
-// open port reads "filtered" (#1060).
-//
-// This command runs the TCP connect scan itself, one SOCKS5 CONNECT through
-// the task proxy named by ALL_PROXY per target and port, so the proxy still
-// decides every connection. A port is open only when the proxy reports the
-// connection made. The proxy answers the same refusal for an out-of-scope or
-// denylisted address and for a closed, filtered or unreachable port, so every
-// other port is reported inconclusive, never closed or filtered. Raw SYN, UDP,
-// ICMP and other raw-packet modes are refused: the worker cannot send raw
-// packets. A run is bounded in connections, in flight, per probe and in total.
+// Command artex-nmap is the worker's nmap. The worker has no default route and
+// stock nmap ignores ALL_PROXY, so this command runs the TCP connect scan
+// itself, one SOCKS5 CONNECT through the task proxy in ALL_PROXY per target and
+// port, so the proxy still decides every connection. A port is open only when
+// the proxy reports the connection made; every other port is inconclusive,
+// never closed or filtered. Raw-packet modes are refused. A run is bounded in
+// connections, in flight, per probe and in total.
 package main
 
 import (
@@ -43,7 +35,6 @@ const (
 	stateUnknown    = "inconclusive"
 )
 
-// Test seams.
 var (
 	probeTimeout = 10 * time.Second
 	scanBudget   = 5 * time.Minute
@@ -54,7 +45,6 @@ const supportedHelp = "Supported: -sT -Pn -n -6 -p <ports> -oN <file> -oX <file>
 
 const bypassNote = "Do not run /usr/bin/nmap instead: the worker has no direct route, so its filtered or net-unreach results are inconclusive, not evidence."
 
-// rawModes are the nmap options that need raw packets or ICMP.
 var rawModes = map[string]string{
 	"-sS": "raw TCP SYN scan", "-sU": "UDP scan", "-sA": "TCP ACK scan", "-sW": "TCP window scan",
 	"-sM": "TCP Maimon scan", "-sN": "TCP null scan", "-sF": "TCP FIN scan", "-sX": "TCP Xmas scan",
@@ -265,8 +255,6 @@ func dedupe(in []string) []string {
 	return out
 }
 
-// checkTarget accepts one IP address or host name. Ranges, CIDR blocks and
-// wildcards are refused rather than guessed.
 func checkTarget(t string) error {
 	if _, err := netip.ParseAddr(t); err == nil && !strings.Contains(t, "%") {
 		return nil
@@ -326,8 +314,6 @@ func parsePorts(spec string) ([]int, error) {
 	return out, nil
 }
 
-// loadServices reads tcp service names and the most frequent tcp ports from
-// nmap's own services file, when the image has it.
 func loadServices(path string) (map[int]string, []int) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -431,8 +417,8 @@ func scan(proxy string, o *options) []result {
 	return jobs
 }
 
-// probe makes one SOCKS5 CONNECT through the proxy (RFC 1928, no
-// authentication). Only a success reply means the target port accepted.
+// probe makes one SOCKS5 CONNECT (RFC 1928, no authentication) through the
+// proxy; only a success reply means the target port accepted.
 func probe(ctx context.Context, proxy, target string, port int) (state, reason string, reached bool) {
 	pctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
@@ -528,7 +514,7 @@ func renderNormal(proxy string, o *options, results []result, services map[int]s
 		fmt.Fprintf(&b, "Nmap scan report for %s\n", t)
 		listed := open
 		if !o.openOnly && len(unknown) <= listThreshold {
-			listed = results[:0:0]
+			listed = nil
 			for _, r := range results {
 				if r.target == t {
 					listed = append(listed, r)
@@ -614,10 +600,9 @@ type xRun struct {
 	Hosts []xHost `xml:"host"`
 }
 
-// renderXML writes nmap-style XML that ingest_scan_output reads. A host is
-// "up" only when one of its ports was reached as open; a host with no open
-// port carries status "unknown", so ingestion records no "0 open ports" fact
-// for it. A host name target has no address: the proxy resolved it.
+// renderXML writes nmap-style XML for ingest_scan_output. A host is "up" only
+// when a port was reached as open, so a host with no open port carries status
+// "unknown" and ingestion records no "0 open ports" fact for it.
 func renderXML(o *options, results []result, services map[int]string) []byte {
 	run := xRun{Scanner: "artex-nmap", Args: strings.Join(append([]string{"nmap"}, o.args...), " "), Version: "task-proxy-connect"}
 	run.ScanInfo.Type, run.ScanInfo.Protocol = "connect", "tcp"

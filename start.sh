@@ -68,9 +68,8 @@ while :; do
 			;;
 		*)
 			echo "[artex] abnormal exit (code=$code), restarting in ${delay}s" >&2
-			# Sleep in the background and wait on it: a trap runs only after a foreground command
-			# returns, but it interrupts wait at once, and forward() kills the sleep. A stop during
-			# the backoff (up to 60 seconds, past docker stop's 10-second grace period) then exits now.
+			# A trap interrupts wait at once but runs only after a foreground command
+			# returns; forward() kills this sleep, so a stop during the backoff exits now.
 			sleep "$delay" &
 			child=$!
 			wait "$child"

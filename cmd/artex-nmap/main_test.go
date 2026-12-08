@@ -34,10 +34,9 @@ func (s *syncBuf) String() string {
 	return s.b.String()
 }
 
-// taskProxy is the project's own egress proxy (sandbox.EgressProxy) serving
-// SOCKS5 on loopback with a task policy. Its dialer stands in for the egress
-// network: it reaches only the addresses in routes. The scan's own process has
-// no route to them, as in the worker.
+// taskProxy serves the project's egress proxy on loopback with a task policy.
+// Its dialer stands in for the egress network: the scan process itself has no
+// route to the targets, as in the worker.
 type taskProxy struct {
 	env    func(string) string
 	audit  *syncBuf
@@ -79,7 +78,6 @@ func (tp *taskProxy) dials() []string {
 	return append([]string(nil), tp.dialed...)
 }
 
-// waitDecision waits for the proxy audit line of host:port with decision.
 func (tp *taskProxy) waitDecision(t *testing.T, host string, port int, decision string) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
@@ -101,7 +99,6 @@ func envOf(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
 
-// listenTarget is an open TCP port that accepts and closes connections.
 func listenTarget(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -134,7 +131,6 @@ func useServices(t *testing.T) {
 
 var portLine = regexp.MustCompile(`(?m)^(\d+)/tcp\s+(\S+)\s+\S+\s+(\S+)$`)
 
-// portStates maps "80" to "open proxy-connect" from the normal output.
 func portStates(out string) map[string]string {
 	m := map[string]string{}
 	for _, g := range portLine.FindAllStringSubmatch(out, -1) {
@@ -143,8 +139,6 @@ func portStates(out string) map[string]string {
 	return m
 }
 
-// noClosedOrFiltered fails when a port line claims a state the scan cannot
-// know through the proxy.
 func noClosedOrFiltered(t *testing.T, out string) {
 	t.Helper()
 	for p, s := range portStates(out) {
@@ -163,8 +157,6 @@ func scanWith(env func(string) string, args ...string) (code int, stdout, stderr
 	return code, o.String(), e.String()
 }
 
-// An approved target and port is reached through the task proxy and reported
-// open, the proxy records allow, and the XML ingests (agent/testdata).
 func TestTaskProxyScanApprovedTargetOpen(t *testing.T) {
 	useServices(t)
 	tp := newTaskProxy(t, []string{"203.0.113.10/32"}, map[string]string{"203.0.113.10:80": listenTarget(t)})
@@ -202,8 +194,6 @@ func TestTaskProxyScanApprovedTargetOpen(t *testing.T) {
 	}
 }
 
-// Out-of-scope targets are refused by the proxy policy, never dialled, and
-// never reported open or closed.
 func TestTaskProxyScanOutOfScopeRefused(t *testing.T) {
 	useServices(t)
 	for _, target := range []string{"198.51.100.20", "out-of-scope.example"} {
@@ -226,8 +216,6 @@ func TestTaskProxyScanOutOfScopeRefused(t *testing.T) {
 	}
 }
 
-// Without a usable proxy path nothing is reached and the result says
-// INCONCLUSIVE, never closed, filtered or no open ports.
 func TestTaskProxyScanNoRouteInconclusive(t *testing.T) {
 	useServices(t)
 	closed, err := net.Listen("tcp", "127.0.0.1:0")
@@ -295,7 +283,6 @@ func TestTaskProxyScanNoRouteInconclusive(t *testing.T) {
 	}
 }
 
-// Raw SYN, UDP and ICMP modes are refused before any connection.
 func TestTaskProxyScanRawModesRefused(t *testing.T) {
 	useServices(t)
 	for _, tc := range []struct{ name, flag string }{
@@ -317,8 +304,6 @@ func TestTaskProxyScanRawModesRefused(t *testing.T) {
 	}
 }
 
-// Version detection, scripts and -A are refused before any connection. -sV,
-// -sC, --script and -sTV get the list of supported options; -A is a raw mode.
 func TestTaskProxyScanUnsupportedOptionsRefused(t *testing.T) {
 	useServices(t)
 	for _, tc := range []struct{ name, flag, want string }{
@@ -345,8 +330,6 @@ func TestTaskProxyScanUnsupportedOptionsRefused(t *testing.T) {
 	}
 }
 
-// A run is bounded in connections and in output, and without -p it scans the
-// most frequent ports of nmap's services file.
 func TestTaskProxyScanBounded(t *testing.T) {
 	useServices(t)
 	tp := newTaskProxy(t, []string{"203.0.113.10/32", "203.0.113.11/32"}, nil)
@@ -383,7 +366,6 @@ func TestTaskProxyScanBounded(t *testing.T) {
 	}
 }
 
-// The worker image puts this scan on the PATH as nmap.
 func TestWorkerImageInstallsTaskProxyScan(t *testing.T) {
 	raw, err := os.ReadFile(filepath.Join("..", "..", "Dockerfile"))
 	if err != nil {
