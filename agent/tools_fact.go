@@ -305,6 +305,12 @@ func (t *ToolSet) recordOneFactWithWarnings(it factItem, defaultIntent int64) (i
 	if prov == factProvenanceUnverified && strings.EqualFold(confidence, "observed") {
 		confidence = "inferred"
 	}
+	// A fact the server has verified against a recorded tool result is an
+	// observation: the model only still has to supply the label, and local
+	// models omit the optional confidence field routinely.
+	if confidence == "" && prov == factProvenanceRecorded {
+		confidence = "observed"
+	}
 	payload["provenance"] = prov
 	for key, value := range map[string]string{"outcome": it.Outcome, "checkpoint": it.Checkpoint, "revisit_condition": it.RevisitCondition, "test_dimension": it.TestDimension} {
 		if strings.TrimSpace(value) != "" {
