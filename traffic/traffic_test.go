@@ -429,9 +429,8 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
 	}
 }
 
-// The recorded request head carries exactly one Host line: the request's, not
-// a copy of the map's. A non-canonical "host" key is a different header key and
-// is kept, as Del("Host") kept it.
+// The head carries one Host line. http.Header keys are canonical, so a "host"
+// key is a distinct header and survives; only "Host" is replaced.
 func TestRequestHeaderLinesHostNotDuplicated(t *testing.T) {
 	h := http.Header{
 		"Host":    []string{"stale.example"},

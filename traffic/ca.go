@@ -209,12 +209,11 @@ func (m *mitmCA) GetCert(host string) (*tls.Certificate, error) {
 }
 
 // dummyCert mints a host certificate signed by the CA. The leaf gets its own
-// ECDSA P-256 key instead of reusing the CA's RSA-2048 key as go-mitmproxy's
-// DummyCert does: the CA stays RSA (operators already trust it, and its files
-// must not change), but every TLS handshake for a new connection signs with the
-// leaf key, and an ECDSA P-256 signature is ~25x cheaper than RSA-PSS. The
-// certificate is cached per host by GetCert, so this signing runs once per host,
-// not once per connection.
+// ECDSA key instead of reusing the CA's RSA key as go-mitmproxy's DummyCert
+// does: the CA stays RSA because operators already trust it and its files must
+// not change, while every TLS handshake on a new connection signs with the leaf
+// key. GetCert caches the certificate per host, so this signing runs once per
+// host.
 func (m *mitmCA) dummyCert(host string) (*tls.Certificate, error) {
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {

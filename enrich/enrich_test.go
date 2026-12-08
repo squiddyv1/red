@@ -202,8 +202,6 @@ func TestEnrichDNSRequiresApprovedName(t *testing.T) {
 	s.waitFor(t, "pkg.example.com")
 }
 
-// A title inside the first 128 KiB is still found, however deep in a long head
-// it sits; the scan stops at the cap, so a title beyond it is not.
 func TestExtractTitleScanCap(t *testing.T) {
 	pad := strings.Repeat("a", titleScanBytes-4096)
 	inCap := []byte("<html><head>" + pad + "<title>Login &amp; Acme</title></head></html>")

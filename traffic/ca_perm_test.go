@@ -205,8 +205,8 @@ func TestLoadCASignsWithTheCAWrittenByMain(t *testing.T) {
 }
 
 // A leaf served by the running proxy must chain to the CA already on disk (the
-// one operators trust) and carry its own ECDSA key: the CA's RSA key signs it,
-// but the per-connection TLS handshake signs with the leaf key.
+// one operators trust) and carry its own ECDSA key, so the handshake signs with
+// the leaf key and not the CA's.
 func TestServedLeafChainsToDiskCAWithECDSAKey(t *testing.T) {
 	tr, _, proxyURL := startProxy(t)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

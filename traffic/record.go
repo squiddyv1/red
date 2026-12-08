@@ -433,9 +433,9 @@ func headerLines(h map[string][]string) string {
 }
 
 // writeHeaderLines appends h's "name: value" lines to b. skipHost drops the
-// canonical Host key, which requestHeaderLinesOf restores from Request.Host:
-// skipping it avoids cloning the whole header map on the capture path. A
-// non-canonical "host" key is written, exactly as Del("Host") left it.
+// canonical "Host" key, which requestHeaderLinesOf writes itself from the
+// request's host: skipping avoids cloning the whole map on the capture path. A
+// non-canonical "host" key is a distinct header and stays.
 func writeHeaderLines(b *strings.Builder, h map[string][]string, skipHost bool) {
 	for k, vs := range h {
 		if skipHost && k == "Host" {
