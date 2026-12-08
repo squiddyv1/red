@@ -164,9 +164,12 @@ func ScopeDeniedHosts(text string) []string {
 // EgressPolicy enforces a per-task domain/CIDR allowlist with DNS pinning.
 // Egress is deny-by-default: an empty policy allows nothing.
 type EgressPolicy struct {
-	TaskID   string
-	Domains  []string
-	CIDRs    []netip.Prefix
+	TaskID  string
+	Domains []string
+	CIDRs   []netip.Prefix
+	// Never lists prefixes no scope may open (the backend's networks, the
+	// Docker host's bridge gateways, metadata and loopback).
+	Never    []netip.Prefix
 	Resolver func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
 	Logger   *EgressLogger
@@ -236,8 +239,31 @@ func (p *EgressPolicy) domainAllowed(host string) bool {
 	return false
 }
 
+// nat64WKP is the NAT64 well-known prefix (RFC 6052): a NAT64 gateway connects
+// 64:ff9b::a.b.c.d to the IPv4 address a.b.c.d.
+var nat64WKP = netip.MustParsePrefix("64:ff9b::/96")
+
+func (p *EgressPolicy) inNever(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, pfx := range p.Never {
+		if pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	addr = addr.Unmap()
+	if p.inNever(addr) {
+		return false
+	}
+	if nat64WKP.Contains(addr) {
+		b := addr.As16()
+		if v4 := netip.AddrFrom4([4]byte(b[12:])); p.inNever(v4) || isDefaultDeniedAddr(v4) {
+			return false
+		}
+	}
 	for _, pfx := range p.CIDRs {
 		if pfx.Contains(addr) {
 			return true
@@ -328,7 +354,7 @@ func (p *EgressPolicy) ResolveAndCheck(ctx context.Context, host string) (netip.
 		if p.ipInScopeCIDR(addr) {
 			return addr, nil
 		}
-		if isDefaultDeniedAddr(addr) {
+		if isDefaultDeniedAddr(addr) || p.inNever(addr) {
 			continue
 		}
 		return addr, nil
@@ -383,7 +409,11 @@ func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision
 // CheckURL validates a navigation or fetch URL against the task allowlist.
 // Only http/https/ws/wss are permitted. Literal IPs must match the approved
 // CIDRs (blocking IMDS, loopback, RFC1918 and arbitrary IPs); domains must
-// match an approved suffix and must not resolve only to denied addresses.
+// match an approved suffix. Domains must also resolve, and every resolved
+// address must be allowed: a lookup error or an empty answer is a denial, and
+// so is a name answering a public address next to a private/IMDS/IPv6 one.
+// CheckURL pins nothing, and the connection may be made by someone else (a
+// proxy, the browser) that picks any of the answers.
 func (p *EgressPolicy) CheckURL(ctx context.Context, rawURL string) error {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -413,15 +443,19 @@ func (p *EgressPolicy) CheckURL(ctx context.Context, rawURL string) error {
 	if !p.domainAllowed(host) {
 		return fmt.Errorf(scopeDeniedDomainMsg+egressScopeHint, host)
 	}
-	// If DNS resolves, reject when every address is denied/private/IPv6.
-	if addrs, err := p.resolve(ctx, host); err == nil && len(addrs) > 0 {
-		for _, addr := range addrs {
-			addr = addr.Unmap()
-			if p.ipInScopeCIDR(addr) || !isDefaultDeniedAddr(addr) {
-				return nil
-			}
+	// Every answer must be allowed: whoever connects may pick any of them.
+	addrs, err := p.resolve(ctx, host)
+	if err != nil {
+		return fmt.Errorf("egress denied: dns lookup failed for %q: %v", host, err)
+	}
+	if len(addrs) == 0 {
+		return fmt.Errorf("egress denied: dns lookup for %q returned no addresses", host)
+	}
+	for _, addr := range addrs {
+		addr = addr.Unmap()
+		if !p.ipInScopeCIDR(addr) && (isDefaultDeniedAddr(addr) || p.inNever(addr)) {
+			return fmt.Errorf("egress denied: %q resolved to disallowed/private/IPv6 address %s", host, addr)
 		}
-		return fmt.Errorf("egress denied: %q resolved only to disallowed/private/IPv6 address %s", host, addrs[0].Unmap())
 	}
 	return nil
 }

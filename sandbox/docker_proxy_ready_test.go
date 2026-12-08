@@ -30,6 +30,8 @@ func (f *fakeEgressDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Unlock()
 
 	switch {
+	case r.Method == http.MethodGet && p == "/networks":
+		_, _ = w.Write([]byte(`[{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}}]`))
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
 		w.WriteHeader(http.StatusNotFound)
 	case r.Method == http.MethodPost && p == "/networks/create":

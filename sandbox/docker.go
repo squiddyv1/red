@@ -11,9 +11,11 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,8 +43,8 @@ type taskContainers struct {
 	proxyID   string
 	netName   string
 	scopeHash string
-	// cleanupMu serializes Kill and Delete for this task. A pause racing a
-	// delete must not interleave two cleanup sequences over the same IDs.
+	// cleanupMu serializes creation, recovery on exec, and cleanup for this task.
+	// Commands may execute concurrently, but lifecycle changes share this lock.
 	cleanupMu sync.Mutex
 }
 
@@ -182,7 +184,7 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	var proxies []string
 	for _, c := range list {
 		if c.Labels[LabelManagedBy] != ManagedByRunner {
 			continue
@@ -200,10 +202,21 @@ func (b *DockerBackend) Recover(ctx context.Context) (int, error) {
 		case ComponentWorker:
 			tc.workerID = c.ID
 		case ComponentProxy:
+			// Its scope and never-list are unknown here and a runner update may
+			// have changed them, so it is removed. It stays tracked in case the
+			// removal fails; ensureTask recreates it on the next command.
 			tc.proxyID = c.ID
+			proxies = append(proxies, c.ID)
 		}
 	}
-	return len(b.tasks), nil
+	n := len(b.tasks)
+	b.mu.Unlock()
+	for _, id := range proxies {
+		if err := b.removeContainer(ctx, id); err != nil {
+			log.Printf("[runner] recover: %v", err)
+		}
+	}
+	return n, nil
 }
 
 func (b *DockerBackend) ensureNetwork(ctx context.Context, name string, internal bool, taskID string) error {
@@ -253,6 +266,61 @@ func (b *DockerBackend) ensureNetwork(ctx context.Context, name string, internal
 		return fmt.Errorf("create network %s: HTTP %d: %s", name, cresp.StatusCode, string(raw))
 	}
 	return nil
+}
+
+// proxyNeverList is a task proxy's ARTEX_NEVER_CIDRS. The proxy accepts any
+// client that reaches the egress network, so no scope may open that network or
+// a bridge gateway; networks created later and other host addresses stay out.
+func (b *DockerBackend) proxyNeverList(ctx context.Context, taskNet string) (string, error) {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/networks", nil)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("list networks: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	var nets []struct {
+		Name, Driver string
+		IPAM         struct {
+			Config []struct{ Subnet, Gateway string }
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&nets); err != nil {
+		return "", fmt.Errorf("list networks: %w", err)
+	}
+	never := mustParsePrefixes(neverCIDRs)
+	add := func(p netip.Prefix) {
+		if !slices.ContainsFunc(never, func(q netip.Prefix) bool { return q.Bits() <= p.Bits() && q.Contains(p.Addr()) }) {
+			never = append(never, p)
+		}
+	}
+	egress := false
+	for _, n := range nets {
+		for _, c := range n.IPAM.Config {
+			if (n.Name == b.cfg.EgressNet || n.Name == taskNet) && c.Subnet != "" {
+				p, err := netip.ParsePrefix(c.Subnet)
+				if err != nil {
+					return "", fmt.Errorf("network %s: subnet %q: %w", n.Name, c.Subnet, err)
+				}
+				add(p.Masked())
+				egress = egress || n.Name == b.cfg.EgressNet
+			}
+			if n.Driver == "bridge" && c.Gateway != "" {
+				a, err := netip.ParseAddr(c.Gateway)
+				if err != nil {
+					return "", fmt.Errorf("network %s: gateway %q: %w", n.Name, c.Gateway, err)
+				}
+				add(netip.PrefixFrom(a.Unmap(), a.Unmap().BitLen()))
+			}
+		}
+	}
+	if !egress {
+		return "", fmt.Errorf("network %s: no subnet found", b.cfg.EgressNet)
+	}
+	never = withNAT64Never(never, nil)
+	return joinPrefixes(never), nil
 }
 
 func (b *DockerBackend) connectNetwork(ctx context.Context, netName, containerID string) error {
@@ -408,12 +476,51 @@ func (b *DockerBackend) proxyLogReady(ctx context.Context, id string) (ready, le
 	return false, legacy, nil
 }
 
+// A 409 usually means the name is held by a container this runner created but
+// no longer tracks. A holder is never adopted, because inspect does not compare
+// privileged, capabilities, mounts, user or DNS: it is removed by inspected ID
+// and recreated from the current spec, the only state the runner can vouch for.
+var (
+	errReclaimName       = errors.New("container name held by a runner-managed container")
+	errForeignNameHolder = errors.New("container name held by a container not managed by this runner")
+)
+
 func (b *DockerBackend) createContainer(ctx context.Context, name string, spec map[string]any) (string, error) {
 	resp, err := b.dockerDo(ctx, http.MethodPost, "/containers/create?name="+url.QueryEscape(name), spec)
 	if err != nil {
 		return "", err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusConflict {
+		reclaimID, holdErr := b.reclaimNameHolder(ctx, name, spec)
+		if !errors.Is(holdErr, errReclaimName) {
+			return "", fmt.Errorf("create container %s: HTTP 409: %w", name, holdErr)
+		}
+		// Remove by the inspected ID, never the name: a container that takes
+		// the name in between is foreign. An empty ID means the holder
+		// vanished, so the name is free and the create retries once.
+		if reclaimID != "" {
+			if rmErr := b.removeContainer(ctx, reclaimID); rmErr != nil {
+				return "", fmt.Errorf("create container %s: reclaim after HTTP 409: %w", name, rmErr)
+			}
+		}
+		retryResp, retryErr := b.dockerDo(ctx, http.MethodPost, "/containers/create?name="+url.QueryEscape(name), spec)
+		if retryErr != nil {
+			return "", fmt.Errorf("create container %s (retry after 409): %w", name, retryErr)
+		}
+		defer retryResp.Body.Close()
+		if retryResp.StatusCode >= 300 {
+			raw, _ := io.ReadAll(io.LimitReader(retryResp.Body, 4096))
+			return "", fmt.Errorf("create container %s: HTTP %d after reclaim: %s", name, retryResp.StatusCode, strings.TrimSpace(string(raw)))
+		}
+		var out struct {
+			ID string `json:"Id"`
+		}
+		if err := json.NewDecoder(retryResp.Body).Decode(&out); err != nil {
+			return "", err
+		}
+		return out.ID, nil
+	}
 	if resp.StatusCode >= 300 {
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return "", fmt.Errorf("create container %s: HTTP %d: %s", name, resp.StatusCode, string(raw))
@@ -425,6 +532,52 @@ func (b *DockerBackend) createContainer(ctx context.Context, name string, spec m
 		return "", err
 	}
 	return out.ID, nil
+}
+
+// reclaimNameHolder identifies the holder of a conflicting container name. It
+// never adopts one: inspect does not compare privileged, capabilities, mounts,
+// user or DNS, so the caller removes the holder by ID and recreates it. It
+// returns ("", errReclaimName) for a vanished holder and errForeignNameHolder
+// for anything this runner cannot prove it created.
+func (b *DockerBackend) reclaimNameHolder(ctx context.Context, name string, spec map[string]any) (string, error) {
+	resp, err := b.dockerDo(ctx, http.MethodGet, "/containers/"+url.PathEscape(name)+"/json", nil)
+	if err != nil {
+		return "", fmt.Errorf("inspect conflicting container %s: %w", name, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		// The holder vanished; recreate without a remove. Removing by name
+		// could delete a foreign container that took the name meanwhile.
+		return "", errReclaimName
+	}
+	if resp.StatusCode >= 300 {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", fmt.Errorf("inspect conflicting container %s: HTTP %d: %s", name, resp.StatusCode, string(raw))
+	}
+	var info struct {
+		ID     string `json:"Id"`
+		Config struct {
+			Labels map[string]string `json:"Labels"`
+		} `json:"Config"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return "", fmt.Errorf("decode conflicting container %s: %w", name, err)
+	}
+	if info.Config.Labels[LabelManagedBy] != ManagedByRunner {
+		return "", fmt.Errorf("%w (labels %v)", errForeignNameHolder, info.Config.Labels)
+	}
+	// A holder of another task or component, or a spec that cannot prove
+	// same-task ownership, is refused rather than removed.
+	specLabels, ok := spec["Labels"].(map[string]string)
+	if !ok {
+		return "", fmt.Errorf("%w (spec labels missing or invalid)", errForeignNameHolder)
+	}
+	for k, v := range specLabels {
+		if info.Config.Labels[k] != v {
+			return "", fmt.Errorf("%w (labels %v)", errForeignNameHolder, info.Config.Labels)
+		}
+	}
+	return info.ID, errReclaimName
 }
 
 func (b *DockerBackend) resolveHostWorkspaceRoot(ctx context.Context) string {
@@ -536,26 +689,40 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	}
 	b.mu.Lock()
 	tc := b.tasks[taskID]
+	if tc == nil {
+		tc = &taskContainers{taskID: taskID, netName: b.cfg.TaskNetPrefix + taskID}
+		b.tasks[taskID] = tc
+	}
 	b.mu.Unlock()
+	tc.cleanupMu.Lock()
+	defer tc.cleanupMu.Unlock()
+	// Delete may have completed while this request waited for the lifecycle lock.
+	b.mu.Lock()
+	current := b.tasks[taskID] == tc
+	b.mu.Unlock()
+	if !current {
+		return nil, fmt.Errorf("%w: task %s was deleted", ErrNotFound, taskID)
+	}
 
 	netName := b.cfg.TaskNetPrefix + taskID
+	tc.netName = netName
 	proxyName := "artex-egress-" + taskID
 	workerName := "artex-worker-" + taskID
 	sh := scopeFingerprint(scopeDomains, scopeCIDRs)
 
-	if tc != nil && tc.scopeHash == sh {
+	if tc.scopeHash == sh {
 		proxyOK := tc.proxyID != "" && b.startContainer(ctx, tc.proxyID) == nil
 		if !proxyOK && tc.proxyID != "" {
 			b.removeContainer(ctx, tc.proxyID)
 			tc.proxyID = ""
 		}
-		workerOK := tc.workerID != "" && b.startContainer(ctx, tc.workerID) == nil
-		if !workerOK && tc.workerID != "" {
-			b.removeContainer(ctx, tc.workerID)
-			tc.workerID = ""
-		}
-		if proxyOK && workerOK {
-			return tc, nil
+		if proxyOK {
+			if err := b.ensureWorkerStarted(ctx, tc); err != nil {
+				return nil, err
+			}
+			if tc.workerID != "" {
+				return tc, nil
+			}
 		}
 	}
 
@@ -583,8 +750,14 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 	}
 
 	// Recreate proxy if missing or scope changed.
-	if tc == nil || tc.proxyID == "" || tc.scopeHash != sh {
+	if tc.proxyID == "" || tc.scopeHash != sh {
+		// The old proxy goes first: it must not outlive a failed replacement.
 		b.removeContainer(ctx, proxyName)
+		tc.proxyID = ""
+		never, err := b.proxyNeverList(ctx, netName)
+		if err != nil {
+			return nil, err
+		}
 		proxySpec := map[string]any{
 			"Image": b.cfg.ProxyImage,
 			"User":  fmt.Sprintf("%d:%d", WorkerUID, WorkerGID),
@@ -595,6 +768,7 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 				fmt.Sprintf("ARTEX_PROXY_PORT=%d", DefaultProxyPort),
 				fmt.Sprintf("ARTEX_SOCKS_PORT=%d", DefaultSocksPort),
 				"ARTEX_EGRESS_LOG_PATH=/audit/egress.jsonl",
+				"ARTEX_NEVER_CIDRS=" + never,
 			},
 			"Labels": map[string]string{
 				LabelTask:      taskID,
@@ -628,11 +802,14 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 			b.removeContainer(ctx, pid)
 			return nil, err
 		}
-		if tc == nil {
-			tc = &taskContainers{taskID: taskID, netName: netName}
-		}
 		tc.proxyID = pid
 		tc.scopeHash = sh
+	}
+
+	// Recover does not know the proxy's scope, and a worker found stopped after
+	// a Docker restart must be started before reuse.
+	if err := b.ensureWorkerStarted(ctx, tc); err != nil {
+		return nil, err
 	}
 
 	// Create worker container strictly matching CONTRACT.md §4.
@@ -712,10 +889,22 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 		tc.workerID = wid
 	}
 
-	b.mu.Lock()
-	b.tasks[taskID] = tc
-	b.mu.Unlock()
 	return tc, nil
+}
+
+// ensureWorkerStarted runs under the task lifecycle lock. Clear a stale ID only
+// after Docker confirms removal or absence so cleanup can be retried on failure.
+func (b *DockerBackend) ensureWorkerStarted(ctx context.Context, tc *taskContainers) error {
+	if tc.workerID == "" {
+		return nil
+	}
+	if startErr := b.startContainer(ctx, tc.workerID); startErr != nil {
+		if removeErr := b.removeContainer(ctx, tc.workerID); removeErr != nil {
+			return errors.Join(startErr, removeErr)
+		}
+		tc.workerID = ""
+	}
+	return nil
 }
 
 // Exec runs req.Argv directly inside the task's worker container via /usr/local/bin/artex-exec-wrap
@@ -725,6 +914,12 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	tc, err := b.ensureTask(ctx, taskID, req.ScopeDomains, req.ScopeCIDRs)
 	if err != nil {
 		return ExecResponse{}, err
+	}
+	tc.cleanupMu.Lock()
+	workerID := tc.workerID
+	tc.cleanupMu.Unlock()
+	if workerID == "" {
+		return ExecResponse{}, fmt.Errorf("%w: task %s worker was removed", ErrNotFound, taskID)
 	}
 
 	// Wrap argv with artex-exec-wrap so every exec gets its own process group,
@@ -744,7 +939,7 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	}
 	sort.Strings(envList)
 
-	createResp, err := b.dockerDo(ctx, http.MethodPost, "/containers/"+url.PathEscape(tc.workerID)+"/exec", map[string]any{
+	createResp, err := b.dockerDo(ctx, http.MethodPost, "/containers/"+url.PathEscape(workerID)+"/exec", map[string]any{
 		"AttachStdout": true,
 		"AttachStderr": true,
 		"Tty":          false,
@@ -772,33 +967,52 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 	execCtx, cancel := context.WithTimeout(ctx, time.Duration(req.TimeoutMS)*time.Millisecond+12*time.Second)
 	defer cancel()
 
+	execStart := time.Now()
 	startResp, err := b.dockerDo(execCtx, http.MethodPost, "/exec/"+url.PathEscape(created.ID)+"/start", map[string]any{
 		"Detach": false,
 		"Tty":    false,
 	})
 	if err != nil {
-		if ctx.Err() != nil {
-			_ = b.Kill(context.Background(), taskID)
-		}
-		return ExecResponse{}, err
+		return ExecResponse{}, errors.Join(err, b.removeExecWorker(ctx, tc, workerID))
 	}
 	defer startResp.Body.Close()
-
-	stdout, stderr, truncated, _ := demuxDockerStream(startResp.Body, MaxOutputBytes)
-
-	inspectResp, err := b.dockerDo(context.Background(), http.MethodGet, "/exec/"+url.PathEscape(created.ID)+"/json", nil)
-	exitCode := -1
-	if err == nil {
-		defer inspectResp.Body.Close()
-		var ins struct {
-			ExitCode int `json:"ExitCode"`
-		}
-		if json.NewDecoder(inspectResp.Body).Decode(&ins) == nil {
-			exitCode = ins.ExitCode
-		}
+	if startResp.StatusCode >= 300 {
+		return ExecResponse{}, errors.Join(fmt.Errorf("start exec: HTTP %d", startResp.StatusCode), b.removeExecWorker(ctx, tc, workerID))
 	}
 
-	timedOut := exitCode == 124
+	stdout, stderr, truncated, streamErr := demuxDockerStream(startResp.Body, MaxOutputBytes)
+	if err := errors.Join(streamErr, execCtx.Err()); err != nil {
+		return ExecResponse{}, errors.Join(err, b.removeExecWorker(ctx, tc, workerID))
+	}
+
+	ic, cancelInspect := cleanupContext(ctx)
+	defer cancelInspect()
+	inspectResp, err := b.dockerDo(ic, http.MethodGet, "/exec/"+url.PathEscape(created.ID)+"/json", nil)
+	if err != nil {
+		return ExecResponse{}, errors.Join(err, b.removeExecWorker(ctx, tc, workerID))
+	}
+	defer inspectResp.Body.Close()
+	var ins struct {
+		ExitCode *int  `json:"ExitCode"`
+		Running  *bool `json:"Running"`
+	}
+	decodeErr := json.NewDecoder(inspectResp.Body).Decode(&ins)
+	completed := ins.ExitCode != nil && ins.Running != nil && !*ins.Running
+	if decodeErr != nil || inspectResp.StatusCode != http.StatusOK || !completed {
+		return ExecResponse{}, errors.Join(fmt.Errorf("cannot prove exec completed (HTTP %d): %v", inspectResp.StatusCode, decodeErr), b.removeExecWorker(ctx, tc, workerID))
+	}
+
+	exitCode := *ins.ExitCode
+	// artex-exec-wrap exits 124 on its own timeout, but the command can too
+	// (coreutils timeout); only the wrapper's timeout takes timeout_ms or longer.
+	timedOut := exitCode == 124 && time.Since(execStart) >= time.Duration(req.TimeoutMS)*time.Millisecond
+	if timedOut || ctx.Err() != nil {
+		// Process-group timeout cannot kill setsid/double-fork descendants.
+		// Destroy the captured container, including its PID namespace and cgroup.
+		if err := b.removeExecWorker(ctx, tc, workerID); err != nil {
+			return ExecResponse{}, err
+		}
+	}
 	return ExecResponse{
 		ExitCode:   exitCode,
 		Stdout:     stdout,
@@ -807,6 +1021,20 @@ func (b *DockerBackend) Exec(ctx context.Context, taskID string, req ExecRequest
 		TimedOut:   timedOut,
 		DurationMS: time.Since(start).Milliseconds(),
 	}, nil
+}
+
+// removeExecWorker removes the container that ran this exec, never a
+// replacement. A timeout also ends sibling execs; /workspace survives.
+func (b *DockerBackend) removeExecWorker(ctx context.Context, tc *taskContainers, workerID string) error {
+	tc.cleanupMu.Lock()
+	defer tc.cleanupMu.Unlock()
+	cctx, cancel := cleanupContext(ctx)
+	defer cancel()
+	if err := b.removeContainer(cctx, workerID); err != nil {
+		return fmt.Errorf("exec cleanup for task %s: %w", tc.taskID, err)
+	}
+	b.clearWorkerID(tc, workerID)
+	return nil
 }
 
 // Kill terminates EVERY uid-10001 process inside the task's worker container
@@ -872,7 +1100,6 @@ func (b *DockerBackend) clearWorkerID(tc *taskContainers, workerID string) {
 		cur.workerID = ""
 	}
 	b.mu.Unlock()
-	tc.workerID = ""
 }
 
 func (b *DockerBackend) killWorkerByProcScan(ctx context.Context, workerID string) error {
@@ -993,7 +1220,7 @@ func demuxDockerStream(r io.Reader, maxBytes int) (stdout, stderr string, trunca
 	hdr := make([]byte, 8)
 	for {
 		if _, err := io.ReadFull(r, hdr); err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			if errors.Is(err, io.EOF) {
 				break
 			}
 			return outBuf.String(), errBuf.String(), truncated, err
@@ -1016,7 +1243,7 @@ func demuxDockerStream(r io.Reader, maxBytes int) (stdout, stderr string, trunca
 				take = rem
 				truncated = true
 			}
-			if _, err := io.CopyN(dst, r, take); err != nil && !errors.Is(err, io.EOF) {
+			if _, err := io.CopyN(dst, r, take); err != nil {
 				return outBuf.String(), errBuf.String(), truncated, err
 			}
 			frameLen -= take
@@ -1024,7 +1251,7 @@ func demuxDockerStream(r io.Reader, maxBytes int) (stdout, stderr string, trunca
 			truncated = true
 		}
 		if frameLen > 0 {
-			if _, err := io.CopyN(io.Discard, r, frameLen); err != nil && !errors.Is(err, io.EOF) {
+			if _, err := io.CopyN(io.Discard, r, frameLen); err != nil {
 				return outBuf.String(), errBuf.String(), truncated, err
 			}
 		}

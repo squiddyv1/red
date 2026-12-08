@@ -440,13 +440,66 @@ func TestEgressPolicyAndProxyAllowDenyAndDNSPinning(t *testing.T) {
 	}
 }
 
+// TestNAT64EmbeddedIPv4Denied: no scope may open the NAT64 form of a
+// default-denied IPv4 address (RFC 6052), even a scope as wide as ::/0.
+func TestNAT64EmbeddedIPv4Denied(t *testing.T) {
+	p, err := NewEgressPolicy("nat64", nil, []string{"::/0"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, h := range []string{
+		"64:ff9b::7f00:1",    // 127.0.0.1
+		"64:ff9b::127.0.0.1", // same, dotted
+		"64:ff9b::a00:1",     // 10.0.0.1
+		"64:ff9b::ac10:1",    // 172.16.0.1
+		"64:ff9b::c0a8:101",  // 192.168.1.1
+		"64:ff9b::6440:1",    // 100.64.0.1, CGNAT
+		"64:ff9b::a9fe:a9fe", // 169.254.169.254
+		"64:ff9b::a83f:8110", // 168.63.129.16
+		"64:ff9b::6464:64c8", // 100.100.100.200
+		"64:ff9b::e000:1",    // 224.0.0.1
+	} {
+		if _, err := p.ResolveAndCheck(ctx, h); err == nil {
+			t.Errorf("ResolveAndCheck(%s) allowed, want denied", h)
+		}
+		if err := p.CheckURL(ctx, "http://["+h+"]:8080/"); err == nil {
+			t.Errorf("CheckURL(%s) allowed, want denied", h)
+		}
+	}
+	for _, h := range []string{"64:ff9b::cb00:710a", "2001:db8::1"} {
+		if _, err := p.ResolveAndCheck(ctx, h); err != nil {
+			t.Errorf("ResolveAndCheck(%s) = %v, want allowed", h, err)
+		}
+		if err := p.CheckURL(ctx, "http://["+h+"]:8080/"); err != nil {
+			t.Errorf("CheckURL(%s) = %v, want allowed", h, err)
+		}
+	}
+	// DialPinned must never reach the dialer with a refused NAT64 address.
+	var dialled []string
+	p.Dialer = func(_ context.Context, _, addr string) (net.Conn, error) {
+		dialled = append(dialled, addr)
+		c, s := net.Pipe()
+		_ = s.Close()
+		return c, nil
+	}
+	for _, h := range []string{"64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe"} {
+		if _, _, err := p.DialPinned(ctx, h, 443, "test"); err == nil {
+			t.Errorf("DialPinned(%s) allowed, want denied", h)
+		}
+	}
+	if len(dialled) != 0 {
+		t.Fatalf("dialled %v, want nothing", dialled)
+	}
+}
+
 func TestCheckURLAllowsOnlyApprovedTargets(t *testing.T) {
 	pol, err := NewEgressPolicy("t", []string{"example.test"}, []string{"203.0.113.10/32"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pol.Resolver = func(_ context.Context, host string) ([]netip.Addr, error) {
-		if host == "example.test" {
+		if host == "example.test" || host == "sub.example.test" {
 			return []netip.Addr{netip.MustParseAddr("203.0.113.10")}, nil
 		}
 		return nil, errors.New("nxdomain")
@@ -749,6 +802,8 @@ func TestWorkerContainerMountsPanelTaskPath(t *testing.T) {
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		switch {
+		case r.Method == http.MethodGet && p == "/networks":
+			_, _ = w.Write([]byte(`[{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}}]`))
 		case r.Method == http.MethodGet && strings.HasPrefix(p, "/networks/"):
 			w.WriteHeader(http.StatusNotFound)
 		case r.Method == http.MethodPost && p == "/networks/create":

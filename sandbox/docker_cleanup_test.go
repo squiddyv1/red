@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeDocker is a minimal Docker Engine API stub over a unix socket. It records
@@ -18,6 +19,9 @@ type fakeDocker struct {
 	mu          sync.Mutex
 	calls       []string
 	execStatus  int            // POST /containers/{id}/exec, 0 means 200
+	execStart   int            // POST /exec/{id}/start, 0 means 200
+	execExit    int            // GET /exec/{id}/json ExitCode (Running is always false)
+	execDelay   time.Duration  // delay before GET /exec/{id}/json answers
 	deleteCode  map[string]int // container name -> status, 0 means 204
 	networkCode int            // 0 means 204
 }
@@ -36,9 +40,18 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "exec-1"})
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/start"):
+		if f.execStart != 0 {
+			w.WriteHeader(f.execStart)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/exec/"):
-		_ = json.NewEncoder(w).Encode(map[string]int{"ExitCode": 0})
+		if f.execDelay > 0 {
+			time.Sleep(f.execDelay)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ExitCode": f.execExit, "Running": false})
+	case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodDelete && strings.HasPrefix(p, "/containers/"):
 		name := strings.TrimPrefix(p, "/containers/")
 		if code := f.deleteCode[name]; code >= 300 {
@@ -70,12 +83,18 @@ func (f *fakeDocker) seen(prefix string) bool {
 
 func newFakeDockerBackend(t *testing.T, f *fakeDocker) *DockerBackend {
 	t.Helper()
+	return newDockerBackendHandler(t, f)
+}
+
+// newDockerBackendHandler serves any Docker API handler over a unix socket.
+func newDockerBackendHandler(t *testing.T, h http.Handler) *DockerBackend {
+	t.Helper()
 	sock := filepath.Join(t.TempDir(), "docker.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: f}
+	srv := &http.Server{Handler: h}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() {
 		_ = srv.Close()
@@ -274,5 +293,266 @@ func TestDeleteRemovesWorkerBeforeNetwork(t *testing.T) {
 	f.mu.Unlock()
 	if worker < 0 || network < 0 || worker > network {
 		t.Fatalf("worker must be removed before the network: %v", f.calls)
+	}
+}
+
+// TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout: a quick 124 is the command's
+// own exit code (coreutils timeout), not the wrapper's runner timeout.
+func TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout(t *testing.T) {
+	f := &fakeDocker{execExit: 124}
+	b := newFakeDockerBackend(t, f)
+	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
+	tc.scopeHash = scopeFingerprint(nil, nil)
+
+	res, err := b.Exec(context.Background(), "t1", ExecRequest{
+		Argv:      []string{"timeout", "5", "curl", "https://example.test"},
+		TimeoutMS: 5000,
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode != 124 {
+		t.Fatalf("ExitCode = %d, want 124", res.ExitCode)
+	}
+	if res.TimedOut {
+		t.Fatal("a quick exit 124 was reported as the runner timeout")
+	}
+}
+
+// TestExecRemovesWorkerOnStartFailure: a process group cannot be proven stopped
+// when the exec never started, so the container itself must go.
+func TestExecRemovesWorkerOnStartFailure(t *testing.T) {
+	f := &fakeDocker{execStart: http.StatusInternalServerError}
+	b := newFakeDockerBackend(t, f)
+	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
+	tc.scopeHash = scopeFingerprint(nil, nil)
+
+	if _, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000}); err == nil {
+		t.Fatal("Exec reported success although the exec failed to start")
+	}
+	if !f.seen("DELETE /containers/worker-1") {
+		t.Fatal("Exec did not remove the worker after a start failure")
+	}
+	if tc.workerID != "" {
+		t.Fatalf("workerID kept after a proven removal: %q", tc.workerID)
+	}
+}
+
+// TestExecTimeoutRemovesWorker: a setsid/double-fork descendant survives the
+// process-group kill, so the runner timeout must destroy the container.
+func TestExecTimeoutRemovesWorker(t *testing.T) {
+	f := &fakeDocker{execExit: 124, execDelay: 150 * time.Millisecond}
+	b := newFakeDockerBackend(t, f)
+	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
+	tc.scopeHash = scopeFingerprint(nil, nil)
+
+	res, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"sleep", "9"}, TimeoutMS: 50})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if !res.TimedOut {
+		t.Fatal("a 124 after timeout_ms was not reported as the runner timeout")
+	}
+	if !f.seen("DELETE /containers/worker-1") {
+		t.Fatal("Exec did not remove the worker after a runner timeout")
+	}
+	if tc.workerID != "" {
+		t.Fatalf("workerID kept after a proven removal: %q", tc.workerID)
+	}
+}
+
+// fakeCreateConflict keeps an in-memory holder so the 409 path runs without a
+// Docker daemon.
+type fakeCreateConflict struct {
+	mu      sync.Mutex
+	creates int
+	removes []string
+	holder  *conflictHolder // nil answers 404 on inspect
+}
+
+type conflictHolder struct {
+	id     string
+	labels map[string]string
+}
+
+func (f *fakeCreateConflict) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/create":
+		f.creates++
+		if f.creates == 1 {
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte("Conflict. The container name is already in use."))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "fresh-2"})
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/containers/") && strings.HasSuffix(r.URL.Path, "/json"):
+		if f.holder == nil {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"Id":     f.holder.id,
+			"Config": map[string]any{"Labels": f.holder.labels},
+		})
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/containers/"):
+		f.removes = append(f.removes, strings.TrimPrefix(r.URL.Path, "/containers/"))
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (f *fakeCreateConflict) snapshot() (creates int, removes []string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.creates, append([]string(nil), f.removes...)
+}
+
+func conflictProxySpec() map[string]any {
+	return map[string]any{
+		"Image": "artex-egress:latest",
+		"Labels": map[string]string{
+			LabelTask:      "t1",
+			LabelComponent: ComponentProxy,
+			LabelManagedBy: ManagedByRunner,
+		},
+		"Env": []string{"ARTEX_TASK_ID=t1", "ARTEX_SCOPE_DOMAINS=example.com"},
+	}
+}
+
+// TestCreateConflictReclaimsByIDNotName: our own holder is removed by inspected
+// ID, never by name, and only when the labels prove same-task ownership.
+func TestCreateConflictReclaimsByIDNotName(t *testing.T) {
+	t.Run("reclaim holder by ID and recreate", func(t *testing.T) {
+		f := &fakeCreateConflict{holder: &conflictHolder{id: "holder-1", labels: map[string]string{
+			LabelTask: "t1", LabelComponent: ComponentProxy, LabelManagedBy: ManagedByRunner,
+		}}}
+		b := newDockerBackendHandler(t, f)
+		id, err := b.createContainer(context.Background(), "artex-egress-t1", conflictProxySpec())
+		if err != nil {
+			t.Fatalf("createContainer: %v", err)
+		}
+		if id != "fresh-2" {
+			t.Fatalf("id = %q, want fresh-2", id)
+		}
+		creates, removes := f.snapshot()
+		if creates != 2 {
+			t.Fatalf("creates = %d, want 2", creates)
+		}
+		if len(removes) != 1 || removes[0] != "holder-1" {
+			t.Fatalf("removes = %v, want the holder removed by ID", removes)
+		}
+	})
+
+	t.Run("vanished holder is recreated without a remove", func(t *testing.T) {
+		f := &fakeCreateConflict{}
+		b := newDockerBackendHandler(t, f)
+		if _, err := b.createContainer(context.Background(), "artex-egress-t1", conflictProxySpec()); err != nil {
+			t.Fatalf("createContainer: %v", err)
+		}
+		if _, removes := f.snapshot(); len(removes) != 0 {
+			t.Fatalf("removes = %v, want none for a vanished holder", removes)
+		}
+	})
+
+	for name, holder := range map[string]*conflictHolder{
+		"foreign holder": {id: "foreign", labels: map[string]string{}},
+		"other task's holder": {id: "other", labels: map[string]string{
+			LabelTask: "t2", LabelComponent: ComponentProxy, LabelManagedBy: ManagedByRunner,
+		}},
+	} {
+		t.Run(name+" is refused untouched", func(t *testing.T) {
+			f := &fakeCreateConflict{holder: holder}
+			b := newDockerBackendHandler(t, f)
+			if _, err := b.createContainer(context.Background(), "artex-egress-t1", conflictProxySpec()); err == nil {
+				t.Fatalf("createContainer reclaimed a %s", name)
+			}
+			if _, removes := f.snapshot(); len(removes) != 0 {
+				t.Fatalf("removes = %v, want none", removes)
+			}
+		})
+	}
+}
+
+// fakeRecoveredDocker is a runner restart that finds an old proxy and a stopped
+// worker.
+type fakeRecoveredDocker struct {
+	mu            sync.Mutex
+	workerStarted bool
+	execStarted   bool
+}
+
+func (f *fakeRecoveredDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	labels := func(component string) map[string]string {
+		return map[string]string{LabelManagedBy: ManagedByRunner, LabelTask: "t1", LabelComponent: component}
+	}
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/containers/json":
+		_ = json.NewEncoder(w).Encode([]any{
+			map[string]any{"Id": "proxy-old", "Labels": labels(ComponentProxy), "State": "exited"},
+			map[string]any{"Id": "worker-old", "Labels": labels(ComponentWorker), "State": "exited"},
+		})
+	case r.Method == http.MethodGet && r.URL.Path == "/networks":
+		_, _ = w.Write([]byte(`[{"Name":"egress-net","Driver":"bridge","IPAM":{"Config":[{"Subnet":"172.18.0.0/16","Gateway":"172.18.0.1"}]}}]`))
+	case r.Method == http.MethodGet && r.URL.Path == "/networks/artex-task-t1":
+		_ = json.NewEncoder(w).Encode(map[string]any{"Internal": true, "Labels": map[string]string{
+			LabelManagedBy: ManagedByRunner, LabelTask: "t1",
+		}})
+	case r.Method == http.MethodGet && r.URL.Path == "/networks/egress-net":
+		_, _ = w.Write([]byte(`{}`))
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/create":
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": r.URL.Query().Get("name") + "-id"})
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/worker-old/exec":
+		if !f.workerStarted {
+			http.Error(w, "worker is not running", http.StatusConflict)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"Id": "exec-1"})
+	case r.Method == http.MethodPost && r.URL.Path == "/containers/worker-old/start":
+		f.workerStarted = true
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodPost && r.URL.Path == "/exec/exec-1/start":
+		f.execStarted = true
+		w.WriteHeader(http.StatusOK)
+	case r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start"):
+		w.WriteHeader(http.StatusNoContent)
+	case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/logs"):
+		_, _ = w.Write(dockerLogFrame(2, EgressProxyReadyMark+"\n"))
+	case r.Method == http.MethodGet && r.URL.Path == "/exec/exec-1/json":
+		_, _ = w.Write([]byte(`{"ExitCode":0,"Running":false}`))
+	case r.Method == http.MethodDelete:
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// TestRecoveredWorkerIsStarted: Recover records a worker ID but not the scope,
+// so the first exec after a restart must start the tracked worker before reuse.
+// A stopped container answers 409.
+func TestRecoveredWorkerIsStarted(t *testing.T) {
+	f := &fakeRecoveredDocker{}
+	b := newDockerBackendHandler(t, f)
+	if n, err := b.Recover(context.Background()); err != nil || n != 1 {
+		t.Fatalf("Recover = %d, %v, want 1 task", n, err)
+	}
+	res, err := b.Exec(context.Background(), "t1", ExecRequest{Argv: []string{"true"}, TimeoutMS: 1000})
+	if err != nil {
+		t.Fatalf("Exec after recovery: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("ExitCode = %d, want 0", res.ExitCode)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.workerStarted {
+		t.Fatal("the recovered worker was reused without being started")
+	}
+	if !f.execStarted {
+		t.Fatal("the exec never started")
 	}
 }
