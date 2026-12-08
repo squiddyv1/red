@@ -738,9 +738,6 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 		if sbPolicy == nil {
 			return actool.Errorf("sandbox http tool blocked: missing task egress policy"), nil
 		}
-		if err := sbPolicy.CheckURL(ctx, rawURL); err != nil {
-			return actool.Errorf("sandbox http tool blocked: " + err.Error()), nil
-		}
 		// With the gate on, the tool's own proxy is a target too (below). It
 		// must be in the egress scope first, so a proxy the sandbox would refuse
 		// at the dial opens no approval request. CheckURL reads the host and
@@ -756,8 +753,16 @@ func (s *Server) runHTTPTool(ctx context.Context, key string, execRaw json.RawMe
 	// The hook saw the parameters, not the URL they render (nor a URL written in
 	// the template): the target gate reads the rendered URL here, before the
 	// tool's own timeout starts, so a wait for an approval does not consume it.
+	// The sandbox scope check of the URL comes after it because CheckURL
+	// resolves names in scope, and an unapproved name must not reach DNS. The
+	// tool's own proxy is checked above: the operator wrote it, not the agent.
 	if res := intercept.GateRenderedURL(ctx, key, rawURL); res.Code != "" {
 		return actool.Errorf(guard.TargetBlockMessage(res)), nil
+	}
+	if sbPolicy != nil {
+		if err := sbPolicy.CheckURL(ctx, rawURL); err != nil {
+			return actool.Errorf("sandbox http tool blocked: " + err.Error()), nil
+		}
 	}
 	// The tool's own proxy is a connection the panel opens too: with the gate
 	// on it is a target, as a proxy named on a Bash command line is, and the
@@ -934,11 +939,16 @@ func secretOriginRedirectCheck(origin string, check func(*http.Request, []*http.
 }
 
 // sandboxRedirectCheck refuses a redirect hop to a URL the task's egress policy
-// does not allow, before check runs: the call fails instead of following it.
+// does not allow, after check (the target gate) passes it: the call fails
+// instead of following it.
 // The policy is resolved on every hop, so an approval or a revocation that lands
 // while the call is in flight applies to the redirect it governs.
 func sandboxRedirectCheck(policy func(context.Context) *sandbox.EgressPolicy, check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
+		// The gate decides first: CheckURL resolves the hop's host.
+		if err := check(req, via); err != nil {
+			return err
+		}
 		pol := policy(req.Context())
 		if pol == nil {
 			return errors.New("sandbox http tool blocked redirect: missing task egress policy")
@@ -946,7 +956,7 @@ func sandboxRedirectCheck(policy func(context.Context) *sandbox.EgressPolicy, ch
 		if err := pol.CheckURL(req.Context(), req.URL.String()); err != nil {
 			return fmt.Errorf("sandbox http tool blocked redirect: %w", err)
 		}
-		return check(req, via)
+		return nil
 	}
 }
 
