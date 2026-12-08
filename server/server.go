@@ -25,8 +25,7 @@ type Server struct {
 	m      *Manager
 	engine *Engine
 	ctx    context.Context
-	// cancel stops ctx and every context derived from it (agent runs, chat
-	// turns, scheduler, archive worker, log sink, side-question flush).
+	// cancel stops ctx and every context derived from it.
 	cancel context.CancelFunc
 	// Shutdown coordination. workMu guards closed, which fences new background
 	// goroutines so workWG.Add can never race workWG.Wait.
@@ -185,8 +184,8 @@ type triggeredRun struct {
 }
 
 func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDir string, opts ...Option) *Server {
-	// The server's own root: Shutdown cancels it, which is what stops agent runs
-	// even when the caller passed context.Background() (tests, CLI embeddings).
+	// The server's own root: Shutdown cancels it, which stops agent runs even
+	// when the caller passed context.Background() (tests, CLI embeddings).
 	ctx, cancel := context.WithCancel(ctx)
 	key, err := loadOrCreateJWTKey(keyDir, dataDir)
 	if err != nil {
@@ -343,9 +342,9 @@ func New(ctx context.Context, m *Manager, skillDir string, dataDir string, keyDi
 	return s
 }
 
-// goRun launches fn as a server-owned background goroutine that may run agents or
-// write under the data directory. It refuses once Shutdown has started, so its
-// WaitGroup Add can never race Shutdown's Wait. Reports whether fn was launched.
+// goRun launches fn as a server-owned goroutine that may run agents or write
+// under the data directory. It refuses once Shutdown has started, so its
+// WaitGroup Add can never race Shutdown's Wait.
 func (s *Server) goRun(fn func()) bool {
 	s.workMu.Lock()
 	if s.closed {
@@ -366,13 +365,11 @@ func (s *Server) goLoop(fn func()) { s.goRun(fn) }
 
 // Shutdown stops this server's background work and waits for it to return.
 //
-// The server cancels its root context (agent runs, chat turns, scheduler,
-// archive worker, side-question flush, log sink and health writer all derive
-// from it), then drains the engine's planner/worker goroutines and every
-// server-owned run goroutine. When it returns no goroutine started by this
-// server can still create or write files under the data directory or issue a
-// database write, so the caller may close the directory and the pool. It is
-// idempotent.
+// Cancelling the root context stops agent runs and every other goroutine derived
+// from it; then the engine's planner/worker goroutines and the server-owned runs
+// drain. When it returns no goroutine started by this server can still create or
+// write files under the data directory or issue a database write, so the caller
+// may close the directory and the pool. It is idempotent.
 func (s *Server) Shutdown() {
 	if s == nil {
 		return

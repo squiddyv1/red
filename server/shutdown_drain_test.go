@@ -19,9 +19,6 @@ import (
 	"github.com/Autumn-27/norma/transcript"
 )
 
-// blockingTranscriptProvider holds its first completion open until the test
-// releases it or the run's context is cancelled. It lets the test pin an agent
-// run in flight across a shutdown, then observe what the run does afterwards.
 type blockingTranscriptProvider struct {
 	entered   chan struct{}
 	cancelled chan struct{}
@@ -80,7 +77,6 @@ func snapshotDataDir(t *testing.T, root string) map[string]string {
 	return out
 }
 
-// diffDataDir returns the paths that differ between two snapshots.
 func diffDataDir(before, after map[string]string) []string {
 	var changed []string
 	for path, sum := range after {
@@ -97,10 +93,8 @@ func diffDataDir(before, after map[string]string) []string {
 }
 
 // TestManagerCloseDrainsTranscriptWriters pins a worker run inside the LLM call,
-// closes the manager (the shutdown every server test's cleanup uses), and then
-// asserts the data directory is frozen: after Close returns no goroutine may
-// create or write the agent transcripts. A run that only stops because its LLM
-// call happens to return later is a failure — shutdown must cancel and drain it.
+// closes the manager, and asserts the data directory is frozen: a run that only
+// stops because its LLM call later returns is a failure.
 func TestManagerCloseDrainsTranscriptWriters(t *testing.T) {
 	m, err := NewManager(t.TempDir(), "")
 	if err != nil {
@@ -148,8 +142,6 @@ func TestManagerCloseDrainsTranscriptWriters(t *testing.T) {
 
 	s.engine.Run(s.ctx, task)
 
-	// Wait until the run is genuinely in flight: the provider's first call has
-	// started and the transcript file has been created.
 	select {
 	case <-provider.entered:
 	case <-time.After(15 * time.Second):
@@ -167,13 +159,11 @@ func TestManagerCloseDrainsTranscriptWriters(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Shutdown must stop and drain the pinned run before it returns.
 	m.Close()
 	frozen := snapshotDataDir(t, m.dir)
 
-	// On a correct shutdown the run already ended on cancellation; nothing is
-	// listening on release, and one check of the frozen directory is enough. If
-	// the run survived Close, release it and watch the directory change.
+	// A correct shutdown already ended the run on cancellation; otherwise release
+	// it and watch for a late write.
 	close(release)
 	select {
 	case <-provider.cancelled:

@@ -309,7 +309,6 @@ type Manager struct {
 	servers   map[*Server]struct{}
 }
 
-// attachServer registers s so Manager.Close shuts it down first. Called by New.
 func (m *Manager) attachServer(s *Server) {
 	if m == nil || s == nil {
 		return
@@ -322,9 +321,7 @@ func (m *Manager) attachServer(s *Server) {
 	m.serversMu.Unlock()
 }
 
-// shutdownServers stops every server built on this manager and waits for its
-// background work. The registry is cleared first so a server shutting down (or a
-// second Close) never re-enters.
+// The registry is cleared first so a second Close never re-enters.
 func (m *Manager) shutdownServers() {
 	m.serversMu.Lock()
 	servers := make([]*Server, 0, len(m.servers))

@@ -170,7 +170,7 @@ func (e *Engine) startDeadlineCoordinator(ctx context.Context, t *Task) {
 	}
 	rt := e.registerTaskRoutines(ctx, t.ID, 1)
 	e.deleteMu.RUnlock()
-	if rt == nil { // engine is shutting down
+	if rt == nil {
 		e.coordStarted.Delete(t.ID)
 		return
 	}

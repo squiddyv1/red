@@ -344,9 +344,8 @@ func (e *Engine) registerTaskRoutines(parent context.Context, taskID string, cou
 }
 
 // Shutdown stops every task runtime and detached run and waits for their
-// goroutines to return. It is the engine's side of Server.Shutdown: once it
-// returns, no planner or worker run started by this engine is still writing
-// transcripts, activities or workspace files.
+// goroutines to return. Once it returns, no planner or worker run started by
+// this engine is still writing transcripts, activities or workspace files.
 func (e *Engine) Shutdown() {
 	if e == nil {
 		return
@@ -376,8 +375,8 @@ func (e *Engine) Shutdown() {
 	})
 }
 
-// beginDetachedRun reserves one engine-owned run goroutine. false means the
-// engine is shutting down and the run must not start.
+// beginDetachedRun reserves one detached run; false means the engine is
+// shutting down and the run must not start.
 func (e *Engine) beginDetachedRun() bool {
 	e.runtimeMu.Lock()
 	defer e.runtimeMu.Unlock()
@@ -388,11 +387,10 @@ func (e *Engine) beginDetachedRun() bool {
 	return true
 }
 
-// endDetachedRun releases a reservation from beginDetachedRun.
 func (e *Engine) endDetachedRun() { e.detachedWG.Done() }
 
 func runTaskRoutine(rt *taskRuntime, fn func(context.Context)) {
-	if rt == nil { // Shutdown already fenced new routines
+	if rt == nil {
 		return
 	}
 	go func() {
@@ -1051,7 +1049,7 @@ func (e *Engine) Run(ctx context.Context, t *Task) {
 	}
 	rt := e.registerTaskRoutines(ctx, t.ID, 1+workers)
 	e.deleteMu.RUnlock()
-	if rt == nil { // engine is shutting down
+	if rt == nil {
 		return
 	}
 	e.touch(t.ID)

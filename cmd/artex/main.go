@@ -248,8 +248,7 @@ func run() int {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutdownCtx)
 	// Stop and drain every agent/background goroutine before the deferred manager
-	// close releases the database pool and the data directory. Shutdown also
-	// flushes the circuit-breaker state (the health writer exits on ctx cancel).
+	// close releases the database pool and the data directory.
 	srv.Shutdown()
 	return 0
 }
