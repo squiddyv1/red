@@ -90,7 +90,7 @@ ARG DALFOX_VERSION=v3.2.4
 RUN set -eux; \
     base="https://github.com"; \
     pd_fetch() { repo="$1"; ver="$2"; name="$3"; nov="${ver#v}"; \
-      curl -fsSL "$base/$repo/releases/download/$ver/${name}_${nov}_linux_${TARGETARCH}.zip" -o /tmp/t.zip \
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$base/$repo/releases/download/$ver/${name}_${nov}_linux_${TARGETARCH}.zip" -o /tmp/t.zip \
       && unzip -o -q /tmp/t.zip -d /tmp/td \
       && find /tmp/td -type f -name "$name" -exec install -m 0755 {} /usr/local/bin/ \; \
       && rm -rf /tmp/t.zip /tmp/td; }; \
@@ -100,7 +100,7 @@ RUN set -eux; \
     pd_fetch projectdiscovery/subfinder "$SUBFINDER_VERSION" subfinder; \
     pd_fetch projectdiscovery/katana "$KATANA_VERSION" katana; \
     tar_fetch() { url="$1"; name="$2"; \
-      curl -fsSL "$url" -o /tmp/t.tgz \
+      curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 "$url" -o /tmp/t.tgz \
       && mkdir -p /tmp/td && tar -xzf /tmp/t.tgz -C /tmp/td \
       && find /tmp/td -type f -name "$name" -exec install -m 0755 {} /usr/local/bin/ \; \
       && rm -rf /tmp/t.tgz /tmp/td; }; \
