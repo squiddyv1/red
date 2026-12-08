@@ -59,6 +59,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("runner request canceled: %w", ctx.Err())
+		}
 		return fmt.Errorf("%w: %v", ErrRunnerUnavailable, err)
 	}
 	defer resp.Body.Close()
@@ -67,6 +70,9 @@ func (c *Client) doJSON(ctx context.Context, method, path string, reqBody, out a
 	// stderr plus JSON overhead.
 	respRaw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("runner response canceled: %w", ctx.Err())
+		}
 		return fmt.Errorf("%w: read response: %v", ErrRunnerUnavailable, err)
 	}
 	if resp.StatusCode >= 400 {
