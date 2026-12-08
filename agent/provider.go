@@ -242,9 +242,7 @@ type providerDefaults struct {
 	endpointSuffix string
 }
 
-// defaultOpenAIResponsesModel is the model used by the openai-responses format
-// when none is set. OpenAI shuts gpt-5 down on 2026-12-11 and lists
-// gpt-6.2-sol as its replacement (platform deprecations page).
+// OpenAI retires gpt-5 on 2026-12-11; gpt-6.2-sol is its listed replacement.
 const defaultOpenAIResponsesModel = "gpt-6.2-sol"
 
 // defaultsFor returns the built-in defaults for a (case-normalized) provider
@@ -589,9 +587,9 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 	if proxy == "" {
 		transport.Proxy = nil // empty = direct; no fallback to the HTTP_PROXY/HTTPS_PROXY env vars
 	} else {
-		// Validation errors reach API responses and logs: never quote the
-		// proxy address, its scheme, or url.Parse's raw error (which quotes
-		// its input), since the URL may carry credentials.
+		// These errors reach API responses and logs: never quote the proxy
+		// address, scheme, or url.Parse's error (it quotes its input) — the URL
+		// may carry credentials.
 		proxyURL, err := url.Parse(proxy)
 		if err != nil {
 			return nil, errors.New("llm: proxy address is not a valid URL")

@@ -180,9 +180,8 @@ func (r *Registry) Trip(id int64, errMsg string, hard bool) (tripped bool) {
 //   - a failover-eligible stream failure trips only before the first event: after
 //     that the caller already has output and the state is left alone;
 //   - a failover-eligible atomic failure trips;
-//   - a content/safety refusal (a failover reason) is neutral — it neither
-//     clears nor trips, so a fallback model may serve the request without
-//     benching a healthy profile.
+//   - a content/safety refusal (a failover reason) is neutral: a fallback model
+//     may serve the request, and a refusal must not bench a healthy profile.
 //
 // id 0 is a no-op (no profile to key, e.g. an environment-only configuration). It
 // returns whether this call opened the breaker, and the shortened error stored
@@ -203,12 +202,6 @@ func (r *Registry) RecordCall(ctx context.Context, id int64, stream, committed b
 		return false, ""
 	}
 	if isContentPolicyRefusal(err) {
-		// A content/safety refusal is the model's own policy, not an outage:
-		// shouldFailover routes the request to the next profile, but the refusal
-		// must not move this profile's health score. Otherwise softTrip refusals
-		// of one prompt would bench an otherwise-healthy profile. Neutral: it
-		// neither trips nor clears (no Pass), so a real failure already on record
-		// stays put.
 		return false, ""
 	}
 	if stream && committed {

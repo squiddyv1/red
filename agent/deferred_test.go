@@ -10,18 +10,12 @@ import (
 )
 
 func TestDeferredSystem_NoGlobal(t *testing.T) {
-	// No global MCP names → plain single-segment system, still session-fixed,
-	// so the whole prompt is cacheable (#809: boundary 0 meant no cache
-	// breakpoint and every planner/mainagent/chat round rebilled the prompt).
 	sys, boundary := deferredSystem("SYS", DeferredInfo{})
 	if len(sys) != 1 || sys[0] != "SYS" || boundary != 1 {
 		t.Fatalf("expected [SYS],1 — got %v,%d", sys, boundary)
 	}
 }
 
-// TestDeferredSystemNoBlockKeepsBoundaryOne: with no global deferred-tools block
-// the system prompt is still session-fixed, so the cache breakpoint must cover
-// it instead of being disabled entirely.
 func TestDeferredSystemNoBlockKeepsBoundaryOne(t *testing.T) {
 	sys, boundary := deferredSystem("SYS", DeferredInfo{FindingGuidance: "GUIDE"})
 	if len(sys) != 1 || sys[0] != "SYSGUIDE" {

@@ -399,9 +399,6 @@ func TestWindowFilterChargesMaxTokens(t *testing.T) {
 	}
 }
 
-// A provider content/safety refusal (HTTP 400 with a known refusal code) fails
-// over, because a different model may accept the same request; a malformed 400
-// or a request-shape 400 that merely contains "safety" does not.
 func TestShouldFailoverContentPolicy(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {

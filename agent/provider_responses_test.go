@@ -29,10 +29,6 @@ func TestConfigFromOpenAIResponses(t *testing.T) {
 	}
 }
 
-// TestOpenAIResponsesDefaultModel: with no model set, the openai-responses
-// format defaults to a model OpenAI still serves. gpt-5 shuts down on
-// 2026-12-11 (OpenAI deprecations page); its listed replacement is gpt-6.2-sol.
-// An explicitly chosen model is kept as is.
 func TestOpenAIResponsesDefaultModel(t *testing.T) {
 	const want = "gpt-6.2-sol"
 	if c := ConfigFrom("openai-responses", "", "", "sk-x", ""); c.Model != want {

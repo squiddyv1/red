@@ -119,9 +119,6 @@ func TestPoolFeedsRecordCallPolicy(t *testing.T) {
 	})
 }
 
-// A provider content/safety refusal fails over but must not move the profile's
-// health score: repeated refusals never bench an otherwise-healthy profile, and
-// a refusal does not clear a real failure already on record.
 func TestRecordCallContentPolicyNeutral(t *testing.T) {
 	ctx := context.Background()
 	refusal := fmt.Errorf(`openai: status 400: {"error":{"code":"cyber_policy","message":"flagged"}}`)

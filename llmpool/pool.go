@@ -240,10 +240,9 @@ func statusOf(err error) int {
 //
 // Never fails over on context cancellation — that's the user stopping a task or a
 // task-level timeout, and burning a backup key on it would both waste credit and
-// pollute the run's termination diagnosis. A 400 fails over only when it is a
-// provider content/safety refusal (isContentPolicyRefusal): a different model may
-// accept the same request. A malformed or over-long 400 fails identically
-// everywhere and is not retried.
+// pollute the run's termination diagnosis. A 400 fails over only for a provider
+// content/safety refusal, since a different model may accept the same request; a
+// malformed or over-long 400 fails identically everywhere.
 func shouldFailover(ctx context.Context, err error) bool {
 	if err == nil {
 		return false
@@ -255,10 +254,6 @@ func shouldFailover(ctx context.Context, err error) bool {
 	case code == 0:
 		return true // no status → transport-level failure (reset / DNS / timeout)
 	case code == 400:
-		// A provider content/safety refusal (e.g. OpenAI cyber_policy) is NOT
-		// "identical everywhere": a non-refusing fallback model may well accept
-		// the same request, so fail over to it. A malformed/over-long 400 still
-		// fails identically everywhere and does not.
 		return isContentPolicyRefusal(err)
 	case code == 401, code == 402, code == 403, code == 404, code == 408, code == 429:
 		return true
@@ -269,14 +264,9 @@ func shouldFailover(ctx context.Context, err error) bool {
 }
 
 // isContentPolicyRefusal reports whether a 400 is a provider content/safety
-// refusal (which a different model may not share) rather than a malformed
-// request. Such a refusal is worth failing over to a non-refusing fallback.
-//
-// It matches the specific error codes providers return when they decline a
-// prompt on content/safety grounds, not loose words. In particular it does NOT
-// match request-shape 400s that merely contain the word "safety" — OpenAI's
-// safety_identifier parameter or Gemini's safety_settings — which fail
-// identically everywhere and must not trigger failover.
+// refusal rather than a malformed request. It matches specific refusal codes,
+// not loose words: "safety" also appears in request-shape 400s (OpenAI
+// safety_identifier, Gemini safety_settings) that fail identically everywhere.
 func isContentPolicyRefusal(err error) bool {
 	if err == nil {
 		return false

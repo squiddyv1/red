@@ -132,9 +132,7 @@ func TestProviderDoesNotRetryExplicitQuota429(t *testing.T) {
 	}
 }
 
-// Proxy validation errors reach API responses and logs: they must never quote
-// the proxy address, its scheme, or url.Parse's raw error (which quotes the
-// input), since the proxy URL may carry credentials.
+// These errors reach API responses and logs, so they must not leak the proxy URL.
 func TestProviderProxyErrorsNeverQuoteTheURL(t *testing.T) {
 	const secret = "pw-secret"
 	for _, raw := range []string{

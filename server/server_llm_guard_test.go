@@ -208,8 +208,6 @@ func TestParsePrivateModelEndpoints(t *testing.T) {
 	}
 }
 
-// fakeModelServer answers every request with one non-streaming chat completion
-// and counts the requests it received.
 func fakeModelServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
 	t.Helper()
 	var hits atomic.Int64
@@ -222,7 +220,6 @@ func fakeModelServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
 	return fake, &hits
 }
 
-// lookupPublic resolves every name to one public address (modelLookupIP seam).
 func lookupPublic(context.Context, string) ([]netip.Addr, error) {
 	return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
 }
@@ -259,10 +256,6 @@ func saveProfileRequest(s *Server, profile map[string]any) *httptest.ResponseRec
 	return rec
 }
 
-// A profile whose base_url the connection test refuses (here a loopback
-// address not listed in ARTEX_LLM_PRIVATE_ENDPOINTS) is refused when saved, and
-// one stored by an earlier release is never contacted at run time: neither the
-// per-profile provider nor the global one sends it a request or the stored key.
 func TestLLMRuntimeRefusesGuardedBaseURL(t *testing.T) {
 	t.Setenv(LLMPrivateEndpointsEnv, "")
 	m, s := runtimeGuardServer(t)
@@ -305,8 +298,6 @@ func TestLLMRuntimeRefusesGuardedBaseURL(t *testing.T) {
 	}
 }
 
-// A SOCKS5 proxy hides the destination from the guard: it is refused at save,
-// as by the connection test, and every request through it is refused.
 func TestModelRouteRefusesSOCKSProxy(t *testing.T) {
 	m, s := runtimeGuardServer(t)
 	name := fmt.Sprintf("t-socks-guard-%d", time.Now().UnixNano())
@@ -316,9 +307,8 @@ func TestModelRouteRefusesSOCKSProxy(t *testing.T) {
 	}
 }
 
-// The run-time client checks the address each connection dials, not only the
-// URL: a name that passed the URL check and then resolves to loopback (DNS
-// rebinding) is still refused, while an allow-listed host:port is dialled.
+// A host that passes the URL check but resolves to loopback (DNS rebinding) is
+// refused at dial.
 func TestGuardModelConfigChecksEveryDial(t *testing.T) {
 	t.Setenv(LLMPrivateEndpointsEnv, "")
 	s := &Server{}
@@ -349,8 +339,6 @@ func TestGuardModelConfigChecksEveryDial(t *testing.T) {
 	resp.Body.Close()
 }
 
-// A request through a SOCKS5 proxy is refused even when the profile reached the
-// store before the save check existed.
 func TestGuardModelConfigRefusesSOCKSProxy(t *testing.T) {
 	s := &Server{modelLookupIP: lookupPublic}
 	cfg := agent.ConfigFrom("openai", "probe-model", "", "synthetic-key", "socks5://proxy.example:1080")
@@ -360,8 +348,6 @@ func TestGuardModelConfigRefusesSOCKSProxy(t *testing.T) {
 	}
 }
 
-// A redirect that leaves the configured origin is returned, not followed, as
-// the model client does without the guard.
 func TestGuardModelConfigKeepsRedirectsOnOrigin(t *testing.T) {
 	s := &Server{modelLookupIP: lookupPublic}
 	cfg := s.guardModelConfig(agent.ConfigFrom("openai", "probe-model", "https://model.example/v1", "synthetic-key", ""))

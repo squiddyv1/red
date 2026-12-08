@@ -80,7 +80,6 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "api_key required")
 		return
 	}
-	// Same endpoint and proxy guard as a saved profile (checkModelRoute).
 	if err := s.checkModelRoute(r.Context(), cfg); err != nil {
 		writeErr(w, 400, err.Error())
 		return

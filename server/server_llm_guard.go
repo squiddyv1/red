@@ -296,16 +296,15 @@ func (s *Server) modelTransport(guard *modelURLGuard, proxyURL *url.URL) *http.T
 	return transport
 }
 
-// isDefaultOllama reports whether cfg is an Ollama config on the built-in
-// default URL, which an empty base URL becomes. That URL is code-owned.
+// isDefaultOllama reports whether cfg targets the code-owned default Ollama URL
+// (an empty base URL becomes it).
 func isDefaultOllama(cfg agent.Config) bool {
 	base := strings.TrimSpace(cfg.BaseURL)
 	return cfg.Format == agent.FormatOllama && (base == "" || base == agent.DefaultOllamaBaseURL)
 }
 
-// checkModelRoute applies the connection test's checks to the endpoint and
-// proxy of a model config that is about to be saved: both must pass the model
-// URL guard, except the built-in Ollama default.
+// checkModelRoute runs the connection test's guard over a config about to be
+// saved: its proxy and endpoint, except the built-in Ollama default.
 func (s *Server) checkModelRoute(ctx context.Context, cfg agent.Config) error {
 	guard := newModelURLGuard(s)
 	if p := strings.TrimSpace(cfg.Proxy); p != "" {
@@ -320,13 +319,10 @@ func (s *Server) checkModelRoute(ctx context.Context, cfg agent.Config) error {
 	return err
 }
 
-// guardModelConfig returns cfg with an HTTP client that goes through the model
-// URL guard like the connection test's: the proxy and each request URL are
-// validated before the request is sent, every connection is checked on the
-// address it dials (a name that later resolves to a refused address is still
-// refused), and a redirect is validated and must stay on the configured origin.
-// Every completion provider the server builds uses it, so a stored profile the
-// guard refuses gets no request, and no key, at run time.
+// guardModelConfig gives cfg an HTTP client that validates the proxy and each
+// request URL, checks every dialled address, and keeps redirects on the
+// configured origin — so a stored profile the guard refuses gets no request and
+// no key at run time.
 func (s *Server) guardModelConfig(cfg agent.Config) agent.Config {
 	guard := newModelURLGuard(s)
 	checkURL := true
@@ -344,8 +340,8 @@ func (s *Server) guardModelConfig(cfg agent.Config) agent.Config {
 	return cfg
 }
 
-// guardedModelTransport validates the proxy and the request URL with the guard
-// before each request (a refused proxy, SOCKS5 included, refuses every request).
+// guardedModelTransport validates the proxy and request URL before every
+// request; a refused proxy, SOCKS5 included, refuses all of them.
 type guardedModelTransport struct {
 	guard    *modelURLGuard
 	base     *http.Transport
