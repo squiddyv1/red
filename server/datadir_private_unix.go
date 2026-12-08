@@ -15,29 +15,16 @@ import (
 )
 
 // LockDownPrivateDataDirs keeps <dataDir>/transcripts and <dataDir>/noa
-// owner-only. Each directory in them, the top one included, keeps at most its
-// owner bits (0700), and each regular file at most owner read and write (0600);
-// a mode already narrower is left as it is. A missing top directory is created
-// 0700.
+// owner-only: directories at most 0700, regular files at most 0600, narrower
+// modes left as they are, missing directories created 0700.
 //
-// As in LockDownKeyDir, nothing is changed by path: the tree is walked under an
-// os.Root at dataDir, every directory must be a real directory, not a symlink,
-// the one opened being the one checked (traffic.OpenRealDir), and its mode is
-// changed through that descriptor before its entries are read. A file is
-// checked with Lstat (a regular file with a single link), opened under the
-// root without following a symlink, checked again on the descriptor, and its
-// mode is changed through that descriptor. A symlink, a hard-linked file or any
-// other entry is refused and left as it is, so the server (root) never changes
-// the mode of a file outside the tree; the walk goes on and the refusals are
-// returned together.
-//
-// Each directory must be owned by the server's uid, and it is narrowed before
-// its entries are read: from then on only the server can add, rename, link or
-// unlink an entry in it, which is what a swap between a check and the chmod,
-// or a hard link whose other name is unlinked meanwhile, would need. That is
-// why a file is changed in place, not replaced by a copy as LockDownKeyDir's
-// keys are: the copy would rewrite every transcript at each start. A directory
-// owned by another uid is refused and its tree left as it is.
+// Nothing is changed by path. The tree is walked under an os.Root at dataDir,
+// each directory must be a real directory owned by the server's uid, and a
+// symlink or hard-linked file is refused and left as it is, so the server (as
+// root) never changes the mode of a file outside the tree. A directory is
+// narrowed before its entries are read, so only the server can swap or link an
+// entry during the walk; files are therefore narrowed in place rather than
+// copied as LockDownKeyDir's keys are.
 func LockDownPrivateDataDirs(dataDir string) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil
@@ -68,8 +55,6 @@ func LockDownPrivateDataDirs(dataDir string) error {
 	return errors.Join(errs...)
 }
 
-// lockDownPrivateTree narrows the directory dir (shown in errors) and everything
-// in it, as LockDownPrivateDataDirs describes.
 func lockDownPrivateTree(dir *os.Root, shown string) error {
 	d, err := dir.Open(".")
 	if err != nil {
@@ -117,14 +102,11 @@ func lockDownPrivateTree(dir *os.Root, shown string) error {
 	return errors.Join(errs...)
 }
 
-// lockDownPrivateFile narrows dir/name to at most 0600 through a descriptor,
-// provided it is the regular, single-link file want describes.
 func lockDownPrivateFile(dir *os.Root, name, shown string, want os.FileInfo) error {
 	if err := privateSingleLinkFile(shown, want); err != nil {
 		return err
 	}
-	// O_NONBLOCK: should a FIFO replace the file after the Lstat, the open does not
-	// wait for a writer; the checks below refuse it.
+	// O_NONBLOCK: a FIFO swapped in after the Lstat must not block the open.
 	f, err := dir.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", shown, err)
@@ -158,7 +140,6 @@ func privateSingleLinkFile(shown string, fi os.FileInfo) error {
 	return nil
 }
 
-// narrowMode clears the permission bits of f outside allowed, never adding one.
 func narrowMode(f *os.File, allowed os.FileMode) error {
 	fi, err := f.Stat()
 	if err != nil {

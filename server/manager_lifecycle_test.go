@@ -116,9 +116,8 @@ func TestTaskLifecycleSnapshotConcurrentConsistency(t *testing.T) {
 
 const normaRipgrepChildEnv = "ARTEX_TEST_NORMA_RIPGREP_CHILD"
 
-// newManagerAnyDB starts a manager on dir and closes it. The private data
-// directories and the ripgrep setting are settled before the database is
-// opened, so the outcome does not depend on PostgreSQL.
+// newManagerAnyDB starts a manager on dir and closes it; the settings under test
+// are settled before PostgreSQL is opened, so its absence does not matter.
 func newManagerAnyDB(dir string) {
 	if m, err := NewManager(dir, ""); err == nil {
 		m.Close()
@@ -127,11 +126,8 @@ func newManagerAnyDB(dir string) {
 
 func normaStrPtr(s string) *string { return &s }
 
-// Norma's Grep never installs ripgrep once a manager exists, whatever
-// NORMA_RIPGREP_NO_INSTALL held before: unset, empty or blank. Norma resolves
-// ripgrep once per process, so each case runs in a fresh test process whose
-// PATH holds only a fake npm that records its arguments: no rg, no real npm,
-// and the test runs without a network.
+// Norma resolves ripgrep once per process, so each case runs in a fresh test
+// process whose PATH holds only a fake npm that records its arguments.
 func TestNewManagerStopsNormaRipgrepInstall(t *testing.T) {
 	if os.Getenv(normaRipgrepChildEnv) == "1" {
 		normaRipgrepChild(t)
@@ -177,8 +173,6 @@ func TestNewManagerStopsNormaRipgrepInstall(t *testing.T) {
 	}
 }
 
-// normaRipgrepChild builds a manager, then resolves ripgrep the way Norma's Grep
-// does on its first call.
 func normaRipgrepChild(t *testing.T) {
 	newManagerAnyDB(t.TempDir())
 	fmt.Printf("RG env=%q path=%q\n", os.Getenv("NORMA_RIPGREP_NO_INSTALL"), tool.RipgrepPath())

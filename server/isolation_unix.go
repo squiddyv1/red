@@ -90,11 +90,9 @@ func IsolationSelfTest(p ExecPrivilege, t IsolationTargets) error {
 // 0700) plus any existing jwt.key / secret.key files inside it to 0600.
 //
 // The server runs as root, so nothing is changed by path: keyDir is opened under
-// a root at its parent and must be a directory, not a symlink, the one opened
-// being the one checked; its mode is changed through that descriptor, and each
-// key goes through traffic.RestrictFile (a regular file with a single link,
-// never followed, never chmodded in place). A keyDir that is a symlink or not a
-// directory fails the start rather than lead the chmod to a directory elsewhere.
+// a root at its parent, must be a real directory (not a symlink), and its mode
+// is changed through that descriptor; each key goes through traffic.RestrictFile.
+// A keyDir that is not a real directory fails the start.
 func LockDownKeyDir(keyDir string) error {
 	if strings.TrimSpace(keyDir) == "" {
 		return nil
@@ -134,13 +132,12 @@ func LockDownKeyDir(keyDir string) error {
 }
 
 // LockDownCAKey tightens the MITM CA private key under dataDir to 0600 before the
-// isolation self-test runs. traffic.Open also does this, but it runs only after
-// the self-test, so a key an older version left world-readable (0644) would fail
-// the start on upgrade. The key is checked through a descriptor opened under an
-// os.Root at dataDir and never chmodded in place (traffic.RestrictCAKey): a
-// symlinked traffic/ or traffic/_ca/, or a symlinked, hard-linked or non-regular
-// key is refused, so the server (root) never changes the mode of a file outside
-// the data directory. A missing key is fine: there is nothing to tighten yet.
+// isolation self-test runs: traffic.Open would tighten it only afterwards, so a
+// key an older version left world-readable (0644) would fail the start on
+// upgrade. Every step stays under an os.Root at dataDir and the key is never
+// chmodded in place (traffic.RestrictCAKey), so a symlinked traffic/ or _ca/ or
+// a symlinked, hard-linked or non-regular key is refused rather than lead the
+// chmod outside the data directory. A missing key is fine.
 func LockDownCAKey(dataDir string) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil

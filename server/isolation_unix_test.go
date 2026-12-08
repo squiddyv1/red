@@ -276,8 +276,6 @@ func TestSkillTreeFailures(t *testing.T) {
 	}
 }
 
-// A key directory that is a symlink must fail the start rather than lead the
-// chmod to a directory elsewhere.
 func TestLockDownKeyDirRefusesSymlinkedKeyDir(t *testing.T) {
 	base := t.TempDir()
 	real := filepath.Join(base, "real")
@@ -300,8 +298,6 @@ func TestLockDownKeyDirRefusesSymlinkedKeyDir(t *testing.T) {
 	}
 }
 
-// A hard-linked key shares its mode with a file outside the key directory;
-// LockDownKeyDir must refuse it instead of chmodding it in place.
 func TestLockDownKeyDirNeverChmodsHardLink(t *testing.T) {
 	keys := filepath.Join(t.TempDir(), "keys")
 	if err := os.Mkdir(keys, 0o700); err != nil {

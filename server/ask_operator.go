@@ -116,10 +116,9 @@ func (s *Server) toolAskOperator() actool.CoreTool {
 		})
 }
 
-// askOperatorImageRel maps image_path onto a path relative to the task root.
-// Relative paths resolve from taskDir (the agent CWD). An absolute path must be
-// inside taskDir. ".." segments, paths outside the task directory and non-images
-// are refused.
+// askOperatorImageRel maps image_path onto a path relative to the task root;
+// absolute paths must be inside taskDir, and ".." segments and non-images are
+// refused.
 func askOperatorImageRel(taskDir, src string) (string, error) {
 	src = strings.TrimSpace(src)
 	ext := strings.ToLower(filepath.Ext(src))
@@ -148,8 +147,8 @@ func askOperatorImageRel(taskDir, src string) (string, error) {
 }
 
 // askOperatorRejectSymlinks refuses a symlink in any component of rel below the
-// task root. os.Root follows links that stay inside the root, so a link from
-// one task directory to another (or to a run directory) would otherwise be read.
+// task root: os.Root follows a link that stays inside the root, so one task
+// directory could otherwise read another's files.
 func askOperatorRejectSymlinks(root *os.Root, rel string) error {
 	parts := strings.Split(rel, string(filepath.Separator))
 	prefix := parts[0]
@@ -172,8 +171,8 @@ func askOperatorRejectSymlinks(root *os.Root, rel string) error {
 }
 
 // openAskOperatorImage opens rel under the task root and requires the opened file
-// to be the regular file lst describes. The root refuses a path outside the task
-// and a symlink that leaves it; Lstat does not follow the last component.
+// to be the one lst describes: a file swapped in between the Lstat and the open
+// is refused.
 func openAskOperatorImage(root *os.Root, rel string, lst os.FileInfo) (*os.File, error) {
 	if !lst.Mode().IsRegular() {
 		return nil, fmt.Errorf("image_path must be a regular file")
@@ -191,8 +190,8 @@ func openAskOperatorImage(root *os.Root, rel string, lst os.FileInfo) (*os.File,
 }
 
 // askOperatorUploadsRoot returns tasks/<id>/uploads as a root anchored at the
-// task directory. A symlink or anything else that is not a directory is refused:
-// the copy would be written through it.
+// task directory. A symlink there is refused: the copy would be written through
+// it.
 func askOperatorUploadsRoot(taskRoot *os.Root) (*os.Root, error) {
 	if err := taskRoot.Mkdir("uploads", 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err

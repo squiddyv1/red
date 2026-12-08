@@ -298,9 +298,9 @@ func (s *Server) restoreTaskArchive(job *pgdb.TaskArchive) (runErr error) {
 	})
 }
 
-// Kill stops commands but keeps the worker's bind/subPath mount and proxy alive.
-// Directory staging needs Delete to finish first; an uncertain cleanup must
-// leave the task files and archive package untouched so the job can be retried.
+// Kill stops commands but keeps the worker's bind/subPath mount and proxy alive,
+// and directory staging needs Delete to finish first. An uncertain cleanup must
+// leave the task files and package untouched so the job can be retried.
 func (s *Server) releaseTaskArchiveSandbox(taskID string) error {
 	if s.sandboxMode != sandbox.ModeRequired {
 		return nil

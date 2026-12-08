@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// mkModeDir creates dir with exactly mode (the umask does not apply).
+// mkModeDir creates dir with exactly mode, so the umask does not apply.
 func mkModeDir(t *testing.T, dir string, mode os.FileMode) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -20,7 +20,6 @@ func mkModeDir(t *testing.T, dir string, mode os.FileMode) {
 	}
 }
 
-// writeMode writes a file and forces its exact mode.
 func writeMode(t *testing.T, path string, mode os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(path, []byte("x"), mode); err != nil {
@@ -42,8 +41,6 @@ func wantMode(t *testing.T, path string, want os.FileMode) {
 	}
 }
 
-// Every directory under transcripts and noa keeps at most 0700 and every file
-// at most 0600; a narrower mode is never widened; a missing noa is created 0700.
 func TestLockDownPrivateDataDirsNarrowsTree(t *testing.T) {
 	dir := t.TempDir()
 	tr := filepath.Join(dir, "transcripts")
@@ -72,10 +69,6 @@ func TestLockDownPrivateDataDirsNarrowsTree(t *testing.T) {
 	}
 }
 
-// A symlink or a hard link never leads the chmod outside the tree: transcripts
-// or noa replaced by a symlink is refused, and so is a symlinked file, a
-// symlinked subdirectory or a hard-linked file inside; the outside modes stay
-// as they were, and the rest of the tree is still narrowed.
 func TestLockDownPrivateDataDirsRefusesLinks(t *testing.T) {
 	dir := t.TempDir()
 	outside := t.TempDir()
@@ -87,12 +80,9 @@ func TestLockDownPrivateDataDirsRefusesLinks(t *testing.T) {
 	outLinked := filepath.Join(outside, "linked.jsonl")
 	writeMode(t, outLinked, 0o644)
 
-	// transcripts itself is a symlink to an outside directory.
 	if err := os.Symlink(outDir, filepath.Join(dir, "transcripts")); err != nil {
 		t.Fatal(err)
 	}
-	// noa is real; inside it a symlinked file, a symlinked subdirectory, a
-	// hard-linked file and an ordinary file.
 	noa := filepath.Join(dir, "noa")
 	mkModeDir(t, noa, 0o755)
 	if err := os.Symlink(outFile, filepath.Join(noa, "link.jsonl")); err != nil {

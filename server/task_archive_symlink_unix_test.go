@@ -18,14 +18,12 @@ import (
 
 const archiveOutsideSecret = "root-only secret outside the payload"
 
-// sameSizeAsSecret returns a filler as long as archiveOutsideSecret, so a tar header
-// taken from the listed file still matches the bytes read through a swapped path.
+// sameSizeAsSecret returns a filler as long as archiveOutsideSecret, so the tar
+// header taken from the listed file still matches bytes read through a swap.
 func sameSizeAsSecret(fill string) string {
 	return strings.Repeat(fill, len(archiveOutsideSecret))
 }
 
-// archiveSymlinkFixture builds a payload with main/zzz/{a_big,jwt.key} and, next to
-// the payload, an outside directory holding jwt.key with archiveOutsideSecret.
 func archiveSymlinkFixture(t *testing.T) (payload, outside string) {
 	t.Helper()
 	base := t.TempDir()
@@ -46,7 +44,6 @@ func archiveSymlinkFixture(t *testing.T) (payload, outside string) {
 	return payload, outside
 }
 
-// swapBeforeOpen runs swap once, right before the packer opens the file named at.
 func swapBeforeOpen(t *testing.T, at string, swap func() error) {
 	t.Helper()
 	taskArchiveBeforeOpenHook = func(name string) {
@@ -61,7 +58,6 @@ func swapBeforeOpen(t *testing.T, at string, swap func() error) {
 	t.Cleanup(func() { taskArchiveBeforeOpenHook = nil })
 }
 
-// readArchiveEntries returns the regular file contents of a task archive by name.
 func readArchiveEntries(t *testing.T, path string) map[string]string {
 	t.Helper()
 	file, err := os.Open(path)
@@ -92,8 +88,6 @@ func readArchiveEntries(t *testing.T, path string) map[string]string {
 	}
 }
 
-// packSwapped writes the archive and fails the test if the outside secret, or the
-// content of a file other than the one the walk listed, reached it.
 func packSwapped(t *testing.T, payload string, unexpected string) {
 	t.Helper()
 	archivePath := filepath.Join(filepath.Dir(payload), "archive.tar.zst")
@@ -111,8 +105,6 @@ func packSwapped(t *testing.T, payload string, unexpected string) {
 	t.Fatal("the archive was written although a path changed under the packer")
 }
 
-// A directory swapped for a symlink to an outside directory after it was listed and
-// an earlier child packed: its later children must not be read through the link.
 func TestTaskArchivePackageDirSwappedForOutsideSymlink(t *testing.T) {
 	payload, outside := archiveSymlinkFixture(t)
 	dir := filepath.Join(payload, "main", "zzz")
@@ -125,7 +117,6 @@ func TestTaskArchivePackageDirSwappedForOutsideSymlink(t *testing.T) {
 	packSwapped(t, payload, archiveOutsideSecret)
 }
 
-// A regular file swapped for a symlink to an outside file after it was listed.
 func TestTaskArchivePackageFileSwappedForOutsideSymlink(t *testing.T) {
 	payload, outside := archiveSymlinkFixture(t)
 	target := filepath.Join(payload, "main", "zzz", "jwt.key")
@@ -138,7 +129,6 @@ func TestTaskArchivePackageFileSwappedForOutsideSymlink(t *testing.T) {
 	packSwapped(t, payload, archiveOutsideSecret)
 }
 
-// A directory swapped for a relative symlink climbing out with ../ segments.
 func TestTaskArchivePackageDirSwappedForDotDotSymlink(t *testing.T) {
 	payload, _ := archiveSymlinkFixture(t)
 	dir := filepath.Join(payload, "main", "zzz")
@@ -151,10 +141,9 @@ func TestTaskArchivePackageDirSwappedForDotDotSymlink(t *testing.T) {
 	packSwapped(t, payload, archiveOutsideSecret)
 }
 
-// A directory swapped for a symlink after its parent was listed but before the walk
-// descends into it (outside and ../ targets): listing its children must not leave the
-// payload either. The same-file check cannot catch this case, because the children
-// would be listed and opened through the same link.
+// A directory swapped for a symlink before the walk descends into it: the
+// same-file check cannot catch this, because the children are listed and opened
+// through the same link.
 func TestTaskArchivePackageDirSwappedBeforeDescent(t *testing.T) {
 	for name, link := range map[string]string{"outside": "", "dotdot": "../../keys"} {
 		t.Run(name, func(t *testing.T) {
@@ -178,9 +167,6 @@ func TestTaskArchivePackageDirSwappedBeforeDescent(t *testing.T) {
 	}
 }
 
-// A directory swapped for a symlink that stays inside the payload: the file opened
-// is not the one the walk listed, so it is refused rather than packed under the
-// listed name.
 func TestTaskArchivePackageDirSwappedForInsideSymlink(t *testing.T) {
 	payload, _ := archiveSymlinkFixture(t)
 	other := filepath.Join(payload, "main", "other")
@@ -207,8 +193,6 @@ func TestTaskArchivePackageDirSwappedForInsideSymlink(t *testing.T) {
 	t.Logf("refused: %v", err)
 }
 
-// Symlinks already present to an outside file and an outside directory are skipped:
-// neither the file nor the directory's children are packed.
 func TestTaskArchivePackageSkipsOutsideSymlinks(t *testing.T) {
 	payload, outside := archiveSymlinkFixture(t)
 	if err := os.Symlink(filepath.Join(outside, "jwt.key"), filepath.Join(payload, "main", "key-link")); err != nil {
@@ -233,9 +217,8 @@ func TestTaskArchivePackageSkipsOutsideSymlinks(t *testing.T) {
 	}
 }
 
-// File and directory names that are not valid UTF-8 are packed as before: a run tree
-// may hold them (tool output, extracted target data), and refusing them would make
-// the task impossible to archive.
+// Run trees can hold non-UTF-8 names (tool output, extracted target data), and
+// refusing them would make the task impossible to archive.
 func TestTaskArchivePackageKeepsNonUTF8Names(t *testing.T) {
 	payload, _ := archiveSymlinkFixture(t)
 	dir := filepath.Join(payload, "main", "\xfe-dir")
@@ -260,8 +243,6 @@ func TestTaskArchivePackageKeepsNonUTF8Names(t *testing.T) {
 	}
 }
 
-// Restoring never creates a link or writes outside the destination: a symlink or hard
-// link entry followed by a regular entry written through it, and nested ../ names.
 func TestTaskArchiveExtractRefusesLinksAndNestedTraversal(t *testing.T) {
 	type entry struct {
 		header tar.Header

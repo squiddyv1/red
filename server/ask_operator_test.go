@@ -93,7 +93,6 @@ func TestStageAskOperatorImage(t *testing.T) {
 	}
 }
 
-// uploads/ swapped for a symlink must not redirect the copy outside the task.
 func TestStageAskOperatorImageRejectsUploadsSymlink(t *testing.T) {
 	dir := t.TempDir()
 	taskDir := filepath.Join(dir, "tasks", "7")
@@ -119,8 +118,6 @@ func TestStageAskOperatorImageRejectsUploadsSymlink(t *testing.T) {
 	}
 }
 
-// The task-rooted open must refuse a file swapped after it was listed, and a
-// symlink that leaves the task root.
 func TestOpenAskOperatorImageRefusesSwap(t *testing.T) {
 	taskDir := t.TempDir()
 	src := filepath.Join(taskDir, "shot.png")
@@ -173,7 +170,6 @@ func TestOpenAskOperatorImageRefusesSwap(t *testing.T) {
 	}
 }
 
-// A symlink inside the task directory must not lead to a sibling directory.
 func TestStageAskOperatorImageRejectsSiblingSymlink(t *testing.T) {
 	dir := t.TempDir()
 	taskDir := filepath.Join(dir, "tasks", "7")

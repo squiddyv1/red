@@ -17,27 +17,15 @@ import (
 // RestrictCAKey sets the MITM CA private key root/dirs.../mitmproxy-ca.pem to
 // 0600. The server runs as root, so a path-based chmod would follow a symlink in
 // any component, or change the inode a hard link shares with a file elsewhere.
-// Here every step stays under root and is checked on what was opened:
-//   - each directory of dirs must be a real directory, not a symlink, and the one
-//     opened must be the one checked;
-//   - the key must be a regular file with a single link, at the Lstat, on the
-//     descriptor opened and again by name just before the chmod, and the
-//     descriptor opened must be the file checked;
-//   - the key is never chmodded in place: a key not at 0600 yet is replaced by a
-//     copy the process creates at 0600, renamed over its name (replaceFile).
+// Every directory must be a real directory and every check is made on what was
+// opened, since os.Root resolves a symlink that stays under the root even with
+// O_NOFOLLOW.
 //
-// os.Root resolves a symlink itself as long as it stays under the root (a
-// caller's O_NOFOLLOW does not stop it), hence the Lstat and os.SameFile checks:
-// a swap between the check and the open is refused. The second Lstat refuses
-// most of the unlink-after-open race: a hard link to a file elsewhere, opened and
-// then unlinked, leaves a descriptor whose file has one link left, the outside
-// one; its name is then gone, or names another file, or that file has two links
-// again. Not all of it: an unlink in progress drops the link count before the
-// name goes, so every check can see the key with one link and the same inode
-// while the descriptor is on the outside file. Hence the copy: whatever the
-// descriptor turns out to be, no existing file's mode changes.
-// A missing directory or key returns an error that wraps fs.ErrNotExist, for the
-// caller to decide.
+// The key is never chmodded in place: one not yet at 0600 is replaced by a copy
+// this process creates (replaceFile). An unlink in progress drops the link count
+// before the name goes, so a descriptor can pass every check while pointing at a
+// hard-linked file outside; whatever the descriptor is, no existing file's mode
+// changes. A missing directory or key wraps fs.ErrNotExist.
 func RestrictCAKey(root *os.Root, dirs ...string) error {
 	r := root
 	for i, d := range dirs {
@@ -51,8 +39,7 @@ func RestrictCAKey(root *os.Root, dirs ...string) error {
 	return restrictFile(r, caKeyName, filepath.Join(filepath.Join(dirs...), caKeyName), 0o600)
 }
 
-// restrictFile sets r/file to perm, with the checks RestrictCAKey describes for
-// the key; shown names the file in errors.
+// restrictFile sets r/file to perm with the checks RestrictCAKey describes.
 func restrictFile(r *os.Root, file, shown string, perm os.FileMode) error {
 	want, err := r.Lstat(file)
 	if err != nil {
@@ -61,8 +48,8 @@ func restrictFile(r *os.Root, file, shown string, perm os.FileMode) error {
 	if err := singleLinkRegular(shown, want); err != nil {
 		return err
 	}
-	// O_NONBLOCK: should a FIFO replace the file after the Lstat, the open does not
-	// wait for a writer; the Stat below refuses it.
+	// O_NONBLOCK: a FIFO swapped in after the Lstat must not block the open; the
+	// Stat below refuses it.
 	f, err := r.OpenFile(file, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_NOCTTY, 0)
 	if err != nil {
 		return err
@@ -149,22 +136,18 @@ func singleLinkRegular(name string, fi os.FileInfo) error {
 	return nil
 }
 
-// RestrictFile sets root/name to perm with the checks RestrictCAKey describes for
-// the key: name must be a regular file with a single link, it is never followed
-// as a symlink, and it is never chmodded in place. A missing file returns an
-// error that wraps fs.ErrNotExist.
+// RestrictFile sets root/name to perm with the checks above: a regular file with
+// a single link, never followed, never chmodded in place.
 func RestrictFile(root *os.Root, name string, perm os.FileMode) error {
 	return restrictFile(root, name, name, perm)
 }
 
-// OpenRealDir opens parent/name as a root, provided name is a directory and not
-// a symlink, and the directory opened is the one checked.
+// OpenRealDir opens parent/name as a root if name is a real directory, checked on
+// the directory opened.
 func OpenRealDir(parent *os.Root, name string) (*os.Root, error) {
 	return openRealDir(parent, name, name)
 }
 
-// openRealDir opens parent/name as a root, provided name is a directory and not
-// a symlink, and the directory opened is the one checked.
 func openRealDir(parent *os.Root, name, shown string) (*os.Root, error) {
 	want, err := parent.Lstat(name)
 	if err != nil {
@@ -189,8 +172,8 @@ func openRealDir(parent *os.Root, name, shown string) (*os.Root, error) {
 	return sub, nil
 }
 
-// openDataDir opens dir as a root, provided dir is a directory and not a symlink
-// (os.OpenRoot follows one), and the directory opened is the one checked.
+// openDataDir opens dir as a root if it is a real directory: os.OpenRoot follows
+// a symlink, so the directory opened is checked against the Lstat.
 func openDataDir(dir string) (*os.Root, error) {
 	want, err := os.Lstat(dir)
 	if err != nil {
@@ -218,10 +201,10 @@ func openDataDir(dir string) (*os.Root, error) {
 // caFiles are the CA files under _ca (loadCA).
 var caFiles = []string{caKeyName, caCertName, caCerName}
 
-// checkCATree refuses, before anything is created under it, a traffic directory
-// dir that would lead the writes of Open out of dir: dir and dir/_ca must each
-// be absent or a directory that is not a symlink, and each CA file absent or a
-// regular file with a single link. It only looks: nothing is created or changed.
+// checkCATree refuses, before anything is created, a traffic directory whose
+// writes Open could be led out of dir: dir and dir/_ca must each be absent or a
+// real directory, and each CA file absent or a regular single-link file. It only
+// looks: nothing is created or changed.
 func checkCATree(dir string) error {
 	root, err := openDataDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -257,8 +240,7 @@ func checkCATree(dir string) error {
 // noFollow is added to the flags of the CA files' O_EXCL create (createFile).
 const noFollow = syscall.O_NOFOLLOW
 
-// openCADir opens dir/_ca as a root: dir and _ca must each be a directory and not
-// a symlink, the one opened being the one checked.
+// openCADir opens dir/_ca as a root, each directory checked as openDataDir does.
 func openCADir(dir string) (*os.Root, error) {
 	root, err := openDataDir(dir)
 	if err != nil {
@@ -268,10 +250,8 @@ func openCADir(dir string) (*os.Root, error) {
 	return openRealDir(root, "_ca", filepath.Join(dir, "_ca"))
 }
 
-// readCAKey reads the CA key under the _ca root ca. It must be a regular file
-// with a single link, not a symlink (go-mitmproxy's load() followed one), and the
-// file read must be the one checked. A missing key returns an error that wraps
-// fs.ErrNotExist.
+// readCAKey reads the CA key under the _ca root, requiring the single-link regular
+// file it checked: go-mitmproxy's load() followed a symlink here.
 func readCAKey(ca *os.Root) ([]byte, error) {
 	want, err := ca.Lstat(caKeyName)
 	if err != nil {
@@ -295,7 +275,6 @@ func readCAKey(ca *os.Root) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// restrictCAKey restricts the CA key under the traffic directory dir.
 func restrictCAKey(dir string) error {
 	root, err := openDataDir(dir)
 	if err != nil {

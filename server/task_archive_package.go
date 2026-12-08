@@ -27,9 +27,8 @@ const (
 	maxArchiveBytes = int64(1 << 47) // 128 TiB safety ceiling for corrupt headers.
 )
 
-// taskArchiveBeforeOpenHook is an optional test hook invoked with the payload-relative
-// name of each regular file immediately before writeTaskArchivePackage opens it,
-// allowing deterministic TOCTOU regression tests (always nil in production).
+// taskArchiveBeforeOpenHook lets tests swap a file between the walk and the open;
+// nil in production.
 var taskArchiveBeforeOpenHook func(name string)
 
 type archiveFileMove struct {
@@ -642,10 +641,9 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 		return 0, 0, "", err
 	}
 	tarWriter := tar.NewWriter(encoder)
-	// Code running as the executor uid can keep a working directory inside the moved
-	// run directory and swap a directory for a symlink after it was listed. Walk and
-	// open through a root anchored at the payload so no lookup can leave it, and check
-	// that each opened file is the one the walk saw.
+	// Executor code can swap a directory for a symlink after it was listed, so walk
+	// and open through a root anchored at the payload and check that each opened
+	// file is the one the walk saw.
 	root, err := os.OpenRoot(payloadDir)
 	if err != nil {
 		return 0, 0, "", err
@@ -742,11 +740,10 @@ func writeTaskArchivePackage(path, payloadDir string, snapshot *pgdb.TaskArchive
 	return originalSize, compressedSize, checksum, nil
 }
 
-// walkTaskArchiveRoot walks dir inside root like fs.WalkDir, in lexical order, with
-// slash-separated names. It does not go through root.FS(), which refuses names that
-// are not valid UTF-8, so a run tree holding such a file can still be archived as
-// before. Entries come from ReadDir on a handle opened in root, so their FileInfo is
-// read relative to that handle, never through a path that could leave the root.
+// walkTaskArchiveRoot walks dir inside root like fs.WalkDir, in lexical order,
+// with slash-separated names. root.FS() is not used because it refuses names that
+// are not valid UTF-8, and run trees can hold them. Listings come from a handle
+// opened in root, never a path that could leave it.
 func walkTaskArchiveRoot(root *os.Root, dir string, fn fs.WalkDirFunc) error {
 	handle, err := root.Open(filepath.FromSlash(dir))
 	if err != nil {

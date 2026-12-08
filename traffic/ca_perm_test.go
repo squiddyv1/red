@@ -51,8 +51,8 @@ func TestOpenRestrictsCAKey(t *testing.T) {
 }
 
 // writeMainCA writes a CA exactly as main's code did: go-mitmproxy's own
-// cert.NewSelfSignCA (through NewProxy) in _ca, key 0644 and certificates 0644.
-// An upgrade must keep loading it, or every client would have to trust a new CA.
+// cert.NewSelfSignCA in _ca, key 0644. An upgrade must keep loading it, or every
+// client would have to trust a new CA.
 func writeMainCA(t *testing.T, dir string) (keyPath, certPath string, key, certPEM []byte) {
 	t.Helper()
 	caDir := filepath.Join(dir, "_ca")
@@ -72,8 +72,6 @@ func writeMainCA(t *testing.T, dir string) (keyPath, certPath string, key, certP
 	return keyPath, certPath, key, certPEM
 }
 
-// A CA written by main's code keeps being used after the change: same files,
-// same certificate, key tightened to 0600.
 func TestOpenLoadsCAWrittenByMain(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix permission bits")
@@ -108,8 +106,6 @@ func TestOpenLoadsCAWrittenByMain(t *testing.T) {
 	}
 }
 
-// A symlink planted at the key name must be refused before anything is created,
-// not followed out of the data directory.
 func TestOpenRefusesSymlinkedCAFileBeforeCreating(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks")
@@ -130,7 +126,6 @@ func TestOpenRefusesSymlinkedCAFileBeforeCreating(t *testing.T) {
 	}
 }
 
-// A symlinked _ca must be refused before go-mitmproxy writes the CA through it.
 func TestOpenRefusesSymlinkedCADir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlinks")
@@ -151,8 +146,6 @@ func TestOpenRefusesSymlinkedCADir(t *testing.T) {
 	}
 }
 
-// A hard link at the key name shares its mode with a file outside the data
-// directory; chmodding it in place would change that file.
 func TestOpenRefusesHardLinkedCAKey(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("hard links")
