@@ -40,8 +40,9 @@ type Config struct {
 	BaseURL string
 	APIKey  string
 	Model   string
-	// Proxy routes all LLM requests through the given proxy URL (http/https/socks5,
-	// optionally with user:pass@ credentials). Empty means direct — it does NOT
+	// Proxy routes all LLM requests through the given proxy URL (http/https only,
+	// optionally with user:pass@ credentials; SOCKS5 is refused because the
+	// address guard cannot see its destination). Empty means direct — it does NOT
 	// fall back to the standard *_PROXY environment variables.
 	Proxy string
 	// RatePerSecond / RatePerMinute cap the shared request rate across ALL agents
@@ -242,6 +243,9 @@ type providerDefaults struct {
 	endpointSuffix string
 }
 
+// OpenAI retires gpt-5 on 2026-12-11; gpt-6.2-sol is its listed replacement.
+const defaultOpenAIResponsesModel = "gpt-6.2-sol"
+
 // defaultsFor returns the built-in defaults for a (case-normalized) provider
 // name. Unknown names fall back to Anthropic, the historical behavior of both
 // entry points.
@@ -250,7 +254,7 @@ func defaultsFor(prov string) providerDefaults {
 	case "openai":
 		return providerDefaults{format: llm.FormatOpenAI, model: "gpt-4o", endpointSuffix: "/chat/completions"}
 	case "openai-responses":
-		return providerDefaults{format: llm.FormatOpenAIResponses, model: "gpt-5", endpointSuffix: "/responses"}
+		return providerDefaults{format: llm.FormatOpenAIResponses, model: defaultOpenAIResponsesModel, endpointSuffix: "/responses"}
 	case "ollama":
 		return providerDefaults{format: FormatOllama, model: "llama3.2"}
 	}
@@ -262,7 +266,7 @@ func defaultsFor(prov string) providerDefaults {
 //	ARTEX_LLM_PROVIDER = anthropic|openai|openai-responses|ollama (default: inferred from keys)
 //	ARTEX_LLM_MODEL    = model id        (default: per provider)
 //	ARTEX_LLM_BASE_URL = endpoint        (optional; ollama defaults to localhost:11434/v1)
-//	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https/socks5)
+//	ARTEX_LLM_PROXY    = proxy URL        (optional; http/https only)
 //	ANTHROPIC_API_KEY / OPENAI_API_KEY         = credentials (unused for ollama)
 func FromEnv() (Config, bool) {
 	// Case- and space-insensitive: "Ollama" used to miss every case below and
@@ -476,7 +480,7 @@ func IsQuotaExhaustedMessage(message string) bool {
 		return false
 	}
 	markers := []string{
-		"insufficient_quota", "quota_exceeded", "quota exceeded", "quota exhausted",
+		"insufficient_quota", "quota_exceeded", "quota exceeded", "quota exhausted", "quota has been exhausted",
 		"exceeded your current quota", "billing_hard_limit_reached",
 		"billing hard limit", "billing_not_active", "credit balance", "insufficient credit",
 		"insufficient balance", "balance is too low", "payment required", "status 402",
@@ -584,16 +588,22 @@ func quotaAwareHTTPClient(proxy, sessionHeaderKey, userAgent string) (*http.Clie
 	if proxy == "" {
 		transport.Proxy = nil // empty = direct; no fallback to the HTTP_PROXY/HTTPS_PROXY env vars
 	} else {
+		// These errors reach API responses and logs: never quote the proxy
+		// address, scheme, or url.Parse's error (it quotes its input) — the URL
+		// may carry credentials.
 		proxyURL, err := url.Parse(proxy)
 		if err != nil {
-			return nil, fmt.Errorf("llm: invalid proxy %q: %w", proxy, err)
+			return nil, errors.New("llm: proxy address is not a valid URL")
 		}
 		switch proxyURL.Scheme {
-		case "http", "https", "socks5":
+		case "http", "https":
 		case "":
-			return nil, fmt.Errorf("llm: proxy %q missing scheme (use http://, https:// or socks5://)", proxy)
+			return nil, errors.New("llm: proxy address is missing a scheme (use http:// or https://; SOCKS5 is refused because its destination cannot be checked)")
 		default:
-			return nil, fmt.Errorf("llm: unsupported proxy scheme %q (use http, https or socks5)", proxyURL.Scheme)
+			return nil, errors.New("llm: unsupported proxy scheme (use http or https; SOCKS5 is refused because its destination cannot be checked)")
+		}
+		if proxyURL.Host == "" {
+			return nil, errors.New("llm: proxy address is missing a host")
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
 	}

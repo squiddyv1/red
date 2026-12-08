@@ -25,6 +25,7 @@ func TestIsQuotaExhaustedMessage(t *testing.T) {
 		`billing_not_active`,
 		`credit balance is too low`,
 		`insufficient funds, please top up`,
+		`Your daily usage quota has been exhausted.`,
 	}
 	for _, message := range positive {
 		if !IsQuotaExhaustedMessage(message) {
@@ -34,6 +35,7 @@ func TestIsQuotaExhaustedMessage(t *testing.T) {
 
 	negative := []string{
 		`status 429: rate limit exceeded`,
+		`model_cooldown: all credentials for this model are cooling down`,
 		`RESOURCE_EXHAUSTED: rate limit exceeded`,
 		`too many requests per minute`,
 		`quota exceeded for quota metric GenerateRequestsPerMinutePerProjectPerBaseModel`,
@@ -127,5 +129,37 @@ func TestProviderDoesNotRetryExplicitQuota429(t *testing.T) {
 	}
 	if got := requests.Load(); got != 1 {
 		t.Fatalf("explicit quota request retried %d times, want exactly one request", got)
+	}
+}
+
+// These errors reach API responses and logs, so they must not leak the proxy URL.
+func TestProviderProxyErrorsNeverQuoteTheURL(t *testing.T) {
+	const secret = "pw-secret"
+	for _, raw := range []string{
+		"http://user:" + secret + "@",                // missing host
+		"user:" + secret + "@proxy.example:3128",     // missing scheme, url.Parse reads scheme "user"
+		secret + ":pass@proxy.example:3128",          // missing scheme
+		"http://user:" + secret + "@bad host:3128",   // url.Parse error quotes the raw URL
+		"ftp://user:" + secret + "@proxy.example:21", // unsupported scheme
+		"//user:" + secret + "@proxy.example:3128",   // missing scheme
+	} {
+		_, err := quotaAwareHTTPClient(raw, "", "")
+		if err == nil {
+			t.Errorf("quotaAwareHTTPClient(%q) expected error, got nil", raw)
+			continue
+		}
+		if msg := err.Error(); strings.Contains(msg, secret) || strings.Contains(msg, "proxy.example") {
+			t.Errorf("quotaAwareHTTPClient(%q) error leaks the proxy address: %v", raw, err)
+		}
+
+		cfg := Config{Format: llm.FormatOpenAI, APIKey: "sk-test", Model: "gpt-4o", Proxy: raw}
+		_, err = cfg.NewProvider()
+		if err == nil {
+			t.Errorf("NewProvider(%q) expected error, got nil", raw)
+			continue
+		}
+		if msg := err.Error(); strings.Contains(msg, secret) || strings.Contains(msg, "proxy.example") {
+			t.Errorf("NewProvider(%q) error leaks the proxy address: %v", raw, err)
+		}
 	}
 }

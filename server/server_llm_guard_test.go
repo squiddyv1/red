@@ -1,12 +1,23 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/Autumn-27/artex/agent"
+	"github.com/Autumn-27/artex/db"
+	"github.com/Autumn-27/norma/llm"
 )
 
 // TestModelGuardRefusesPrivateTargetsByDefault is the GHSA-7w8h assertion: the
@@ -67,8 +78,47 @@ func TestModelGuardDefaultOllama(t *testing.T) {
 		t.Fatal("the code-owned Ollama default must not be dialable until it is allowed")
 	}
 	g.allowDefaultOllama()
-	if err := g.blockDial("", "127.0.0.1:11434", nil); err != nil {
-		t.Fatalf("the code-owned Ollama default must dial: %v", err)
+	for _, dial := range []string{"127.0.0.1:11434", "[::1]:11434"} {
+		if err := g.blockDial("", dial, nil); err != nil {
+			t.Fatalf("the code-owned Ollama default must dial %s: %v", dial, err)
+		}
+	}
+}
+
+// The code-owned default is reached under its usual names too: a profile or
+// ARTEX_LLM_BASE_URL that says localhost or ::1 on 11434 is the same local
+// Ollama, not a caller-supplied private endpoint.
+func TestDefaultOllamaAliases(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	s := &Server{}
+	for _, raw := range []string{
+		"",
+		"http://127.0.0.1:11434/v1",
+		"http://localhost:11434",
+		"http://localhost:11434/v1",
+		"http://[::1]:11434",
+		"http://[::1]:11434/v1",
+	} {
+		cfg := agent.ConfigFrom("ollama", "llama3.2", raw, "", "")
+		if !isDefaultOllama(cfg) {
+			t.Errorf("isDefaultOllama(%q) = false, want true", raw)
+		}
+		if err := s.checkModelRoute(context.Background(), cfg); err != nil {
+			t.Errorf("checkModelRoute(%q) = %v, want nil", raw, err)
+		}
+		guarded := s.guardModelConfig(cfg)
+		tr, ok := guarded.HTTPTransport.(*guardedModelTransport)
+		if !ok {
+			t.Fatalf("guardModelConfig(%q) transport = %T, want *guardedModelTransport", raw, guarded.HTTPTransport)
+		}
+		if tr.checkURL {
+			t.Errorf("guardModelConfig(%q) still validates the request URL", raw)
+		}
+		for _, dial := range []string{"127.0.0.1:11434", "[::1]:11434"} {
+			if err := tr.guard.blockDial("", dial, nil); err != nil {
+				t.Errorf("%q dial %s: %v", raw, dial, err)
+			}
+		}
 	}
 }
 
@@ -136,6 +186,23 @@ func TestModelGuardRedirects(t *testing.T) {
 	}
 }
 
+// The built-in Ollama endpoint is reached by name and port, so a same-origin
+// redirect from it must not fall into the private-address URL check.
+func TestModelGuardDefaultOllamaRedirect(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	g := newModelURLGuard(&Server{})
+	g.allowDefaultOllama()
+	from := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:11434/v1/chat/completions", nil)
+	to := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:11434/v1/chat/completions?retry=1", nil)
+	if err := g.CheckRedirect(to, []*http.Request{from}); err != nil {
+		t.Fatalf("same-origin default Ollama redirect refused: %v", err)
+	}
+	to = httptest.NewRequest(http.MethodGet, "http://169.254.169.254/latest/meta-data/", nil)
+	if err := g.CheckRedirect(to, []*http.Request{from}); err == nil {
+		t.Fatal("a cross-host redirect to metadata must be refused")
+	}
+}
+
 func TestIsBlockedModelAddrRanges(t *testing.T) {
 	s := &Server{}
 	cases := []struct {
@@ -194,5 +261,209 @@ func TestParsePrivateModelEndpoints(t *testing.T) {
 		if !got[k] {
 			t.Errorf("missing entry %q in %v", k, got)
 		}
+	}
+}
+
+func fakeModelServer(t *testing.T) (*httptest.Server, *atomic.Int64) {
+	t.Helper()
+	var hits atomic.Int64
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"1","object":"chat.completion","model":"probe-model","choices":[{"index":0,"message":{"role":"assistant","content":"OK"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	t.Cleanup(fake.Close)
+	return fake, &hits
+}
+
+func lookupPublic(context.Context, string) ([]netip.Addr, error) {
+	return []netip.Addr{netip.MustParseAddr("93.184.216.34")}, nil
+}
+
+func runtimeGuardServer(t *testing.T) (*Manager, *Server) {
+	t.Helper()
+	m, err := NewManager(t.TempDir(), "")
+	if err != nil {
+		t.Skipf("postgres unavailable (%v)", err)
+	}
+	t.Cleanup(func() { m.Close() })
+	if m.pg == nil {
+		t.Skip("postgres unavailable")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return m, New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+}
+
+func completeOnce(p llm.Provider) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, _, _, err := p.Complete(ctx, llm.CompletionRequest{
+		System:   []string{"probe"},
+		Messages: []llm.Message{llm.UserText("ping")},
+	})
+	return err
+}
+
+func saveProfileRequest(s *Server, profile map[string]any) *httptest.ResponseRecorder {
+	body, _ := json.Marshal(profile)
+	rec := httptest.NewRecorder()
+	s.pgSaveProfile(rec, httptest.NewRequest(http.MethodPost, "/api/llm/profiles", bytes.NewReader(body)))
+	return rec
+}
+
+func TestLLMRuntimeRefusesGuardedBaseURL(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	m, s := runtimeGuardServer(t)
+	fake, hits := fakeModelServer(t)
+	base := fake.URL + "/v1"
+	name := fmt.Sprintf("t-runtime-guard-%d", time.Now().UnixNano())
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM llm_profiles WHERE name LIKE $1`, name+"%") })
+
+	if rec := saveProfileRequest(s, map[string]any{"name": name + "-save", "format": "openai", "model": "probe-model", "base_url": base, "api_key": "synthetic-probe-key", "streaming": false}); rec.Code != http.StatusBadRequest {
+		t.Errorf("saving a loopback base_url: HTTP %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	// A proxy is operator input, not a model endpoint: a loopback proxy is
+	// allowed to save even though a loopback base URL below is refused.
+	if rec := saveProfileRequest(s, map[string]any{"name": name + "-proxy", "format": "openai", "model": "probe-model", "proxy": "http://" + fake.Listener.Addr().String(), "api_key": "synthetic-probe-key", "streaming": false}); rec.Code != http.StatusOK {
+		t.Errorf("saving a loopback proxy: HTTP %d %s, want 200 (a proxy is operator input; the base URL guard stays)", rec.Code, rec.Body.String())
+	}
+
+	// A profile stored before the save check existed.
+	id, err := m.pg.SaveProfile(&db.LLMProfile{Name: name + "-stored", Format: "openai", Model: "probe-model", BaseURL: base, APIKey: "synthetic-probe-key"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prov, _, ok := s.providerForProfile(id); ok {
+		if err := completeOnce(prov); err == nil {
+			t.Error("a completion through the stored loopback profile succeeded")
+		}
+	}
+	cfg, ok := s.loadProfileConfig(id)
+	if !ok {
+		t.Fatal("stored profile does not load")
+	}
+	if err := s.applyLLM(cfg); err == nil {
+		s.cfgMu.Lock()
+		direct := s.llmDirect
+		s.cfgMu.Unlock()
+		if err := completeOnce(direct); err == nil {
+			t.Error("a completion through the global provider succeeded")
+		}
+	}
+	if n := hits.Load(); n != 0 {
+		t.Fatalf("the loopback model server received %d requests carrying the stored key, want 0", n)
+	}
+}
+
+func TestModelRouteRefusesSOCKSProxy(t *testing.T) {
+	m, s := runtimeGuardServer(t)
+	name := fmt.Sprintf("t-socks-guard-%d", time.Now().UnixNano())
+	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM llm_profiles WHERE name LIKE $1`, name+"%") })
+	if rec := saveProfileRequest(s, map[string]any{"name": name, "format": "openai", "model": "probe-model", "proxy": "socks5://proxy.example:1080", "api_key": "synthetic-key", "streaming": false}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("saving a SOCKS5 proxy: HTTP %d %s, want 400", rec.Code, rec.Body.String())
+	}
+}
+
+// A host that passes the URL check but resolves to loopback (DNS rebinding) is
+// refused at dial.
+func TestGuardModelConfigChecksEveryDial(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	s := &Server{}
+	fake, hits := fakeModelServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cfg := s.guardModelConfig(agent.ConfigFrom("openai", "probe-model", "https://model.example/v1", "synthetic-key", ""))
+	tr, ok := cfg.HTTPTransport.(*guardedModelTransport)
+	if !ok || cfg.RedirectPolicy == nil {
+		t.Fatalf("guarded config has transport %T, redirect policy %v", cfg.HTTPTransport, cfg.RedirectPolicy)
+	}
+	if c, err := tr.base.DialContext(ctx, "tcp", fake.Listener.Addr().String()); err == nil {
+		c.Close()
+		t.Fatal("a connection to a loopback address was dialled")
+	}
+	if hits.Load() != 0 {
+		t.Fatal("the loopback server was reached")
+	}
+
+	t.Setenv(LLMPrivateEndpointsEnv, fake.Listener.Addr().String())
+	cfg = s.guardModelConfig(agent.ConfigFrom("openai", "probe-model", fake.URL+"/v1", "synthetic-key", ""))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fake.URL+"/v1/models", nil)
+	resp, err := cfg.HTTPTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("allow-listed endpoint: %v", err)
+	}
+	resp.Body.Close()
+}
+
+func TestGuardModelConfigRefusesSOCKSProxy(t *testing.T) {
+	s := &Server{modelLookupIP: lookupPublic}
+	cfg := agent.ConfigFrom("openai", "probe-model", "", "synthetic-key", "socks5://proxy.example:1080")
+	req, _ := http.NewRequest(http.MethodPost, "https://api.openai.com/v1/chat/completions", nil)
+	if _, err := s.guardModelConfig(cfg).HTTPTransport.RoundTrip(req); err == nil {
+		t.Fatal("a request through a SOCKS5 proxy was sent")
+	}
+}
+
+// A proxy is operator input, not a model endpoint: loopback and LAN proxies
+// stay usable, while metadata/link-local and SOCKS5 stay refused.
+func TestModelRouteAllowsPrivateProxy(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	s := &Server{modelLookupIP: lookupPublic}
+	for _, proxy := range []string{"http://127.0.0.1:8080", "http://10.0.0.5:3128", "http://localhost:8080"} {
+		cfg := agent.ConfigFrom("openai", "probe-model", "https://model.example/v1", "synthetic-key", proxy)
+		if err := s.checkModelRoute(context.Background(), cfg); err != nil {
+			t.Errorf("checkModelRoute(proxy=%q) = %v, want nil", proxy, err)
+		}
+	}
+	for _, proxy := range []string{"http://169.254.169.254:80", "http://[fe80::1]:8080", "socks5://127.0.0.1:1080"} {
+		cfg := agent.ConfigFrom("openai", "probe-model", "https://model.example/v1", "synthetic-key", proxy)
+		if err := s.checkModelRoute(context.Background(), cfg); err == nil {
+			t.Errorf("checkModelRoute(proxy=%q) = nil, want refusal", proxy)
+		}
+	}
+}
+
+func TestGuardModelConfigAllowsPrivateProxy(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	var hits atomic.Int64
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer proxy.Close()
+
+	s := &Server{modelLookupIP: lookupPublic}
+	cfg := agent.ConfigFrom("openai", "probe-model", "http://model.example/v1", "synthetic-key", strings.Replace(proxy.URL, "http://", "HTTP://", 1))
+	req, err := http.NewRequest(http.MethodGet, "http://model.example/v1/models", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := s.guardModelConfig(cfg).HTTPTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("request through a loopback proxy: %v", err)
+	}
+	resp.Body.Close()
+	if hits.Load() != 1 {
+		t.Fatalf("the loopback proxy saw %d requests, want 1", hits.Load())
+	}
+}
+
+func TestGuardModelConfigKeepsRedirectsOnOrigin(t *testing.T) {
+	s := &Server{modelLookupIP: lookupPublic}
+	cfg := s.guardModelConfig(agent.ConfigFrom("openai", "probe-model", "https://model.example/v1", "synthetic-key", ""))
+	pol, ok := cfg.RedirectPolicy.(sameOriginModelRedirects)
+	if !ok {
+		t.Fatalf("redirect policy is %T, want sameOriginModelRedirects", cfg.RedirectPolicy)
+	}
+	from := (&http.Request{URL: &url.URL{Scheme: "https", Host: "model.example", Path: "/v1/chat/completions"}}).WithContext(context.Background())
+	to := (&http.Request{URL: &url.URL{Scheme: "https", Host: "other.example", Path: "/v1/chat/completions"}}).WithContext(context.Background())
+	if err := pol.CheckRedirect(to, []*http.Request{from}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("cross-origin redirect: %v, want ErrUseLastResponse", err)
+	}
+	same := (&http.Request{URL: &url.URL{Scheme: "https", Host: "model.example", Path: "/v2/chat/completions"}}).WithContext(context.Background())
+	if err := pol.CheckRedirect(same, []*http.Request{from}); err != nil {
+		t.Fatalf("same-origin redirect: %v", err)
 	}
 }

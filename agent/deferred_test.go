@@ -10,10 +10,19 @@ import (
 )
 
 func TestDeferredSystem_NoGlobal(t *testing.T) {
-	// No global MCP names → plain single-segment system, no cache boundary.
 	sys, boundary := deferredSystem("SYS", DeferredInfo{})
-	if len(sys) != 1 || sys[0] != "SYS" || boundary != 0 {
-		t.Fatalf("expected [SYS],0 — got %v,%d", sys, boundary)
+	if len(sys) != 1 || sys[0] != "SYS" || boundary != 1 {
+		t.Fatalf("expected [SYS],1 — got %v,%d", sys, boundary)
+	}
+}
+
+func TestDeferredSystemNoBlockKeepsBoundaryOne(t *testing.T) {
+	sys, boundary := deferredSystem("SYS", DeferredInfo{FindingGuidance: "GUIDE"})
+	if len(sys) != 1 || sys[0] != "SYSGUIDE" {
+		t.Fatalf("expected one merged segment, got %v", sys)
+	}
+	if boundary != 1 {
+		t.Fatalf("boundary=%d, want 1 (whole prompt cached)", boundary)
 	}
 }
 

@@ -127,6 +127,10 @@ func (s *Server) pgSaveProfile(w http.ResponseWriter, r *http.Request) {
 	price(body.PriceOutputPerM, &p.PriceOutputPerM, kept.PriceOutputPerM)
 	price(body.PriceCacheReadPerM, &p.PriceCacheReadPerM, kept.PriceCacheReadPerM)
 	price(body.PriceCacheWritePerM, &p.PriceCacheWritePerM, kept.PriceCacheWritePerM)
+	if err := s.checkModelRoute(r.Context(), agent.ConfigFrom(p.Format, p.Model, p.BaseURL, "", p.Proxy)); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	id, err := pg.SaveProfile(&p)
 	if err != nil {
 		writeErr(w, 500, err.Error())

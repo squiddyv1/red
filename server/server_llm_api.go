@@ -80,6 +80,10 @@ func (s *Server) setLLM(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "api_key required")
 		return
 	}
+	if err := s.checkModelRoute(r.Context(), cfg); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
 	// Validate provider construction before persisting it as the active profile.
 	if _, err := cfg.NewProvider(); err != nil {
 		writeErr(w, 400, "provider init failed: "+err.Error())
@@ -269,7 +273,7 @@ func (s *Server) testLLM(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if cfg.Format == agent.FormatOllama && strings.TrimSpace(req.BaseURL) == "" {
+	if isDefaultOllama(cfg) {
 		guard.allowDefaultOllama()
 	} else if strings.TrimSpace(cfg.BaseURL) != "" {
 		if _, err := guard.validateURL(r.Context(), cfg.BaseURL, "endpoint"); err != nil {

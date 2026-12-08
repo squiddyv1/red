@@ -179,7 +179,9 @@ func (r *Registry) Trip(id int64, errMsg string, hard bool) (tripped bool) {
 //   - a cancelled or timed-out call is ignored: it says nothing about the profile;
 //   - a failover-eligible stream failure trips only before the first event: after
 //     that the caller already has output and the state is left alone;
-//   - a failover-eligible atomic failure trips.
+//   - a failover-eligible atomic failure trips;
+//   - a content/safety refusal (a failover reason) is neutral: a fallback model
+//     may serve the request, and a refusal must not bench a healthy profile.
 //
 // id 0 is a no-op (no profile to key, e.g. an environment-only configuration). It
 // returns whether this call opened the breaker, and the shortened error stored
@@ -197,6 +199,9 @@ func (r *Registry) RecordCall(ctx context.Context, id int64, stream, committed b
 			return false, "" // the caller stopped it; not a health signal
 		}
 		r.Pass(id)
+		return false, ""
+	}
+	if isContentPolicyRefusal(err) {
 		return false, ""
 	}
 	if stream && committed {

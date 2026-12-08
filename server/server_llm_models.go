@@ -67,7 +67,7 @@ func (s *Server) pgListModels(w http.ResponseWriter, r *http.Request) {
 
 	rawBaseURL := strings.TrimSpace(req.BaseURL)
 	baseURL := strings.TrimRight(rawBaseURL, "/")
-	defaultOllama := provider == "ollama" && rawBaseURL == ""
+	defaultOllama := isDefaultOllama(agent.ConfigFrom(provider, "", rawBaseURL, "", ""))
 
 	// Candidate endpoints to try in order. Some Anthropic-compatible providers
 	// (e.g. DeepSeek) implement /v1/messages under an /anthropic path but expose

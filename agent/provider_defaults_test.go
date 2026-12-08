@@ -23,7 +23,7 @@ func TestFromEnvAndConfigFromAgreeOnDefaults(t *testing.T) {
 	}{
 		{"anthropic", anthropicKey, llm.FormatAnthropic, "claude-opus-4-8"},
 		{"openai", openaiKey, llm.FormatOpenAI, "gpt-4o"},
-		{"openai-responses", openaiKey, llm.FormatOpenAIResponses, "gpt-5"},
+		{"openai-responses", openaiKey, llm.FormatOpenAIResponses, "gpt-6.2-sol"},
 		{"ollama", "", FormatOllama, "llama3.2"},
 	} {
 		for _, explicitModel := range []string{"", "explicit-model"} {

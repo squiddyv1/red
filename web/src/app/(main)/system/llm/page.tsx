@@ -689,15 +689,16 @@ function ProfileSheet({
               placeholder={
                 isMaskedSecret(proxy)
                   ? "Stored · leave empty to keep it, or type a new proxy"
-                  : "socks5://user:pass@127.0.0.1:1080 · http://127.0.0.1:8080"
+                  : "http://127.0.0.1:8080 · https://proxy.example:8443"
               }
               value={isMaskedSecret(proxy) ? "" : proxy}
               onChange={(e) => setProxy(e.target.value)}
             />
             <p className="text-muted-foreground text-xs">
-              Only outbound LLM requests go through this proxy; http/https/socks5 are supported, optionally with
-              credentials (e.g. socks5://user:pass@host:port — URL-encode the password if it contains special
-              characters). Leave empty for no proxy (direct connection).
+              Only outbound LLM requests go through this proxy; http/https are supported, optionally with credentials
+              (e.g. http://user:pass@host:port — URL-encode the password if it contains special characters). SOCKS5 is
+              refused because the address guard cannot see its destination. Leave empty for no proxy (direct
+              connection).
             </p>
           </div>
 

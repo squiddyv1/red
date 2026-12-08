@@ -30,6 +30,7 @@ func TestProfileRouteChangeNeedsKeyForEveryFormat(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	s := New(ctx, m, t.TempDir(), t.TempDir(), t.TempDir())
+	s.allowLoopbackModels = true
 
 	const oldKey = "synthetic-old-key"
 	for _, format := range []string{"openai", "anthropic"} {
