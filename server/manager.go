@@ -443,6 +443,12 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		log.Printf("[llmusage] create table: %v", err)
 	}
 	m := &Manager{dir: dir, pg: pg, assets: pg.Assets(), tasks: map[string]*Task{}, interceptor: intercept.New(pg)}
+	// Load the global egress proxy before starting listeners so a read error
+	// fails closed instead of silently serving direct egress.
+	if err := m.loadGlobalProxy(pg); err != nil {
+		_ = pg.Close()
+		return nil, err
+	}
 	// Behind any proxy in the path (the recording proxy, the global egress proxy,
 	// or a custom tool's own proxy) the proxy chooses the address, so a target
 	// approval is name-only.
@@ -476,6 +482,11 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 		if tr != nil {
 			m.traffic = tr
 			m.reloadRewriteRules() // in place before the proxy accepts a connection
+			if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
+				// Neither the stored value nor err (which quotes it) is logged: both
+				// can carry the proxy credentials.
+				log.Printf("[proxy] global proxy %q invalid, ignored; set it again in Settings (shown without credentials, empty when it cannot be parsed)", proxyWithoutCredentials(m.globalProxy))
+			}
 			go func() {
 				log.Printf("[traffic] recording proxy on %s (set HTTP_PROXY=%s + trust _ca CA)", proxyAddr, tr.ProxyAddr())
 				if err := tr.Start(); err != nil {
@@ -504,19 +515,6 @@ func NewManager(dir, proxyAddr string) (*Manager, error) {
 	}
 	if v, ok, _ := pg.GetSetting(settingWebSearchProxy); ok {
 		m.webSearchProxy = v
-	}
-	// Global egress proxy (default: direct). When capture is on, feed it to the
-	// MITM as its upstream so recorded traffic exits through it; when capture is
-	// off, ProxyAddr hands it to agents directly (bash env / WebFetch).
-	if v, ok, _ := pg.GetSetting(settingGlobalProxy); ok {
-		m.globalProxy = strings.TrimSpace(v)
-	}
-	if m.traffic != nil {
-		if err := m.traffic.SetUpstreamProxy(m.globalProxy); err != nil {
-			// Neither the stored value nor err (which quotes it) is logged: both
-			// can carry the proxy credentials.
-			log.Printf("[proxy] global proxy %q invalid, ignored; set it again in Settings (shown without credentials, empty when it cannot be parsed)", proxyWithoutCredentials(m.globalProxy))
-		}
 	}
 	m.enrich = enrich.New(m.assets, m.ProxyAddr, 4)
 	// Reconcile the seeded browser MCP with the persisted capture state, so a
@@ -872,6 +870,33 @@ func (m *Manager) ProxyCACert() string {
 		return ""
 	}
 	return m.traffic.CACertPath()
+}
+
+// globalProxyReader is the slice of *db.DB needed to load global_proxy at
+// manager startup, kept small so load failures are unit-testable without Postgres.
+type globalProxyReader interface {
+	GetSetting(key string) (value string, ok bool, err error)
+}
+
+// loadGlobalProxy reads settingGlobalProxy from g and updates m.globalProxy.
+// An absent setting clears m.globalProxy to direct egress; a read error leaves
+// m.globalProxy untouched and fails closed so startup never falls back to direct.
+func (m *Manager) loadGlobalProxy(g globalProxyReader) error {
+	if g == nil {
+		return fmt.Errorf("read %s: nil settings store", settingGlobalProxy)
+	}
+	v, ok, err := g.GetSetting(settingGlobalProxy)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", settingGlobalProxy, err)
+	}
+	m.mu.Lock()
+	if ok {
+		m.globalProxy = strings.TrimSpace(v)
+	} else {
+		m.globalProxy = ""
+	}
+	m.mu.Unlock()
+	return nil
 }
 
 // GlobalProxy returns the configured global egress proxy URL (empty = direct).
