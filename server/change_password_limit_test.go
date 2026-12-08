@@ -102,12 +102,22 @@ func changePasswordServer(t *testing.T, clk *fakeClock) (*Server, string, func(r
 	return s, tok, post
 }
 
+// A wrong current password is a failed re-check on a valid session, not an
+// expired session: answer 403 so the console does not log the operator out.
+func TestChangePasswordWrongCurrentPasswordIsForbidden(t *testing.T) {
+	_, _, post := changePasswordServer(t, newFakeClock())
+	w := post("192.0.2.43:40000", "wrong-password-xx", "correct-horse-9")
+	if w.Code != 403 {
+		t.Fatalf("status=%d want 403; body=%s", w.Code, w.Body.String())
+	}
+}
+
 func TestChangePasswordRateLimitReturns429WithRetryAfter(t *testing.T) {
 	clk := newFakeClock()
 	_, _, post := changePasswordServer(t, clk)
 	const ip = "192.0.2.40:40000"
 	for i := 0; i < loginMaxAttempts; i++ {
-		if w := post(ip, "wrong-password-xx", "correct-horse-9"); w.Code != 401 {
+		if w := post(ip, "wrong-password-xx", "correct-horse-9"); w.Code != 403 {
 			t.Fatalf("attempt %d: status=%d want 401; body=%s", i+1, w.Code, w.Body.String())
 		}
 	}
@@ -131,7 +141,7 @@ func TestChangePasswordRateLimitFollowsStolenTokenAcrossIPs(t *testing.T) {
 	_, _, post := changePasswordServer(t, clk)
 	for i := 0; i < loginMaxAttempts; i++ {
 		remote := fmt.Sprintf("198.51.100.%d:40000", i+1)
-		if w := post(remote, "wrong-password-xx", "correct-horse-9"); w.Code != 401 {
+		if w := post(remote, "wrong-password-xx", "correct-horse-9"); w.Code != 403 {
 			t.Fatalf("attempt %d from %s: status=%d want 401; body=%s", i+1, remote, w.Code, w.Body.String())
 		}
 	}
@@ -145,7 +155,7 @@ func TestChangePasswordSuccessResetsCounter(t *testing.T) {
 	s, tok, post := changePasswordServer(t, clk)
 	const ip = "192.0.2.41:40000"
 	for i := 0; i < loginMaxAttempts-1; i++ {
-		if w := post(ip, "wrong-password-xx", "correct-horse-9"); w.Code != 401 {
+		if w := post(ip, "wrong-password-xx", "correct-horse-9"); w.Code != 403 {
 			t.Fatalf("attempt %d: status=%d want 401; body=%s", i+1, w.Code, w.Body.String())
 		}
 	}
@@ -180,7 +190,7 @@ func TestChangePasswordSuccessResetsCounter(t *testing.T) {
 		return rec
 	}
 	for i := 0; i < loginMaxAttempts; i++ {
-		if w := post2("wrong-password-xx", "correct-horse-9"); w.Code != 401 {
+		if w := post2("wrong-password-xx", "correct-horse-9"); w.Code != 403 {
 			t.Fatalf("after reset attempt %d: status=%d want 401; body=%s", i+1, w.Code, w.Body.String())
 		}
 	}
@@ -204,7 +214,7 @@ func TestChangePasswordUnauthenticatedDoesNotCount(t *testing.T) {
 			t.Fatalf("unauthenticated attempt %d: status=%d want 401; body=%s", i+1, w.Code, w.Body.String())
 		}
 	}
-	if w := post(ip, "wrong-password-xx", "correct-horse-9"); w.Code != 401 {
+	if w := post(ip, "wrong-password-xx", "correct-horse-9"); w.Code != 403 {
 		t.Fatalf("counted unauthenticated attempts: status=%d body=%s", w.Code, w.Body.String())
 	}
 }
