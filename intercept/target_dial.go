@@ -95,6 +95,10 @@ func (i *Interceptor) dialTarget(ctx context.Context, scope TargetScope, toolNam
 		// Wait bound 0: the request is found or created, and the dial does not wait.
 		scope.WaitBound = 0
 		res = i.RequestTargets(ctx, scope, toolName, input, unpinned, nil)
+		if res.Code == "" {
+			// The gate was switched off meanwhile (#804): dial as with the gate off.
+			return i.baseDialer()(ctx, network, addr)
+		}
 		if res.Code == TargetApprovalPending {
 			res.Reason = notCovered(unpinned[0], scope)
 		}
