@@ -19,7 +19,7 @@ func TestTaskScopeOperatorApprovalBackfill(t *testing.T) {
 
 	coID, _, _, _, _, err := companies.CreateCompanyWithScope(
 		fmt.Sprintf("Scope Approval Corp %d", suffix), "",
-		[]ScopeInput{{Kind: "domain", Value: fmt.Sprintf("approval-%d.example.com", suffix)}}, "test")
+		[]ScopeInput{{Kind: "domain", Value: fmt.Sprintf("approval-%d.example.com", suffix)}}, "test", true)
 	if err != nil {
 		t.Fatalf("create company: %v", err)
 	}

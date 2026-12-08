@@ -21,7 +21,7 @@ func TestTaskScopeEgressRoundTripsThroughTaskArchive(t *testing.T) {
 		fmt.Sprintf("archive-egress-%d", suffix), "",
 		[]ScopeInput{{Kind: "domain", Value: fmt.Sprintf("frozen-%d.test", suffix)}},
 		"test fixture",
-	)
+		true)
 	if err != nil {
 		t.Fatal(err)
 	}

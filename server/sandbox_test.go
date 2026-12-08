@@ -195,7 +195,7 @@ func TestTaskSandboxRunInfoOnlyApprovedScope(t *testing.T) {
 		[]db.ScopeInput{
 			{Kind: "domain", Value: scopeDom},
 			{Kind: "cidr", Value: "198.51.100.0/24"},
-		}, "test")
+		}, "test", true)
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope: %v", err)
 	}

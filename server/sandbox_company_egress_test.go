@@ -34,7 +34,7 @@ func TestSandboxCompanyEgressFrozenAtApproval(t *testing.T) {
 			{Kind: "cidr", Value: approvedCIDR},
 		},
 		"test fixture",
-	)
+		true)
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope: %v", err)
 	}
@@ -60,7 +60,7 @@ func TestSandboxCompanyEgressFrozenAtApproval(t *testing.T) {
 	// The planner (prompt-injected or not) widens the company after approval,
 	// exactly as add_company_scope does.
 	injectedDom := "frozen-b-" + suffix + ".test"
-	if added, _, _, errs := g.m.pg.Companies().AddScope(compID, []string{injectedDom}, "agent widen after approval"); added != 1 {
+	if added, _, _, errs := g.m.pg.Companies().AddScope(compID, []string{injectedDom}, "agent widen after approval", false); added != 1 {
 		t.Fatalf("agent company scope write: added=%d errs=%v", added, errs)
 	}
 
@@ -127,7 +127,7 @@ func TestSandboxCompanyEgressApproveExistingScope(t *testing.T) {
 	compID, _, _, _, _, err := g.m.pg.Companies().CreateCompanyWithScope(
 		"ApproveCo-"+suffix, "",
 		[]db.ScopeInput{{Kind: "domain", Value: dom}}, "test fixture",
-	)
+		true)
 	if err != nil {
 		t.Fatalf("CreateCompanyWithScope: %v", err)
 	}

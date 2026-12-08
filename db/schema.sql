@@ -122,6 +122,8 @@ CREATE TABLE IF NOT EXISTS company_scope (
     value      TEXT,
     raw        TEXT NOT NULL,
     reason     TEXT,
+    -- true only for operator-entered rules; only those reach task_scope_egress.
+    approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     CONSTRAINT uq_sv2_domain UNIQUE (company_id, domain),
     CONSTRAINT uq_sv2_net    UNIQUE (company_id, net),
@@ -133,6 +135,8 @@ CREATE TABLE IF NOT EXISTS company_scope (
 );
 -- Existing installations need the new text payload and expanded kind check.
 ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS value TEXT;
+-- Operator-only approval flag: only operator-entered rules may grant egress.
+ALTER TABLE company_scope ADD COLUMN IF NOT EXISTS approved_by_operator BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE company_scope DROP CONSTRAINT IF EXISTS company_scope_kind_check;
 ALTER TABLE company_scope ADD CONSTRAINT company_scope_kind_check
     CHECK (kind IN ('domain','ip','cidr','icp','keyword'));
@@ -363,6 +367,21 @@ CREATE TABLE IF NOT EXISTS settings (
     value      TEXT NOT NULL,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- One-time backfill of the operator-approval flag on existing company_scope
+-- rows. A rule that predates the column cannot be attributed, so (like the
+-- upstream migration) it is treated as operator-approved, preserving what an
+-- existing company approval already granted. The settings flag makes this run
+-- exactly once: schema.sql runs on every startup, and an agent-written rule
+-- after the upgrade must stay unapproved.
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM settings WHERE key = 'company_scope_approved_backfill_v1') THEN
+        UPDATE company_scope SET approved_by_operator = TRUE WHERE approved_by_operator = FALSE;
+        INSERT INTO settings(key, value) VALUES ('company_scope_approved_backfill_v1', 'done')
+        ON CONFLICT (key) DO NOTHING;
+    END IF;
+END $$;
 
 CREATE TABLE IF NOT EXISTS llm_profiles (
     id               BIGSERIAL PRIMARY KEY,
@@ -818,6 +837,8 @@ CREATE INDEX IF NOT EXISTS idx_ts_company ON task_scope(company_id) WHERE kind =
 -- here and the sandbox proxy reads only this snapshot. Planner writes to
 -- company_scope (add_company_scope) or newly attributed assets can therefore not
 -- widen an approved task's egress; re-approving the company refreshes the snapshot.
+-- Only operator-approved company_scope rules are copied: asset rows and
+-- agent-written rules are never promoted by an operator approval.
 --
 -- schema.sql runs at every startup, so table creation and the upgrade backfill share
 -- one existence guard: an already-created table is never re-frozen from live
@@ -844,6 +865,7 @@ BEGIN
         FROM task_scope ts
         JOIN company_scope cs ON cs.company_id = ts.company_id
         WHERE ts.kind = 'company' AND ts.approved_by_operator = true
+          AND cs.approved_by_operator = true
           AND cs.kind = 'domain' AND COALESCE(cs.domain, '') <> ''
         ON CONFLICT DO NOTHING;
 
@@ -852,31 +874,8 @@ BEGIN
         FROM task_scope ts
         JOIN company_scope cs ON cs.company_id = ts.company_id
         WHERE ts.kind = 'company' AND ts.approved_by_operator = true
+          AND cs.approved_by_operator = true
           AND cs.kind IN ('ip', 'cidr') AND cs.net IS NOT NULL
-        ON CONFLICT DO NOTHING;
-
-        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
-        SELECT ts.task_id, 'domain', lower(trim(a.root_domain)), a.company_id
-        FROM task_scope ts
-        JOIN assets a ON a.company_id = ts.company_id
-        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
-          AND COALESCE(a.root_domain, '') <> ''
-        ON CONFLICT DO NOTHING;
-
-        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
-        SELECT ts.task_id, 'domain', lower(trim(a.domain)), a.company_id
-        FROM task_scope ts
-        JOIN assets a ON a.company_id = ts.company_id
-        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
-          AND COALESCE(a.domain, '') <> ''
-        ON CONFLICT DO NOTHING;
-
-        INSERT INTO task_scope_egress(task_id, kind, value, company_id)
-        SELECT ts.task_id, 'cidr', trim(a.ip), a.company_id
-        FROM task_scope ts
-        JOIN assets a ON a.company_id = ts.company_id
-        WHERE ts.kind = 'company' AND ts.approved_by_operator = true
-          AND COALESCE(a.ip, '') <> ''
         ON CONFLICT DO NOTHING;
     END IF;
 END $$;
