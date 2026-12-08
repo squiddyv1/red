@@ -101,3 +101,12 @@ func TestRedactEscapedAndMalformedPasswords(t *testing.T) {
 		})
 	}
 }
+
+// Unicode case folding can change a key's byte length (the Kelvin sign K folds
+// to "k"), so a folded secret key must still be masked.
+func TestRedactFoldedSecretParamKey(t *testing.T) {
+	in := "postgres://db.example/app?to\u212aen=t0k9"
+	if got := Redact(in); strings.Contains(got, "t0k9") {
+		t.Fatalf("Redact(%q) = %q; want the token masked", in, got)
+	}
+}
