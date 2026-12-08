@@ -16,7 +16,12 @@ func (s *Server) getReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "no active task")
 		return
 	}
-	findings, _ := t.Store.ListByKind(db.KindFinding, 1000) // pure vulnerabilities (facts are a separate KindFact and never enter the report)
+	findings, err := t.Store.ListAllByKind(db.KindFinding, 1000) // pure vulnerabilities (facts are a separate KindFact and never enter the report)
+	if err != nil {
+		log.Printf("[report] task=%s findings: %v", t.ID, err)
+		writeErr(w, 500, "report unavailable: could not load findings, retry")
+		return
+	}
 	// The report belongs to ONE task: count that task's assets, not the global
 	// store. The previous QueryByType sweep stamped every asset in the database
 	// onto every task report (a single-host DVWA run reported 146 subdomains and

@@ -220,7 +220,7 @@ func (s *Server) fallbackChat(t *Task, msg string) string {
 		for _, c := range assetCounts {
 			assets += c
 		}
-		fnd, _ := t.Store.ListByKind(db.KindFinding, 1000)
+		fnd, _ := t.Store.ListAllByKind(db.KindFinding, 1000)
 		fr, _ := t.Store.Frontier(1000)
 		return fmt.Sprintf("(rule mode, no LLM configured) Current situation: assets %d, open intents %d, confirmed findings %d.\nAvailable commands: \"intent ...\" injects an intent, \"hint ...\" leaves the planner a hint.", assets, len(fr), len(fnd))
 	}
