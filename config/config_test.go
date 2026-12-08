@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // clearPGComponentEnv unsets the DSN component variables so a test that checks
@@ -124,5 +126,28 @@ func TestMalformedConfigIsAnError(t *testing.T) {
 	}
 	if _, err := Load(); err == nil {
 		t.Fatal("Load: want a parse error")
+	}
+}
+
+// A bare IPv6 database host needs brackets in the assembled DSN, or the port
+// reads as part of the address.
+func TestBuildDSNIPv6Host(t *testing.T) {
+	cases := []struct{ host, want string }{
+		{"", "127.0.0.1"},
+		{"db.internal", "db.internal"},
+		{"10.0.0.5", "10.0.0.5"},
+		{"::1", "::1"},
+		{"2001:db8::5", "2001:db8::5"},
+		{"[2001:db8::5]", "2001:db8::5"},
+	}
+	for _, tc := range cases {
+		dsn := Database{Host: tc.host, Port: 5433, User: "u", DBName: "artex"}.buildDSN()
+		cfg, err := pgconn.ParseConfig(dsn)
+		if err != nil {
+			t.Fatalf("host %q: DSN %q does not parse: %v", tc.host, dsn, err)
+		}
+		if cfg.Host != tc.want || cfg.Port != 5433 {
+			t.Errorf("host %q: pgx reads host %q port %d from %q, want %q 5433", tc.host, cfg.Host, cfg.Port, dsn, tc.want)
+		}
 	}
 }
