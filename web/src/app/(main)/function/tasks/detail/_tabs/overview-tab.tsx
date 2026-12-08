@@ -107,9 +107,7 @@ function StatCard({
   );
 }
 
-export function OverviewTab({ taskId }: { taskId: string }) {
-  const [task, setTask] = React.useState<Task | null>(null);
-  const [stats, setStats] = React.useState<Stats | null>(null);
+export function OverviewTab({ taskId, task, stats }: { taskId: string; task: Task; stats: Stats | null }) {
   const [intents, setIntents] = React.useState<TaskNode[]>([]);
   const [findings, setFindings] = React.useState<Finding[]>([]);
   const [coverage, setCoverage] = React.useState<{
@@ -345,7 +343,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       return next;
     });
 
-  // Re-run one: set back to open (optimistic local state update, 3s poll as backstop); a worker re-claims it and runs from scratch.
+  // Re-run one: set back to open (optimistic local state update, 15s poll as backstop); a worker re-claims it and runs from scratch.
   const rerunOne = async (id: string) => {
     markRerun(id, true);
     try {
@@ -379,27 +377,10 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       if (loading) return;
       loading = true;
       try {
-        const [taskResp, statsResp, intentsResp, findingsResp] = await Promise.all([
-          api.task(taskId),
-          api.stats(taskId),
-          api.intents(taskId),
-          api.findings(taskId),
-        ]);
+        // task + stats come from the page header's 5 s poll; this tab only owns
+        // the graph-derived lists and coverage, which need no faster refresh.
+        const [intentsResp, findingsResp] = await Promise.all([api.intents(taskId), api.findings(taskId)]);
         if (cancelled) return;
-        const activeTask = statsResp.active_task;
-        setTask(
-          activeTask
-            ? {
-                ...taskResp,
-                in_flight: activeTask.in_flight,
-                goals_total: activeTask.goals_total,
-                goals_met: activeTask.goals_met,
-                engine_mode: statsResp.engine_mode ?? activeTask.engine_mode,
-                paused: activeTask.paused,
-              }
-            : taskResp,
-        );
-        setStats(statsResp);
         setIntents(intentsResp);
         setFindings(findingsResp);
         // coverage is independent + may 503 when no asset store — fetch separately so
@@ -429,7 +410,7 @@ export function OverviewTab({ taskId }: { taskId: string }) {
       void loadTokens();
       void loadGoals();
       void loadConstraints();
-    }, 3000);
+    }, 15000);
     return () => {
       cancelled = true;
       clearInterval(timer);

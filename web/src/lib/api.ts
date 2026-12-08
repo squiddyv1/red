@@ -6,7 +6,6 @@
 import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
-import { mockHandle } from "@/lib/mock/handler";
 import type {
   ActiveFindingRetest,
   Activity,
@@ -138,7 +137,11 @@ export class ApiError extends Error {
 }
 
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
-  if (MOCK) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
+  if (MOCK) {
+    // The demo fixture is ~206 KB raw; only the mock build should download it.
+    const { mockHandle } = await import("@/lib/mock/handler");
+    return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
+  }
   const token = getToken();
   const r = await fetch(
     `/api${path}`,
@@ -763,6 +766,44 @@ export const api = {
       .then(arr)
       .catch(() => [] as ConvTokenSummary[]),
   explorationGraph: (task?: string) => get<{ nodes: TaskNode[]; edges: Edge[] }>(`/exploration/graph${tq(task)}`),
+  // The graph body is several MB and polled every 20 s, so the server answers 304
+  // when the ETag still matches; mock mode has no ETag and returns it whole.
+  explorationGraphConditional: async (task?: string, etag?: string | null) => {
+    const path = `/exploration/graph${tq(task)}`;
+    if (MOCK) {
+      return { notModified: false as const, etag: null, data: await get<{ nodes: TaskNode[]; edges: Edge[] }>(path) };
+    }
+    const token = getToken();
+    const r = await fetch(
+      `/api${path}`,
+      safeFetchInit({
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(etag ? { "If-None-Match": etag } : {}),
+        },
+      }),
+    );
+    if (r.status === 304) return { notModified: true as const, etag: etag ?? null };
+    if (r.status === 401) {
+      clearSession();
+      throw new Error("Unauthorized");
+    }
+    if (!r.ok) {
+      let message = `GET ${path}: ${r.status}`;
+      try {
+        const payload = (await r.json()) as { error?: unknown };
+        if (typeof payload.error === "string" && payload.error.trim()) message = payload.error.trim();
+      } catch {
+        // Keep the status-based fallback for empty or non-JSON error responses.
+      }
+      throw new ApiError(message, r.status);
+    }
+    return {
+      notModified: false as const,
+      etag: r.headers.get("ETag"),
+      data: (await r.json()) as { nodes: TaskNode[]; edges: Edge[] },
+    };
+  },
   // Broadcast board: exploration nodes paginated by creation order on the server (newest first by default).
   explorationNodes: (task: string, query: ExplorationNodeQuery = {}) => {
     const q = new URLSearchParams();

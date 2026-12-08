@@ -1,6 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
 	"log"
 	"net/http"
 	"sort"
@@ -134,11 +138,13 @@ func taskIntentHistoryPage(store *db.ExplorationStore, before int64, limit int, 
 	}
 }
 
-// explorationGraph returns the whole exploration chain (task graph) as nodes+edges.
+// explorationGraph serves the whole exploration chain (task graph) as nodes+edges.
+// The body reaches several MB and the graph tab polls it, so the response carries
+// a weak ETag over the encoded body — content_version alone misses payload updates.
 func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
-		writeJSON(w, 200, map[string]any{"nodes": []any{}, "edges": []any{}})
+		writeGraphJSON(w, r, map[string]any{"nodes": []any{}, "edges": []any{}})
 		return
 	}
 	nodes, err := t.Store.Nodes(2000)
@@ -171,7 +177,46 @@ func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 		nodes = append(nodes, sourceNodes...)
 		edges = append(edges, sourceEdges...)
 	}
-	writeJSON(w, 200, map[string]any{"nodes": taskNodeDTOs(nodes), "edges": edgeDTOs(edges)})
+	writeGraphJSON(w, r, map[string]any{"nodes": taskNodeDTOs(nodes), "edges": edgeDTOs(edges)})
+}
+
+// writeGraphJSON encodes v into a buffer so the body can be hashed for the ETag
+// before any of it is written.
+func writeGraphJSON(w http.ResponseWriter, r *http.Request, v any) {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(v); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	body := buf.Bytes()
+	etag := fmt.Sprintf(`W/"%d-%08x"`, len(body), crc32.ChecksumIEEE(body))
+	w.Header().Set("ETag", etag)
+	if graphETagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// graphETagMatches does a weak comparison (RFC 9110): the W/ prefix on either
+// side is ignored.
+func graphETagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	want := strings.TrimPrefix(etag, "W/")
+	for _, raw := range strings.Split(header, ",") {
+		candidate := strings.TrimSpace(raw)
+		if candidate == "*" {
+			return true
+		}
+		if strings.TrimPrefix(candidate, "W/") == want {
+			return true
+		}
+	}
+	return false
 }
 
 // explorationNodes serves the broadcast board: this task's own exploration nodes as a

@@ -2,6 +2,7 @@
 
 import * as React from "react";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 
 import {
@@ -14,12 +15,11 @@ import {
   TargetIcon,
   ZapIcon,
 } from "lucide-react";
-import { Bar, BarChart, CartesianGrid, Tooltip as RechartsTooltip, XAxis, YAxis } from "recharts";
 
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { type ChartConfig, ChartContainer, ChartTooltip, ChartTooltipContent } from "@/components/ui/chart";
+import type { ChartConfig } from "@/components/ui/chart";
 import { Progress } from "@/components/ui/progress";
 import { api } from "@/lib/api";
 import type {
@@ -49,6 +49,12 @@ const dailyTrendConfig = {
   cacheRead: { label: "Cache read", color: "var(--chart-2)" },
   output: { label: "Output", color: "var(--chart-3)" },
 } satisfies ChartConfig;
+
+// recharts is ~371 KB raw; keep it out of the dashboard's first load.
+const TokenUsageChart = dynamic(() => import("./token-usage-chart").then((m) => m.TokenUsageChart), {
+  ssr: false,
+  loading: () => <div className="h-[200px] w-full" />,
+});
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -183,6 +189,25 @@ export default function DashboardPage() {
     };
   }, []);
 
+  // Configuration sources the cards only read, never change live: load once per
+  // visit instead of on every poll (settings/skills/tools).
+  React.useEffect(() => {
+    let alive = true;
+    Promise.all([api.settings(), api.skills(), api.tools()])
+      .then(([nextSettings, skillList, toolList]) => {
+        if (!alive) return;
+        setSettings(nextSettings);
+        setSkills(skillList);
+        setTools(toolList);
+      })
+      .catch(() => {
+        /* keep the empty defaults; a reload retries */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   // The remaining fast sources stay batched so one poll causes a single render.
   React.useEffect(() => {
     let alive = true;
@@ -191,10 +216,9 @@ export default function DashboardPage() {
       if (loading) return;
       loading = true;
       try {
-        const [findings, stats, settings, pending, activity, tokens, conversationTokens] = await Promise.all([
+        const [findings, stats, pending, activity, tokens, conversationTokens] = await Promise.all([
           api.findings(undefined, company),
           api.stats(),
-          api.settings(),
           api.interceptPending(),
           api.activity(undefined, { limit: 30 }),
           api.tokenStats(),
@@ -203,7 +227,6 @@ export default function DashboardPage() {
         if (!alive) return;
         setFindings(findings);
         setStats(stats);
-        setSettings(settings);
         setPending(pending);
         setActivity(activity.items);
         setTokens(tokens.total ?? null);
@@ -222,18 +245,16 @@ export default function DashboardPage() {
     };
   }, [company]);
 
-  // slow poll: traffic, assets, system-static (every 15s)
+  // slow poll: traffic, assets, agent/MCP/profile state (every 15s)
   React.useEffect(() => {
     let alive = true;
     const load = async () => {
       try {
-        const [traf, counts, agentList, mcpList, skillList, toolList, profileList, usage] = await Promise.all([
+        const [traf, counts, agentList, mcpList, profileList, usage] = await Promise.all([
           api.traffic(0, 50),
           api.assetCounts(),
           api.agents(),
           api.mcpServers(),
-          api.skills(),
-          api.tools(),
           api.llmProfiles(),
           api.usageStats(365),
         ]);
@@ -242,8 +263,6 @@ export default function DashboardPage() {
         setAssetCounts(counts ?? {});
         setAgents(agentList);
         setMcpServers(mcpList);
-        setSkills(skillList);
-        setTools(toolList);
         setLLMProfiles(profileList);
         setUsageStats(usage);
       } catch {
@@ -821,46 +840,7 @@ export default function DashboardPage() {
                 No data
               </div>
             ) : (
-              <ChartContainer config={dailyTrendConfig} className="h-[200px] w-full">
-                <BarChart data={dailyTokenData} margin={{ top: 4, right: 4, bottom: 0, left: 0 }} maxBarSize={40}>
-                  <CartesianGrid vertical={false} />
-                  <XAxis
-                    dataKey="date"
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fontSize: 10 }}
-                    tickMargin={6}
-                    interval="preserveStartEnd"
-                  />
-                  <YAxis
-                    tickFormatter={(v) => fmtTokens(Number(v))}
-                    tickLine={false}
-                    axisLine={false}
-                    tick={{ fontSize: 10 }}
-                    width={44}
-                  />
-                  <ChartTooltip
-                    cursor={false}
-                    content={
-                      <ChartTooltipContent
-                        indicator="line"
-                        formatter={(value, name) => (
-                          <div className="flex w-full items-center justify-between gap-4">
-                            <span>
-                              {(dailyTrendConfig as Record<string, { label: string }>)[String(name)]?.label ??
-                                String(name)}
-                            </span>
-                            <span className="font-mono font-medium tabular-nums">{fmtTokens(Number(value))}</span>
-                          </div>
-                        )}
-                      />
-                    }
-                  />
-                  <Bar dataKey="input" stackId="1" fill="var(--color-input)" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="cacheRead" stackId="1" fill="var(--color-cacheRead)" radius={[0, 0, 0, 0]} />
-                  <Bar dataKey="output" stackId="1" fill="var(--color-output)" radius={[4, 4, 0, 0]} />
-                </BarChart>
-              </ChartContainer>
+              <TokenUsageChart data={dailyTokenData} config={dailyTrendConfig} />
             )}
           </div>
         </div>
