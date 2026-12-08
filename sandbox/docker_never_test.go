@@ -134,7 +134,7 @@ func TestDockerNeverListIncludesEgressNetAndGateways(t *testing.T) {
 		if never == "" {
 			t.Fatalf("scope %v: proxy got no ARTEX_NEVER_CIDRS", c.scope)
 		}
-		for _, p := range []string{"172.18.0.0/16", "172.25.0.0/16", "172.18.0.1/32", "172.17.0.1/32", "169.254.0.0/16"} {
+		for _, p := range []string{"172.18.0.0/16", "172.25.0.0/16", "172.17.0.1/32", "169.254.0.0/16"} {
 			if !slices.Contains(ParseCSV(never), p) {
 				t.Errorf("scope %v: ARTEX_NEVER_CIDRS %q lacks %s", c.scope, never, p)
 			}
@@ -162,6 +162,23 @@ func TestDockerNeverListIncludesEgressNetAndGateways(t *testing.T) {
 				t.Errorf("scope %v: %s must stay outside ARTEX_NEVER_CIDRS %q", c.scope, a, never)
 			}
 		}
+	}
+}
+
+func TestEgressPolicyNeverListRefusesScopes(t *testing.T) {
+	p, err := NewEgressPolicy("never", nil, []string{"0.0.0.0/0"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Never = mustParsePrefixes(neverCIDRs)
+	ctx := context.Background()
+	for _, h := range []string{"169.254.169.254", "127.0.0.1", "0.0.0.0", "::1"} {
+		if _, err := p.ResolveAndCheck(ctx, h); err == nil {
+			t.Errorf("ResolveAndCheck(%s) allowed by 0.0.0.0/0 despite the never-list", h)
+		}
+	}
+	if _, err := p.ResolveAndCheck(ctx, "203.0.113.10"); err != nil {
+		t.Fatalf("ResolveAndCheck(public) = %v, want allowed", err)
 	}
 }
 

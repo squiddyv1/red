@@ -164,9 +164,12 @@ func ScopeDeniedHosts(text string) []string {
 // EgressPolicy enforces a per-task domain/CIDR allowlist with DNS pinning.
 // Egress is deny-by-default: an empty policy allows nothing.
 type EgressPolicy struct {
-	TaskID   string
-	Domains  []string
-	CIDRs    []netip.Prefix
+	TaskID  string
+	Domains []string
+	CIDRs   []netip.Prefix
+	// Never lists prefixes no scope may open (the backend's networks, the
+	// Docker host's bridge gateways, metadata and loopback).
+	Never    []netip.Prefix
 	Resolver func(ctx context.Context, host string) ([]netip.Addr, error)
 	Dialer   func(ctx context.Context, network, addr string) (net.Conn, error)
 	Logger   *EgressLogger
@@ -240,14 +243,27 @@ func (p *EgressPolicy) domainAllowed(host string) bool {
 // 64:ff9b::a.b.c.d to the IPv4 address a.b.c.d.
 var nat64WKP = netip.MustParsePrefix("64:ff9b::/96")
 
+func (p *EgressPolicy) inNever(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	for _, pfx := range p.Never {
+		if pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *EgressPolicy) ipInScopeCIDR(addr netip.Addr) bool {
 	addr = addr.Unmap()
+	if p.inNever(addr) {
+		return false
+	}
 	// A NAT64 gateway connects 64:ff9b::a.b.c.d to a.b.c.d, so no scope opens
-	// such an address when a.b.c.d is default-denied. RFC 6052 does not allow
-	// that prefix for non-global IPv4 (private, loopback, link-local).
+	// such an address when a.b.c.d is in Never or default-denied. RFC 6052 does
+	// not allow that prefix for non-global IPv4 (private, loopback, link-local).
 	if nat64WKP.Contains(addr) {
 		b := addr.As16()
-		if v4 := netip.AddrFrom4([4]byte(b[12:])); isDefaultDeniedAddr(v4) {
+		if v4 := netip.AddrFrom4([4]byte(b[12:])); p.inNever(v4) || isDefaultDeniedAddr(v4) {
 			return false
 		}
 	}
