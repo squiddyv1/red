@@ -292,8 +292,10 @@ func (i *Interceptor) RequestTargets(ctx context.Context, scope TargetScope, too
 func (i *Interceptor) openTargetRequest(ctx context.Context, ref db.TargetScopeRef, scope TargetScope, toolName string, input []byte, t TargetRequest, ask *Decision) (*targetWaiter, error) {
 	// Behind any proxy in the path (the recording proxy, the global egress proxy
 	// or the tool's own proxy) the proxy chooses the address, so the approval is
-	// for the name, and the pin created from this row says so.
-	nameOnly := i.nameOnly(toolName)
+	// for the name, and the pin created from this row says so. A direct hop is
+	// not behind it: the tool dials it itself, so the approval and its pin bind
+	// the addresses a human reads.
+	nameOnly := !DirectHop(ctx) && i.nameOnly(toolName)
 
 	dec := Decision{Action: "ask"}
 	if ask != nil {
