@@ -5,6 +5,13 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+// safeFetchInit pins the two fetch options every API call must keep whatever the
+// caller passed: credentials stay same-origin, and a redirect is an error rather
+// than a silent hop to another origin.
+export function safeFetchInit(init?: RequestInit): RequestInit {
+  return { ...init, credentials: "same-origin", redirect: "error" };
+}
+
 // A card that stays mounted while its task changes cannot trust an async response
 // that arrives later: a late read for the previous task would paint that task's
 // rules into the new card, and a late write could clear its half-typed form.

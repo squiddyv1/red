@@ -3,6 +3,7 @@
 // a few fields the backend serializes differently (e.g. created_at as a unix int)
 // are passed through and formatted at the call site.
 
+import { clearSession } from "@/lib/auth";
 import type { ChatMention } from "@/lib/chat-mentions";
 import { MOCK } from "@/lib/mock/enabled";
 import { mockHandle } from "@/lib/mock/handler";
@@ -117,6 +118,7 @@ import type {
   WorkspaceFile,
   WorkspaceListing,
 } from "@/lib/types";
+import { safeFetchInit } from "@/lib/utils";
 
 function getToken(): string | null {
   if (typeof window === "undefined") return null;
@@ -138,23 +140,22 @@ export class ApiError extends Error {
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   if (MOCK) return mockHandle<T>(init?.method ?? "GET", path, init?.body ?? null);
   const token = getToken();
-  const r = await fetch(`/api${path}`, {
-    ...init,
-    headers: {
-      ...(init?.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers as Record<string, string> | undefined),
-    },
-  });
+  const r = await fetch(
+    `/api${path}`,
+    safeFetchInit({
+      ...init,
+      headers: {
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(init?.headers as Record<string, string> | undefined),
+      },
+    }),
+  );
   // A rejected login is an answer, not an expired session: keep the stored token
   // and let the login page render the server's message instead of bouncing to /login.
   const loginAttempt = path === "/auth/login";
   if (r.status === 401 && !loginAttempt) {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("artex_token");
-      document.cookie = "artex_token=; path=/; max-age=0";
-      window.location.href = "/login";
-    }
+    clearSession();
     throw new Error("Unauthorized");
   }
   if (!r.ok) {
@@ -914,15 +915,12 @@ export const api = {
     if (opts.respMax) qs.set("resp_max", opts.respMax);
     const suffix = qs.toString();
     const token = getToken();
-    const r = await fetch(`/api/traffic/export/har${suffix ? `?${suffix}` : ""}`, {
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) },
-    });
+    const r = await fetch(
+      `/api/traffic/export/har${suffix ? `?${suffix}` : ""}`,
+      safeFetchInit({ headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) } }),
+    );
     if (r.status === 401) {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("artex_token");
-        document.cookie = "artex_token=; path=/; max-age=0";
-        window.location.href = "/login";
-      }
+      clearSession();
       throw new Error("Unauthorized");
     }
     if (!r.ok) {
