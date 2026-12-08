@@ -462,7 +462,7 @@ const oldRecursiveForceDeletePattern = `(?i)\brm\b.{0,80}(?:-[a-z]*r[a-z]*f[a-z]
 // signal given as -9, -KILL, -SIGKILL, -s or -n with 9, KILL or SIGKILL, or
 // --signal with = or a space, then an optional --, then -1 as a whole word.
 // kill -9 -10 (a process group), pkill and kill -1 1234 (SIGHUP to one pid)
-// do not match. killall -9 is unchanged.
+// do not match.
 // What stays open: another signal sent to every process (kill -TERM -1,
 // kill -- -1), -1 after another pid (kill -9 123 -1), killall -KILL and
 // killall -s KILL, non-shell interpreters (os.kill(-1, 9)) and encoded text.
@@ -525,7 +525,7 @@ const oldPythonHTTPDeletePattern = `(?i)\b(?:requests|httpx|aiohttp|urllib\.requ
 // "DELETE" or 'method': 'DELETE'. A double quote reaches both subjects
 // JSON-escaped (\"), in the input of any tool and in the parsed form of a
 // single-quoted command, so each quote may follow a backslash. A word that
-// ends in method matches too (http_method="DELETE"), as before; methods =
+// ends in method matches too (http_method="DELETE"); methods =
 // "DELETE" and methods=["DELETE"] (a route declaration, not a request) do not,
 // nor does text that names the verb without an assignment.
 // What stays open: a verb held in a variable, and encoded text.
@@ -736,26 +736,18 @@ ON CONFLICT DO NOTHING`,
 // pattern with the same separate-flag fix: `rm -r -f /` is as destructive as
 // `rm -rf /` (GHSA-2crf).
 //
-// The fork bomb and the redirect into a disk device sit outside the group that
-// starts with \b: inside it, the : or the > had to follow a word character, so
-// `:(){ :|:& };:` and the usual `cat /dev/zero > /dev/sda` never matched. The
-// fork bomb matches the input as written (the parsed form keeps only the
-// command names); the v1 "Fork bomb" rule stays as it is. The redirect covers >, >>, 1>, 2>, &>, >|
-// and >& before the device, with an optional quote, and the disk names sd,
-// nvme, vd, xvd, hd and mmcblk. The parsed form drops redirections, so only
-// the input as written meets it. /dev/null, /dev/stdout, /dev/tty and
-// /dev/shm do not match, nor do names that are not disks: sd takes at most
-// three letters and hd one (/dev/sdcard, /dev/hdmi), nvme and mmcblk need a
-// digit (/dev/nvme-fabrics).
-// What stays open: a writer that is not a redirect (tee /dev/sda, cp),
-// other block devices (/dev/dm-0, /dev/md0, /dev/loop0, /dev/mapper,
-// /dev/disk/by-id), a JSON-escaped > (\u003e) or otherwise encoded text, and
-// non-shell interpreters.
+// destructiveSystemCommandsPattern also matches a fork bomb and a redirect into
+// a disk device: >, >>, 1>, 2>, &>, >| and >& before an sd, nvme, vd, xvd, hd or
+// mmcblk disk, with an optional quote. The parsed form drops redirections and
+// keeps only command names, so only the input as written meets either.
+// What stays open: a writer that is not a redirect (tee /dev/sda, cp), other
+// block devices (/dev/dm-0, /dev/md0, /dev/loop0, /dev/mapper, /dev/disk/by-id),
+// a JSON-escaped > (\u003e) or otherwise encoded text, and non-shell
+// interpreters.
 const destructiveSystemCommandsPattern = `(?i)\b(?:rm\s+(?:-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*|-[a-z]*r[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*f[a-z]*|-[a-z]*f[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*r[a-z]*)\s+/|mkfs|dd\s+if=|shutdown|reboot)|:\(\)\s*\{|>[|&]?\s*(?:\\?"|')?/dev/(?:(?:sd[a-z]{1,3}|x?vd[a-z]{1,2}|hd[a-z])\d*\b|nvme\d|mmcblk\d)`
 
 // v4DestructiveSystemCommandsPattern is the text the v4 seed wrote before the
-// fork bomb and redirect fix above; the v6 seed rewrites a row that still
-// carries it.
+// widening above; the v6 seed rewrites a row that still carries it.
 const v4DestructiveSystemCommandsPattern = `(?i)\b(?:rm\s+(?:-[a-z]*(?:r[a-z]*f|f[a-z]*r)[a-z]*|-[a-z]*r[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*f[a-z]*|-[a-z]*f[a-z]*(?:\s+-+[a-z][a-z-]*)*?\s+-+[a-z]*r[a-z]*)\s+/|mkfs|dd\s+if=|:\(\)\s*\{|shutdown|reboot|>\s*/dev/sd)`
 
 // oldDestructiveSystemCommandsPattern is the v2 text before GHSA-2crf; the v4
@@ -883,13 +875,7 @@ func (d *DB) seedDefaultInterceptRulesV4() error {
 	return d.SetSetting("intercept_default_rules_v4", "done")
 }
 
-// seedDefaultInterceptRulesV6 widens six built-in deny patterns in place:
-// curl --request=DELETE and -X DELETE at the end of a short option cluster,
-// kill -KILL / -s KILL -1, iptables options before --flush, the fork bomb and
-// a redirect into more disk devices (and with a space before the device),
-// requests.request("DELETE"), and a double-quoted method="DELETE". The seed
-// literals are widened for
-// fresh installs; this version rewrites the rows an older install has. As in
+// seedDefaultInterceptRulesV6 widens six built-in deny patterns in place. As in
 // v4, a row whose pattern no longer equals the old seed text was edited by the
 // operator and is left alone; the update keeps enabled as it is and never
 // recreates a deleted row.

@@ -335,8 +335,8 @@ func TestWidenedBuiltinDenySpellings(t *testing.T) {
 				// A text rule reads the input of any tool, so a script written
 				// with Write that holds the redirect also hits.
 				`{"file_path":"/tmp/w.sh","content":"cat /dev/zero > /dev/sda\n"}`,
-				// The fork bomb no longer sits behind the leading \b. Raw only:
-				// its parsed form is ":; :; :", except inside a -c payload.
+				// The fork bomb's parsed form is ":; :; :", except inside a -c
+				// payload, so these rows are raw only.
 				`{"command":":(){ :|:& };:"}`,
 				`{"command":"bash -c ':(){ :|:& };:'"}`, // raw
 				`{"command":"bash -c :(){ :|:& };:"}`,   // parsed

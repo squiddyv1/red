@@ -83,7 +83,6 @@ func TestExtractTargetsSchemeLessIPv4Forms(t *testing.T) {
 		{"curl 0177.0.0.1", loop(0)},
 		{"curl 0x7f.0.0.1/x", loop(0)},
 		{"ping 0177.00.00.01", loop(0)},
-		// The URL forms are unchanged.
 		{"curl http://127.1:8080", loop(8080)},
 		{"curl http://2130706433/", loop(80)},
 		{"curl 127.0.0.1:8080", loop(8080)},

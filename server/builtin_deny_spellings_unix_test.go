@@ -121,10 +121,10 @@ func TestBuiltinDenyRulesCatchWidenedSpellings(t *testing.T) {
 		{"Bash", bash(`python3 -c 'methods = "DELETE"'`), jsRule, false},
 		{"Write", []byte(`{"file_path":"/tmp/get.js","content":"fetch(u, {method: \"GET\"})\n"}`), jsRule, false},
 
-		// The v1 "Fork bomb" rule and "Destructive system commands" both match
-		// now, at the same priority; the engine takes the lower id, the v1
-		// rule. TestWidenedBuiltinDenySpellings shows the destructive rule
-		// itself matches.
+		// The v1 "Fork bomb" rule and "Destructive system commands" both match,
+		// at the same priority; the engine takes the lower id, the v1 rule.
+		// TestWidenedBuiltinDenySpellings shows the destructive rule itself
+		// matches.
 		{"Bash", bash(`:(){ :|:& };:`), forkRule, true},
 		{"Bash", bash(`bash -c ':(){ :|:& };:'`), forkRule, true},
 	}

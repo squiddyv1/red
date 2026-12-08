@@ -24,7 +24,7 @@ import (
 //
 // It never refuses a name: the matcher calls it on targets too, and a malformed
 // target must still meet the rules. Patterns are checked before they are stored
-// by ValidInterceptDomain.
+// by ValidInterceptDomain or ValidFuzzyDomainPattern.
 //
 // The IDNA profile is idna.Lookup, the one intercept.NormalizeTarget uses. It
 // applies the STD3 rules, so a label with an underscore ("_dmarc.example.com")
@@ -34,8 +34,6 @@ func CanonicalInterceptDomain(s string) string {
 	return d
 }
 
-// canonicalInterceptDomain is CanonicalInterceptDomain; mapped is false when
-// the IDNA profile refused the name and it was kept as written.
 func canonicalInterceptDomain(s string) (d string, mapped bool) {
 	d = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), ".")
 	if d == "" {
@@ -69,7 +67,7 @@ func canonicalInterceptDomain(s string) (d string, mapped bool) {
 //
 // An ASCII name without an "xn--" label that the profile refuses (an
 // underscore, a leading or trailing hyphen, "--" in the third and fourth
-// positions) is kept lower-cased as written, as before: lower-casing is all the
+// positions) is kept lower-cased as written: lower-casing is all the
 // profile would do to it, so the rule and the target spell it the same way.
 func ValidInterceptDomain(s string) (string, error) {
 	for _, r := range strings.TrimSpace(s) {
