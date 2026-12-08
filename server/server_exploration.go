@@ -1,6 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
 	"log"
 	"net/http"
 	"sort"
@@ -135,10 +139,16 @@ func taskIntentHistoryPage(store *db.ExplorationStore, before int64, limit int, 
 }
 
 // explorationGraph returns the whole exploration chain (task graph) as nodes+edges.
+// explorationGraph serves the task graph. The body is large (several MB at the
+// 2 000-node / 5 000-edge cap) and the graph tab polls it every 20 s, so the
+// handler computes a weak ETag over the exact response bytes and answers 304
+// when the client already has them. Hashing the encoded body keeps the header
+// honest for every field the DTO renders; content_version alone does not cover
+// payload updates.
 func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 	t := s.m.ResolveTask(r.URL.Query().Get("task"))
 	if t == nil {
-		writeJSON(w, 200, map[string]any{"nodes": []any{}, "edges": []any{}})
+		writeGraphJSON(w, r, map[string]any{"nodes": []any{}, "edges": []any{}})
 		return
 	}
 	nodes, err := t.Store.Nodes(2000)
@@ -171,7 +181,47 @@ func (s *Server) explorationGraph(w http.ResponseWriter, r *http.Request) {
 		nodes = append(nodes, sourceNodes...)
 		edges = append(edges, sourceEdges...)
 	}
-	writeJSON(w, 200, map[string]any{"nodes": taskNodeDTOs(nodes), "edges": edgeDTOs(edges)})
+	writeGraphJSON(w, r, map[string]any{"nodes": taskNodeDTOs(nodes), "edges": edgeDTOs(edges)})
+}
+
+// writeGraphJSON writes v with the same encoding writeJSON uses, but from a
+// buffer so the response can be hashed first. On a matching If-None-Match it
+// answers 304 with no body instead.
+func writeGraphJSON(w http.ResponseWriter, r *http.Request, v any) {
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(v); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	body := buf.Bytes()
+	etag := fmt.Sprintf(`W/"%d-%08x"`, len(body), crc32.ChecksumIEEE(body))
+	w.Header().Set("ETag", etag)
+	if graphETagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(body)
+}
+
+// graphETagMatches reports whether an If-None-Match header already carries the
+// current weak validator. A weak comparison ignores the W/ prefix.
+func graphETagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	want := strings.TrimPrefix(etag, "W/")
+	for _, raw := range strings.Split(header, ",") {
+		candidate := strings.TrimSpace(raw)
+		if candidate == "*" {
+			return true
+		}
+		if strings.TrimPrefix(candidate, "W/") == want {
+			return true
+		}
+	}
+	return false
 }
 
 // explorationNodes serves the broadcast board: this task's own exploration nodes as a

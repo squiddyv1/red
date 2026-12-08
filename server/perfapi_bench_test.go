@@ -329,6 +329,33 @@ func BenchmarkAPIGraph(b *testing.B) {
 	benchRoute(b, "/api/exploration/graph?task="+fx.task)
 }
 
+// BenchmarkAPIGraph304 is the graph tab's steady state: it already holds the
+// ETag, so the server answers 304 with no body.
+func BenchmarkAPIGraph304(b *testing.B) {
+	fx := apiFixtureFor(b)
+	path := "/api/exploration/graph?task=" + fx.task
+	rec := fx.doAPI("GET", path)
+	if rec.Code != 200 {
+		b.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+	}
+	etag := rec.Header().Get("ETag")
+	if etag == "" {
+		b.Fatal("graph response has no ETag")
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Authorization", "Bearer "+fx.tok)
+		req.Header.Set("If-None-Match", etag)
+		w := httptest.NewRecorder()
+		fx.h.ServeHTTP(w, req)
+		if w.Code != http.StatusNotModified {
+			b.Fatalf("status %d, want 304", w.Code)
+		}
+	}
+}
+
 func BenchmarkAPIIntents(b *testing.B) {
 	fx := apiFixtureFor(b)
 	benchRoute(b, "/api/exploration/intents?task="+fx.task+"&limit=300")
