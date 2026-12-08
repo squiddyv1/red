@@ -356,6 +356,11 @@ func (e *Engine) doDNS(id int64, host string) {
 
 var reTitle = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
+// titleScanBytes bounds the title scrape. Titles live in <head>, so the first
+// 128 KiB of a page holds them; scanning a whole 1 MiB body that has none costs
+// ~6 ms of regexp time per probe for nothing.
+const titleScanBytes = 128 << 10
+
 func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 	host := hostOf(rawURL)
 	if host == "" {
@@ -405,6 +410,9 @@ func (e *Engine) doHTTP(ctx context.Context, id int64, rawURL string) {
 }
 
 func extractTitle(body []byte) string {
+	if len(body) > titleScanBytes {
+		body = body[:titleScanBytes]
+	}
 	m := reTitle.FindSubmatch(body)
 	if m == nil {
 		return ""
