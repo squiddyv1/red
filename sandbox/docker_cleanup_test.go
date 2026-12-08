@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // fakeDocker is a minimal Docker Engine API stub over a unix socket. It records
@@ -18,6 +19,8 @@ type fakeDocker struct {
 	mu          sync.Mutex
 	calls       []string
 	execStatus  int            // POST /containers/{id}/exec, 0 means 200
+	execExit    int            // GET /exec/{id}/json ExitCode (Running is always false)
+	execDelay   time.Duration  // delay before GET /exec/{id}/json answers
 	deleteCode  map[string]int // container name -> status, 0 means 204
 	networkCode int            // 0 means 204
 }
@@ -38,7 +41,12 @@ func (f *fakeDocker) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && strings.HasPrefix(p, "/exec/") && strings.HasSuffix(p, "/start"):
 		w.WriteHeader(http.StatusOK)
 	case r.Method == http.MethodGet && strings.HasPrefix(p, "/exec/"):
-		_ = json.NewEncoder(w).Encode(map[string]int{"ExitCode": 0})
+		if f.execDelay > 0 {
+			time.Sleep(f.execDelay)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ExitCode": f.execExit, "Running": false})
+	case r.Method == http.MethodPost && strings.HasSuffix(p, "/start"):
+		w.WriteHeader(http.StatusNoContent)
 	case r.Method == http.MethodDelete && strings.HasPrefix(p, "/containers/"):
 		name := strings.TrimPrefix(p, "/containers/")
 		if code := f.deleteCode[name]; code >= 300 {
@@ -274,5 +282,31 @@ func TestDeleteRemovesWorkerBeforeNetwork(t *testing.T) {
 	f.mu.Unlock()
 	if worker < 0 || network < 0 || worker > network {
 		t.Fatalf("worker must be removed before the network: %v", f.calls)
+	}
+}
+
+// TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout: artex-exec-wrap exits 124
+// when it enforces timeout_ms, but the command itself can also exit 124
+// (coreutils `timeout N cmd` does). Only the wrapper's own timeout can take
+// timeout_ms or longer, so a 124 returned sooner is the command's exit code
+// and must not be reported as the runner timing out.
+func TestExecDoesNotMarkInnerTimeoutAsRunnerTimeout(t *testing.T) {
+	f := &fakeDocker{execExit: 124}
+	b := newFakeDockerBackend(t, f)
+	tc := seedTask(b, "t1", "worker-1", "proxy-1", "artex-task-t1")
+	tc.scopeHash = scopeFingerprint(nil, nil)
+
+	res, err := b.Exec(context.Background(), "t1", ExecRequest{
+		Argv:      []string{"timeout", "5", "curl", "https://example.test"},
+		TimeoutMS: 5000,
+	})
+	if err != nil {
+		t.Fatalf("Exec: %v", err)
+	}
+	if res.ExitCode != 124 {
+		t.Fatalf("ExitCode = %d, want 124", res.ExitCode)
+	}
+	if res.TimedOut {
+		t.Fatal("a quick exit 124 was reported as the runner timeout")
 	}
 }
