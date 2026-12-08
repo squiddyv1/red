@@ -1,8 +1,5 @@
 package enrich
 
-// Perf-survey benchmark for the non-AI part of an HTTP probe. The probe itself
-// is network-bound; this isolates what the engine does with the body it gets.
-
 import (
 	"strings"
 	"testing"

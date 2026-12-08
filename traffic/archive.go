@@ -95,8 +95,6 @@ FROM exchanges WHERE host IN (`+strings.Join(placeholders, ",")+`) ORDER BY ts,i
 	for i := range snapshot.Exchanges {
 		ids[i] = snapshot.Exchanges[i].ID
 	}
-	// One body query for the whole export, and one for its rewrite provenance:
-	// this used to be a query (plus two more) per exchange.
 	bodies, err := t.loadExchangeBodies(ids)
 	if err != nil {
 		return 0, err
@@ -303,21 +301,16 @@ func normalizeArchiveRuleIDs(ids []int64) []int64 {
 	return slices.Compact(out)
 }
 
-// exportQueryChunk bounds one IN (...) lookup. SQLite limits a statement's
-// bound parameters, and an export can ask for thousands of ids.
+// SQLite caps the bound parameters of one statement, so ids are looked up in chunks.
 const exportQueryChunk = 500
 
-// exchangeBodies is one exchange's stored heads and bodies as read back for
-// export, before spilled blobs and the legacy tree are resolved.
 type exchangeBodies struct {
 	reqHead, respHead string
 	reqBody, respBody []byte
 	reqBlob, respBlob string
 }
 
-// loadExchangeBodies reads the body rows of many exchanges with one query per
-// chunk of ids instead of one query per exchange. An exchange missing from the
-// result has no body row: it was recorded before bodies moved into SQLite.
+// loadExchangeBodies omits ids with no body row: recorded before bodies moved into SQLite.
 func (t *Traffic) loadExchangeBodies(ids []string) (map[string]exchangeBodies, error) {
 	out := make(map[string]exchangeBodies, len(ids))
 	for start := 0; start < len(ids); start += exportQueryChunk {
@@ -356,15 +349,11 @@ FROM exchange_bodies WHERE id IN (`+placeholders+`)`, args...)
 	return out, nil
 }
 
-// rewriteProvenance is one exchange's applied rewrite rules, deduplicated and in
-// ascending rule-id order — exactly what RewriteInfo reports for one exchange.
 type rewriteProvenance struct {
 	rewritten bool
 	ruleIDs   []int64
 }
 
-// rewriteInfoBatch reads the rewrite provenance of many exchanges with one query
-// per chunk; RewriteInfo per exchange was two queries per exported row.
 func (t *Traffic) rewriteInfoBatch(ids []string) (map[string]rewriteProvenance, error) {
 	out := make(map[string]rewriteProvenance, len(ids))
 	for start := 0; start < len(ids); start += exportQueryChunk {

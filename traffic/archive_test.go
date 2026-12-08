@@ -376,10 +376,6 @@ func TestTrafficArchiveUnknownVersionRefused(t *testing.T) {
 	}
 }
 
-// TestExportHostsOrderBodiesAndRewrite pins the archive export's observable
-// output while the per-exchange body lookup becomes one batched query: order
-// (ts, id), inline and spilled bodies, legacy-tree rows and rewrite provenance
-// all have to come back exactly as before.
 func TestExportHostsOrderBodiesAndRewrite(t *testing.T) {
 	tr, dir := openTraffic(t)
 	const host = "archive-order.example"

@@ -1,10 +1,5 @@
 package traffic
 
-// Benchmarks for the HAR import/export paths. The survey's
-// BenchmarkImportHAR200 opens a fresh store (and so a fresh MITM CA) inside its
-// timed loop, which buries the import itself; these open every destination
-// before the timer starts so a change to ImportHAR shows up on its own.
-
 import (
 	"encoding/json"
 	"net/http"
@@ -12,7 +7,7 @@ import (
 	"testing"
 )
 
-// benchHAR200 builds a 200-entry HAR document from a seeded store.
+// benchHAR200 builds a 200-entry HAR document.
 func benchHAR200(b *testing.B) []byte {
 	b.Helper()
 	seed := benchOpen(b)
@@ -35,9 +30,7 @@ func benchHAR200(b *testing.B) []byte {
 	return raw
 }
 
-// BenchmarkImportHARBatch200 measures importing a 200-entry document into
-// already-open stores: the per-entry commits this path used to make are the
-// whole point, and one document is one burst.
+// BenchmarkImportHARBatch200 imports a 200-entry document into already-open stores.
 func BenchmarkImportHARBatch200(b *testing.B) {
 	raw := benchHAR200(b)
 	dsts := make([]*Traffic, b.N)

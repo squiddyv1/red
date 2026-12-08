@@ -126,9 +126,7 @@ func isConstraintViolation(err error) bool {
 }
 
 // insertExchange writes the index row, the body row, blob references and the
-// FTS entry of one exchange inside a transaction of its own. The capture paths
-// share its transaction and row layout through the group-commit writer; callers
-// that already hold the write lock (the stream recorder) call it directly.
+// FTS entry of one exchange in its own transaction.
 func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	tx, release, err := t.beginWriteTx()
 	if err != nil {
@@ -145,18 +143,9 @@ func (t *Traffic) insertExchange(id string, ts int64, host, method, urlTemplate,
 	return nil
 }
 
-// beginWriteTx opens a write transaction on a dedicated connection with
-// synchronous=NORMAL.
-//
-// In WAL mode NORMAL means a commit is in the log and survives the process
-// dying — the durability a capture promises: once record returns, every later
-// reader sees the row and a restart does not lose it — but the commit is not
-// fsynced; only a checkpoint forces it to disk. A power loss can therefore drop
-// the newest commits, while the per-exchange fsync that used to dominate capture
-// latency is gone. synchronous is a connection setting rather than a database
-// one and the pool hands out arbitrary connections, so it is applied here; it
-// stays on the connection when it returns to the pool, where it only affects
-// future writes.
+// In WAL mode synchronous=NORMAL commits survive process death but not power
+// loss; it is a per-connection setting, so it is applied on the connection this
+// transaction owns.
 func (t *Traffic) beginWriteTx() (tx *sql.Tx, release func(), err error) {
 	ctx := context.Background()
 	conn, err := t.db.Conn(ctx)
@@ -176,11 +165,6 @@ func (t *Traffic) beginWriteTx() (tx *sql.Tx, release func(), err error) {
 	return tx, release, nil
 }
 
-// writeExchangeInTx writes one exchange through writeExchangeRows inside tx,
-// reallocating the id under the next sequence number when it is already taken
-// (more than 10,000 captures in one second, or a sequence reused after a
-// restart). It neither begins nor commits, so a whole batch of exchanges can
-// share one transaction.
 func (t *Traffic) writeExchangeInTx(tx *sql.Tx, id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	for attempt := 0; attempt < maxExchangeIDAttempts; attempt++ {
 		err := t.writeExchangeRows(tx, id, ts, host, method, urlTemplate, rawURL, status, contentType, reqLen, respLen, reqHead, reqB, respHead, respB, extras...)
@@ -203,9 +187,6 @@ type exchangeTrace struct {
 	spill []storedBody
 }
 
-// writeExchangeRows writes one exchange inside tx: the index row, the body row,
-// blob references, the rewrite trace and the full-text entry. A duplicate id is
-// reported as errExchangeIDConflict and leaves no row behind.
 func (t *Traffic) writeExchangeRows(tx *sql.Tx, id string, ts int64, host, method, urlTemplate, rawURL string, status int, contentType string, reqLen, respLen int, reqHead string, reqB storedBody, respHead string, respB storedBody, extras ...exchangeTrace) error {
 	// An id can repeat (seconds plus a rolling counter); the trace of the
 	// exchange it replaces must not stay attached to this one.

@@ -1,10 +1,5 @@
 package traffic
 
-// Perf-survey benchmarks for the capture path (see .scratch/perf/survey-traffic.md).
-// They are benchmarks, not tests: run with -run '^$' -bench ... . Records are
-// written to b.TempDir() (TMPDIR), so set TMPDIR to an ext4 path to measure the
-// deployment's commit cost instead of tmpfs.
-
 import (
 	"bytes"
 	"compress/gzip"
@@ -42,7 +37,6 @@ func benchFreeAddr(b *testing.B) string {
 	return addr
 }
 
-// benchOpen opens a recording store/proxy that no benchmark starts.
 func benchOpen(b *testing.B) *Traffic {
 	b.Helper()
 	tr, err := Open(b.TempDir(), benchFreeAddr(b))
@@ -53,7 +47,6 @@ func benchOpen(b *testing.B) *Traffic {
 	return tr
 }
 
-// benchStartProxy starts the proxy and waits until it accepts connections.
 func benchStartProxy(b *testing.B) (*Traffic, string) {
 	b.Helper()
 	addr := benchFreeAddr(b)
@@ -133,11 +126,7 @@ func gzipped(b *testing.B, raw []byte) []byte {
 	return buf.Bytes()
 }
 
-// --- storage path -----------------------------------------------------------
-
-// BenchmarkRecordViews is the whole per-exchange storage path (spill, heads,
-// one transaction: exchange row, bodies, blob refs, FTS, commit), without the
-// proxy or HTTP. b/op shows how many bytes the recorder allocates per exchange.
+// BenchmarkRecordViews measures the whole per-exchange storage path without the proxy or HTTP.
 func BenchmarkRecordViews(b *testing.B) {
 	reqBody := []byte(`{"q":"' OR 1=1--","page":1}`)
 	cases := []struct {
@@ -173,8 +162,7 @@ func BenchmarkRecordViews(b *testing.B) {
 	}
 }
 
-// BenchmarkRecordViewsNoFTS isolates the full-text index: same exchange with the
-// FTS insert disabled. The difference is what the trigram index costs per capture.
+// BenchmarkRecordViewsNoFTS measures the same exchange with the FTS insert disabled.
 func BenchmarkRecordViewsNoFTS(b *testing.B) {
 	tr := benchOpen(b)
 	tr.fts = false
@@ -191,9 +179,7 @@ func BenchmarkRecordViewsNoFTS(b *testing.B) {
 	}
 }
 
-// BenchmarkRecordViewsGzip records a gzip response body (what the MITM hands
-// over: nothing decompresses it). Its FTS text is the compressed bytes, so this
-// measures what the recorder pays for an encoded body.
+// BenchmarkRecordViewsGzip records a gzip response body: the MITM hands it over still compressed.
 func BenchmarkRecordViewsGzip(b *testing.B) {
 	tr := benchOpen(b)
 	raw := jsonBody(2 << 10)
@@ -211,7 +197,7 @@ func BenchmarkRecordViewsGzip(b *testing.B) {
 	}
 }
 
-// BenchmarkSpill isolates body placement: inline vs sha256+file write.
+// BenchmarkSpill measures body placement: inline vs sha256 + file write.
 func BenchmarkSpill(b *testing.B) {
 	body := jsonBody(1 << 20)
 	cases := []struct {
@@ -235,10 +221,7 @@ func BenchmarkSpill(b *testing.B) {
 	}
 }
 
-// BenchmarkRecordViewsDurability compares the default SQLite settings with
-// synchronous=OFF and a larger WAL autocheckpoint, to show how much of the
-// per-exchange cost is the commit itself. This is an experiment, not a proposal
-// to turn durability off.
+// BenchmarkRecordViewsDurability compares the default SQLite settings with synchronous=OFF and a larger WAL autocheckpoint.
 func BenchmarkRecordViewsDurability(b *testing.B) {
 	cases := []struct {
 		name   string
@@ -271,9 +254,7 @@ func BenchmarkRecordViewsDurability(b *testing.B) {
 	}
 }
 
-// TestCaptureWriteAmplification reports disk bytes the index grows per captured
-// exchange (database + WAL), with and without the full-text index. Skips unless
-// ARTEX_PERF_LATENCY=1.
+// TestCaptureWriteAmplification reports disk bytes the index grows per captured exchange, with and without FTS.
 func TestCaptureWriteAmplification(t *testing.T) {
 	if os.Getenv("ARTEX_PERF_LATENCY") == "" {
 		t.Skip("set ARTEX_PERF_LATENCY=1 to run")
@@ -309,9 +290,6 @@ func TestCaptureWriteAmplification(t *testing.T) {
 	t.Run("no-fts", func(t *testing.T) { run(t, false, 500) })
 }
 
-// --- proxy throughput --------------------------------------------------------
-
-// runConc runs b.N requests spread over conc goroutines, then reports req/s.
 func runConc(b *testing.B, conc int, do func() error) {
 	b.Helper()
 	base, rem := b.N/conc, b.N%conc
@@ -405,9 +383,7 @@ func newBenchTLSTarget(b *testing.B, size int) *benchTarget {
 	return &benchTarget{srv: srv}
 }
 
-// BenchmarkProxyCaptureHTTP is end-to-end: client -> recording MITM proxy ->
-// httptest target, one recorded exchange per request. This is the scanner path
-// (nuclei/ffuf with HTTP_PROXY set), measured at 1, 16 and 64 in flight.
+// BenchmarkProxyCaptureHTTP measures the scanner path end to end: client -> recording MITM proxy -> target, one exchange per request.
 func BenchmarkProxyCaptureHTTP(b *testing.B) {
 	target := newBenchTarget(b, 2<<10, false)
 	tr, proxyURL := benchStartProxy(b)
@@ -431,8 +407,7 @@ func BenchmarkProxyCaptureHTTP(b *testing.B) {
 	}
 }
 
-// BenchmarkProxyCaptureHTTPNoKeepAlive models ffuf's default: a fresh client
-// connection per request (CONNECT + TLS handshake for https, plain dial here).
+// BenchmarkProxyCaptureHTTPNoKeepAlive models ffuf's default: a fresh client connection per request.
 func BenchmarkProxyCaptureHTTPNoKeepAlive(b *testing.B) {
 	target := newBenchTarget(b, 2<<10, false)
 	tr, proxyURL := benchStartProxy(b)
@@ -455,8 +430,7 @@ func BenchmarkProxyCaptureHTTPNoKeepAlive(b *testing.B) {
 	}
 }
 
-// BenchmarkProxyCaptureHTTPS is the same path with a TLS target: the proxy
-// terminates the scanner's TLS, records, and re-encrypts to the target.
+// BenchmarkProxyCaptureHTTPS is the same path with a TLS target.
 func BenchmarkProxyCaptureHTTPS(b *testing.B) {
 	target := newBenchTLSTarget(b, 2<<10)
 	tr, proxyURL := benchStartProxy(b)
@@ -480,8 +454,7 @@ func BenchmarkProxyCaptureHTTPS(b *testing.B) {
 	}
 }
 
-// BenchmarkProxyCaptureHTTPSNoKeepAlive is a scanner that reconnects per
-// request: every request pays the MITM certificate + TLS handshakes.
+// BenchmarkProxyCaptureHTTPSNoKeepAlive reconnects per request, so every request pays the MITM certificate and TLS handshakes.
 func BenchmarkProxyCaptureHTTPSNoKeepAlive(b *testing.B) {
 	target := newBenchTLSTarget(b, 2<<10)
 	tr, proxyURL := benchStartProxy(b)
@@ -504,8 +477,7 @@ func BenchmarkProxyCaptureHTTPSNoKeepAlive(b *testing.B) {
 	}
 }
 
-// BenchmarkProxyCaptureHTTPGzip measures an encoded 2 KB response through the
-// proxy: the recorder stores the compressed bytes as-is.
+// BenchmarkProxyCaptureHTTPGzip measures an encoded 2 KB response through the proxy.
 func BenchmarkProxyCaptureHTTPGzip(b *testing.B) {
 	target := newBenchTarget(b, 2<<10, true)
 	tr, proxyURL := benchStartProxy(b)
@@ -528,8 +500,7 @@ func BenchmarkProxyCaptureHTTPGzip(b *testing.B) {
 	}
 }
 
-// benchRules builds n enabled rules that match nothing (typical: a handful of
-// rewrite rules that only touch a few hosts). Every request still walks them.
+// benchRules builds n enabled rules that match nothing.
 func benchRules(b *testing.B, n int) *rewrite.Set {
 	b.Helper()
 	rs := make([]rewrite.Rule, 0, n)
@@ -547,8 +518,7 @@ func benchRules(b *testing.B, n int) *rewrite.Set {
 	return rewrite.Compile(rs, rewrite.Options{})
 }
 
-// BenchmarkProxyCaptureHTTPRules is the same 2 KB capture with 50 rewrite rules
-// published: their per-request sweep is on the hot path.
+// BenchmarkProxyCaptureHTTPRules measures the 2 KB capture with 50 rewrite rules published.
 func BenchmarkProxyCaptureHTTPRules(b *testing.B) {
 	target := newBenchTarget(b, 2<<10, false)
 	tr, proxyURL := benchStartProxy(b)
@@ -570,10 +540,7 @@ func BenchmarkProxyCaptureHTTPRules(b *testing.B) {
 	})
 }
 
-// TestCaptureLatencyDistribution prints per-exchange latency percentiles for
-// the direct storage path and for the proxy at 64 in flight. It is a test (not a
-// benchmark) so it can collect individual samples; it skips unless
-// ARTEX_PERF_LATENCY=1.
+// TestCaptureLatencyDistribution prints per-exchange latency percentiles for the direct storage path and the proxy.
 func TestCaptureLatencyDistribution(t *testing.T) {
 	if os.Getenv("ARTEX_PERF_LATENCY") == "" {
 		t.Skip("set ARTEX_PERF_LATENCY=1 to run")
@@ -720,8 +687,7 @@ func benchClientT(t *testing.T, tr *Traffic, proxyURL string, keepAlive bool) *h
 	return &http.Client{Transport: tr2, Timeout: 30 * time.Second}
 }
 
-// BenchmarkImportHAR200 imports a 200-entry HAR: the import holds the traffic
-// writer lock for the whole document, so it is also a capture stall.
+// BenchmarkImportHAR200 imports a 200-entry HAR document.
 func BenchmarkImportHAR200(b *testing.B) {
 	seed := benchOpen(b)
 	u, _ := url.Parse("http://target.example/api/v1/items?id=7")
@@ -749,10 +715,7 @@ func BenchmarkImportHAR200(b *testing.B) {
 	}
 }
 
-// --- archive / HAR -----------------------------------------------------------
-
-// BenchmarkExportHAR exports 200 recorded exchanges (the user-facing HAR
-// download): one body query per exchange plus header parsing and JSON marshal.
+// BenchmarkExportHAR exports 200 recorded exchanges.
 func BenchmarkExportHAR(b *testing.B) {
 	tr := benchOpen(b)
 	u, _ := url.Parse("http://target.example/api/v1/items?id=7")
@@ -778,8 +741,7 @@ func BenchmarkExportHAR(b *testing.B) {
 	}
 }
 
-// BenchmarkExportHosts exports one host's 200 exchanges (task archive): the
-// export issues one extra body query per exchange.
+// BenchmarkExportHosts exports one host's 200 exchanges.
 func BenchmarkExportHosts(b *testing.B) {
 	tr := benchOpen(b)
 	u, _ := url.Parse("http://target.example/api/v1/items?id=7")

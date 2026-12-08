@@ -45,10 +45,7 @@ const (
 
 	maxHARImportErrors = 50
 	maxArtexIDLen      = 128
-
-	// harBodyChunk bounds how many exchanges one export body query covers, so a
-	// truncated export never holds a whole document's bodies in memory.
-	harBodyChunk = 100
+	harBodyChunk       = 100
 )
 
 // ErrInvalidHAR marks a malformed or unsupported HAR document (mapped to HTTP 400).
@@ -220,8 +217,6 @@ func (t *Traffic) ImportHAR(raw []byte, opts HARImportOptions) (HARImportResult,
 	}
 	var res HARImportResult
 
-	// Parse every entry up front: parsing is CPU work that needs no lock, and
-	// doing it first lets the whole document be recorded in one transaction.
 	prep := make([]preparedHAREntry, len(doc.Log.Entries))
 	for i, entry := range doc.Log.Entries {
 		ex, err := parseHAREntry(entry)
@@ -234,27 +229,19 @@ func (t *Traffic) ImportHAR(raw []byte, opts HARImportOptions) (HARImportResult,
 	if err == nil {
 		return res, nil
 	}
-	// The document transaction failed (a storage error, not an entry error).
-	// Record each entry in a transaction of its own, which is what the import
-	// used to do, so one bad entry cannot cost the whole document.
+	// Fall back to a transaction per entry, so one bad entry cannot cost the document.
 	t.wmu.Lock()
 	res = t.importHARPrepared(prep, opts, t.insertHARExchangeLocked)
 	t.wmu.Unlock()
 	return res, nil
 }
 
-// preparedHAREntry is one HAR entry after parsing: ex is ready to insert unless
-// err says the entry is invalid.
 type preparedHAREntry struct {
 	raw HAREntry
 	ex  parsedHARExchange
 	err error
 }
 
-// importHARDocument records every entry of one HAR document in a single
-// transaction, so an import costs one commit instead of one per entry. A
-// statement failure is returned with nothing committed, and ImportHAR falls
-// back to per-entry transactions.
 func (t *Traffic) importHARDocument(prep []preparedHAREntry, opts HARImportOptions) (HARImportResult, error) {
 	tx, release, err := t.beginWriteTx()
 	if err != nil {
@@ -280,9 +267,6 @@ func (t *Traffic) importHARDocument(prep []preparedHAREntry, opts HARImportOptio
 	return res, nil
 }
 
-// importHARPrepared runs the per-entry accounting of an import over already
-// parsed entries, inserting through insert. It reproduces ImportHAR's counters
-// and byte caps exactly, whether the entries share one transaction or not.
 func (t *Traffic) importHARPrepared(prep []preparedHAREntry, opts HARImportOptions, insert func(parsedHARExchange) (bool, error)) HARImportResult {
 	var res HARImportResult
 	addErr := func(idx int, rawURL, reason string) {
@@ -680,8 +664,6 @@ func (t *Traffic) insertHARExchange(ex parsedHARExchange) (bool, error) {
 	return t.insertHARExchangeLocked(ex)
 }
 
-// insertHARExchangeLocked is insertHARExchange for callers that already hold
-// the write lock.
 func (t *Traffic) insertHARExchangeLocked(ex parsedHARExchange) (bool, error) {
 	tx, release, err := t.beginWriteTx()
 	if err != nil {
@@ -699,8 +681,6 @@ func (t *Traffic) insertHARExchangeLocked(ex parsedHARExchange) (bool, error) {
 	return inserted, nil
 }
 
-// insertHARExchangeTx inserts one HAR exchange idempotently inside tx. Callers
-// hold wmu.
 func (t *Traffic) insertHARExchangeTx(tx *sql.Tx, ex parsedHARExchange) (bool, error) {
 	var exists int
 	if err := tx.QueryRow(`SELECT 1 FROM exchanges WHERE id=?`, ex.id).Scan(&exists); err == nil {
@@ -798,9 +778,6 @@ func (t *Traffic) ExportHAR(f PageQuery, opts HARExportOptions) (HAR, HARExportM
 	var encodedJSONBytes int64 = harEnvelopeMargin
 
 	entries := make([]HAREntry, 0, len(matched))
-	// Bodies are read a chunk at a time: one query per chunk instead of one per
-	// entry, while a truncated export never holds more than one chunk of bodies
-	// it does not emit. Spilled blobs are still read as the walk reaches them.
 	for start := 0; start < len(matched); start += harBodyChunk {
 		end := start + harBodyChunk
 		if end > len(matched) {
@@ -927,7 +904,6 @@ func (t *Traffic) ExportHAR(f PageQuery, opts HARExportOptions) (HAR, HARExportM
 // inline columns or the blob store, falling back to the legacy on-disk tree for
 // rows recorded before bodies moved into SQLite. It is the full-body counterpart
 // of Get, which shows a spilled body as its inline preview plus a blob pointer.
-// Exports read their body rows in one batch instead (loadExchangeBodies).
 func (t *Traffic) loadFullExchange(id, legacyPath string) (reqHead string, reqBody []byte, respHead string, respBody []byte, err error) {
 	bodies, err := t.loadExchangeBodies([]string{id})
 	if err != nil {
@@ -937,10 +913,6 @@ func (t *Traffic) loadFullExchange(id, legacyPath string) (reqHead string, reqBo
 	return t.resolveFullExchange(legacyPath, body, ok)
 }
 
-// resolveFullExchange turns one exchange's stored body row into complete heads
-// and bodies: spilled payloads are read from the blob store, and a row that has
-// no body row falls back to the legacy tree. hasBody distinguishes "no body row"
-// from a row with empty columns.
 func (t *Traffic) resolveFullExchange(legacyPath string, body exchangeBodies, hasBody bool) (reqHead string, reqBody []byte, respHead string, respBody []byte, err error) {
 	if !hasBody {
 		if strings.TrimSpace(legacyPath) == "" {

@@ -183,10 +183,7 @@ func TestRecordProxyPathStoresCompleteExchange(t *testing.T) {
 	}
 }
 
-// TestRecordAcknowledgedRowsSurviveReopen pins the durability contract of the
-// capture writer: when record returns, its exchange is committed — no
-// write-behind queue that acks first. Every concurrently recorded row must be
-// there when the store is reopened from disk.
+// record must not return before the exchange it wrote is committed.
 func TestRecordAcknowledgedRowsSurviveReopen(t *testing.T) {
 	dir := t.TempDir()
 	tr, err := Open(dir, "127.0.0.1:0")

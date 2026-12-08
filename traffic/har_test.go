@@ -798,10 +798,6 @@ func TestHARImportStripsAndRedactsURLUserinfo(t *testing.T) {
 	}
 }
 
-// TestExportHAROrderAndBodies pins ExportHAR's observable output while the
-// per-exchange body lookup becomes one batched query: chronological order with
-// its id tie-break, inline bodies, spilled blobs and legacy-tree rows all have
-// to come back exactly as before.
 func TestExportHAROrderAndBodies(t *testing.T) {
 	tr, dir := openTraffic(t)
 	const host = "export-order.example"

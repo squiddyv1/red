@@ -1,8 +1,5 @@
 package sandbox
 
-// Perf-survey benchmarks for the sandbox egress proxy hot path. Run with
-// -run '^$' -bench ... ; no database needed.
-
 import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -51,8 +48,7 @@ func benchTLSTarget(b *testing.B) *httptest.Server {
 	return srv
 }
 
-// benchEgress starts an egress proxy on a free loopback port with a policy that
-// allows 127.0.0.0/8 and localhost.
+// benchEgress starts an egress proxy on a free loopback port with a policy that allows 127.0.0.0/8 and localhost.
 func benchEgress(b *testing.B, logger *EgressLogger) (*EgressProxy, string) {
 	b.Helper()
 	policy, err := NewEgressPolicy("bench", []string{"localhost"}, []string{"127.0.0.0/8"}, logger)

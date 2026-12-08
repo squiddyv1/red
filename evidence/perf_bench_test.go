@@ -1,9 +1,5 @@
 package evidence
 
-// Perf-survey benchmark for the per-body cost of freezing finding evidence. It
-// is not on the capture path: it runs when a finding binds traffic (and once
-// more per download, which re-verifies the hash by reading the file twice).
-
 import (
 	"bytes"
 	"testing"
