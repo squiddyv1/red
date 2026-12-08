@@ -203,6 +203,13 @@ func TestBuiltinRecursiveDeleteRuleDecodesShellWords(t *testing.T) {
 		"rm -r \\\n -f ./x",
 		"cd ./w\nr\\m -rf ./x",
 		"true\nrm -rf ./x",
+		// A nested payload the shell runs: decode the -c/eval argument too.
+		`sh -c "r\m -rf ./x"`,
+		`bash -c 'r\m -rf ./x'`,
+		`bash -lc "r''m -rf ./x"`,
+		`eval "r\m -rf ./x"`,
+		`sh -c 'sh -c "r\m -rf ./x"'`,
+		`bash -c $'r\x6d -rf ./x'`,
 	}
 	for name, g := range map[string]*Guard{
 		"worker guard":      NewWithInterceptor(intercept.New(d)),
