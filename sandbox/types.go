@@ -60,6 +60,11 @@ const (
 
 	WorkerUID = 10001
 	WorkerGID = 10001
+
+	// WorkerPycachePrefix is prebuilt by the worker stage of the Dockerfile on
+	// the read-only rootfs. Python reads bytecode only from here, never from a
+	// __pycache__ shipped in the workspace.
+	WorkerPycachePrefix = "/usr/local/lib/artex-pycache"
 )
 
 // Typed client and runner errors. A caller can tell a refused request from an

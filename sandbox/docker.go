@@ -838,6 +838,9 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 				"XDG_STATE_HOME=/home/exec/.local/state",
 				"LANG=C.UTF-8",
 				"TERM=xterm",
+				"PYTHONPYCACHEPREFIX=" + WorkerPycachePrefix,
+				"PYTHONDONTWRITEBYTECODE=1",
+				"PYTHONNOUSERSITE=1",
 				"HTTP_PROXY=" + proxyURL,
 				"HTTPS_PROXY=" + proxyURL,
 				"ALL_PROXY=" + socksURL,
@@ -866,6 +869,13 @@ func (b *DockerBackend) ensureTask(ctx context.Context, taskID string, scopeDoma
 					// HOME. tmpfs pages are only allocated when used and stay
 					// inside the worker's 2 GiB memory limit.
 					"/home/exec": fmt.Sprintf("rw,nosuid,size=512m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
+					// The pycache prefix mirrors absolute source paths. Only the
+					// subtrees for writable source directories are writable, so
+					// py_compile still works and the prebuilt stdlib entries stay
+					// on the read-only rootfs.
+					WorkerPycachePrefix + "/workspace": fmt.Sprintf("rw,noexec,nosuid,size=64m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
+					WorkerPycachePrefix + "/tmp":       fmt.Sprintf("rw,noexec,nosuid,size=64m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
+					WorkerPycachePrefix + "/home/exec": fmt.Sprintf("rw,noexec,nosuid,size=64m,uid=%d,gid=%d,mode=0700", WorkerUID, WorkerGID),
 				},
 				// The same host directory backs both mounts: /workspace stays the
 				// stable worker path, and the panel path lets the agent's absolute
