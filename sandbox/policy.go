@@ -412,7 +412,11 @@ func (p *EgressPolicy) logDecision(host string, port int, ip, protocol, decision
 // CheckURL validates a navigation or fetch URL against the task allowlist.
 // Only http/https/ws/wss are permitted. Literal IPs must match the approved
 // CIDRs (blocking IMDS, loopback, RFC1918 and arbitrary IPs); domains must
-// match an approved suffix and must not resolve only to denied addresses.
+// match an approved suffix. Domains must also resolve, and every resolved
+// address must be allowed: a lookup error or an empty answer is a denial, and
+// so is a name answering a public address next to a private/IMDS/IPv6 one.
+// CheckURL pins nothing, and the connection may be made by someone else (a
+// proxy, the browser) that picks any of the answers.
 func (p *EgressPolicy) CheckURL(ctx context.Context, rawURL string) error {
 	rawURL = strings.TrimSpace(rawURL)
 	if rawURL == "" {
@@ -443,14 +447,18 @@ func (p *EgressPolicy) CheckURL(ctx context.Context, rawURL string) error {
 		return fmt.Errorf(scopeDeniedDomainMsg+egressScopeHint, host)
 	}
 	// If DNS resolves, reject when every address is denied/private/IPv6.
-	if addrs, err := p.resolve(ctx, host); err == nil && len(addrs) > 0 {
-		for _, addr := range addrs {
-			addr = addr.Unmap()
-			if p.ipInScopeCIDR(addr) || !isDefaultDeniedAddr(addr) {
-				return nil
-			}
+	addrs, err := p.resolve(ctx, host)
+	if err != nil {
+		return fmt.Errorf("egress denied: dns lookup failed for %q: %v", host, err)
+	}
+	if len(addrs) == 0 {
+		return fmt.Errorf("egress denied: dns lookup for %q returned no addresses", host)
+	}
+	for _, addr := range addrs {
+		addr = addr.Unmap()
+		if !p.ipInScopeCIDR(addr) && isDefaultDeniedAddr(addr) {
+			return fmt.Errorf("egress denied: %q resolved to disallowed/private/IPv6 address %s", host, addr)
 		}
-		return fmt.Errorf("egress denied: %q resolved only to disallowed/private/IPv6 address %s", host, addrs[0].Unmap())
 	}
 	return nil
 }

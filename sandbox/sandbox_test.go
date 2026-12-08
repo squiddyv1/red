@@ -503,7 +503,7 @@ func TestCheckURLAllowsOnlyApprovedTargets(t *testing.T) {
 		t.Fatal(err)
 	}
 	pol.Resolver = func(_ context.Context, host string) ([]netip.Addr, error) {
-		if host == "example.test" {
+		if host == "example.test" || host == "sub.example.test" {
 			return []netip.Addr{netip.MustParseAddr("203.0.113.10")}, nil
 		}
 		return nil, errors.New("nxdomain")
