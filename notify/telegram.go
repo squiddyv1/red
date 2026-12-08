@@ -145,9 +145,9 @@ func telegramHTML(m Message) (string, int) {
 			htmlEscape(StatusLabel(it.FromStatus)), htmlEscape(StatusLabel(it.ToStatus))))
 	}
 	if it.VulnClass != "" && it.VulnClass != it.Title() {
-		b.WriteString("\n<b>Type</b>: " + htmlEscape(it.VulnClass))
+		b.WriteString("\n<b>Type</b>: " + htmlEscape(OneLine(it.VulnClass, 0)))
 	}
-	if a := assetLine(it.Assets, maxAssetsShown); a != "" {
+	if a := OneLine(assetLine(it.Assets, maxAssetsShown), 0); a != "" {
 		b.WriteString("\n<b>Assets</b>: " + htmlEscape(a))
 	}
 	if s := OneLine(it.Summary, maxSummaryRunes); s != "" {
@@ -164,8 +164,13 @@ func telegramHTML(m Message) (string, int) {
 const telegramReservedRunes = 160
 
 // telegramBatchLine renders one entry of a digest (unescaped; the caller escapes
-// it uniformly).
+// it uniformly). It is flattened to one line, so a newline in an untrusted title
+// or asset cannot forge another digest entry.
 func telegramBatchLine(it Item, idx int) string {
+	return OneLine(telegramBatchLineRaw(it, idx), 0)
+}
+
+func telegramBatchLineRaw(it Item, idx int) string {
 	if a := assetLine(it.Assets, maxAssetsShown); a != "" {
 		return fmt.Sprintf("%d. %s · %s — %s", idx, SeverityLabel(it.Severity), it.Title(), a)
 	}
