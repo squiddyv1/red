@@ -1773,3 +1773,8 @@ CREATE TABLE IF NOT EXISTS risk_coverage_history (
     recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_risk_coverage_history_task ON risk_coverage_history(task_id, id);
+
+-- Asset lists (QueryByType / QueryByCompany / QueryByTask) page newest first.
+-- The ORDER BY must name assets.last_seen (not the projected ::text alias) for
+-- this to serve the scan+sort; the trailing id keeps the tie-break index-ordered.
+CREATE INDEX IF NOT EXISTS idx_av2_type_seen_id ON assets(type, last_seen DESC, id DESC);

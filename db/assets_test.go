@@ -542,6 +542,53 @@ func TestQueryByType(t *testing.T) {
 	}
 }
 
+// TestQueryByTypeOrdering pins the list order: newest last_seen first, and the
+// id DESC tie-break for equal timestamps. The ::text projection of last_seen
+// must not capture the ORDER BY (see pageClause).
+func TestQueryByTypeOrdering(t *testing.T) {
+	d, av2, _ := testSetup(t)
+	defer d.Close()
+
+	stamp := time.Now().UnixNano()
+	// Far in the future so the rows sort first even in a database that already
+	// holds thousands of newer-than-2026 assets (the shared test DB does).
+	tie := time.Date(2099, time.March, 4, 10, 0, 0, 0, time.UTC)
+	older := tie.Add(-time.Hour)
+	var ids []int64
+	for i, seen := range []time.Time{tie, older, tie} {
+		var id int64
+		if err := d.QueryRow(`INSERT INTO assets(type, domain, root_domain, last_seen)
+VALUES ('root_domain', $1, $1, $2) RETURNING id`,
+			fmt.Sprintf("order-%d-%d.test", stamp, i), seen).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	defer func() {
+		for _, id := range ids {
+			deleteAsset(d, id)
+		}
+	}()
+
+	assets, err := av2.QueryByType("root_domain", 50, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []int64
+	for _, a := range assets {
+		for _, id := range ids {
+			if a.ID == id {
+				got = append(got, a.ID)
+			}
+		}
+	}
+	// Two rows tie on last_seen and must come back id DESC; the older row last.
+	want := []int64{ids[2], ids[0], ids[1]}
+	if !slices.Equal(got, want) {
+		t.Fatalf("QueryByType order = %v, want %v", got, want)
+	}
+}
+
 // TestDeleteByTaskID: task-exclusive assets are deleted; assets shared with other
 // tasks are only unlinked (kept); host reverse lookup is correct.
 func TestDeleteByTaskID(t *testing.T) {
