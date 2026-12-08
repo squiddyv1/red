@@ -273,26 +273,30 @@ func TestPinnedDialDerivedExemptionDialsByName(t *testing.T) {
 	}
 }
 
-// A pin that is name-only for this connection, by its mark or because a proxy
-// is in the path now, is dialled by name: the platform does not bind it.
-func TestPinnedDialNameOnlyPinDialsByName(t *testing.T) {
+// The pinned dialer opens the connection itself: no proxy chooses its address.
+// A pin marked name-only, and an upstream proxy set for other traffic, change
+// nothing: the dial goes to the pinned address it compared, never to the name.
+// (An answer outside the pin opens a request: target_dial_pg_test.go.)
+func TestPinnedDialNameOnlyPinStillDialsPinnedAddress(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		marked  bool
 		proxied bool
-	}{{"marked pin", true, false}, {"upstream proxy now", false, true}} {
+	}{{"marked pin", true, false}, {"upstream proxy now", false, true}, {"both", true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, rec := dialGate(t)
-			srv, _, port := pinnedServer(t, "name-only")
+			srv, _, port := pinnedServer(t, "pinned")
+			rec.route("203.0.113.7:"+port, srv.Listener.Addr().String())
 			rec.route("app.example.com:"+port, srv.Listener.Addr().String())
-			g.res.set("app.example.com", "203.0.113.9")
+			g.res.set("app.example.com", "203.0.113.7")
 			g.pin("app.example.com", atoiPort(t, port), "203.0.113.7").NameOnlyEffective = tc.marked
 			g.ic.SetUpstreamProxyCheck(func() bool { return tc.proxied })
-			if body, err := get(g.ctx(), pinnedClient(true), "http://app.example.com:"+port+"/"); err != nil || body != "name-only" {
+			g.ic.SetToolProxyCheck(func(string) bool { return tc.proxied })
+			if body, err := get(g.ctx(), pinnedClient(true), "http://app.example.com:"+port+"/"); err != nil || body != "pinned" {
 				t.Fatalf("fetch: %q, %v", body, err)
 			}
-			if got := rec.calls(); !slices.Equal(got, []string{"app.example.com:" + port}) {
-				t.Fatalf("dialled %v, want the name", got)
+			if got := rec.calls(); !slices.Equal(got, []string{"203.0.113.7:" + port}) {
+				t.Fatalf("dialled %v, want the pinned address", got)
 			}
 		})
 	}
