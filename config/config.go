@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -225,6 +226,9 @@ func (d Database) buildDSN() string {
 	if host == "" {
 		host = "127.0.0.1"
 	}
+	// A bare IPv6 address needs brackets in a URL authority; JoinHostPort adds
+	// them, so drop any the operator already typed.
+	host = strings.TrimSuffix(strings.TrimPrefix(host, "["), "]")
 	port := d.Port
 	if port == 0 {
 		port = 5432
@@ -235,7 +239,7 @@ func (d Database) buildDSN() string {
 	}
 	u := url.URL{
 		Scheme: "postgres",
-		Host:   host + ":" + strconv.Itoa(port),
+		Host:   net.JoinHostPort(host, strconv.Itoa(port)),
 		Path:   "/" + d.DBName,
 	}
 	if d.User != "" {
@@ -249,21 +253,62 @@ func (d Database) buildDSN() string {
 	return u.String()
 }
 
-var libpqPassword = regexp.MustCompile(`(?i)\bpassword\s*=\s*`)
+var libpqPassword = regexp.MustCompile(`(?i)\b((?:ssl|pg)?password|passwd|auth)\s*=\s*`)
+
+func hasNonASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return true
+		}
+	}
+	return false
+}
+
+func isDSNSecretParam(key string) bool {
+	if hasNonASCII(key) {
+		// Unicode case folding can change the byte length of a word (U+017F
+		// folds to "s", the Kelvin sign K to "k"), so the length switch below
+		// cannot decide on the raw spelling.
+		key = strings.ToLower(key)
+	}
+	switch len(key) {
+	case 4:
+		return strings.EqualFold(key, "auth")
+	case 5:
+		return strings.EqualFold(key, "token")
+	case 6:
+		return strings.EqualFold(key, "apikey") || strings.EqualFold(key, "secret") || strings.EqualFold(key, "passwd")
+	case 7:
+		return strings.EqualFold(key, "api_key") || strings.EqualFold(key, "api-key")
+	case 8:
+		return strings.EqualFold(key, "password") || strings.EqualFold(key, "id_token")
+	case 10:
+		return strings.EqualFold(key, "auth_token") || strings.EqualFold(key, "auth-token") || strings.EqualFold(key, "pgpassword")
+	case 11:
+		return strings.EqualFold(key, "sslpassword")
+	case 12:
+		return strings.EqualFold(key, "access_token") || strings.EqualFold(key, "access-token")
+	case 13:
+		return strings.EqualFold(key, "refresh_token") || strings.EqualFold(key, "client_secret") || strings.EqualFold(key, "client-secret")
+	default:
+		return false
+	}
+}
 
 // redactKeywordPasswords consumes escaped characters as part of the password,
 // including escaped whitespace and quotes. An unterminated quoted value consumes
 // the rest of the input: malformed configuration must not reveal its secret.
+// The keyword is echoed lowercased so the log still names which secret it was.
 func redactKeywordPasswords(dsn string) string {
 	var out strings.Builder
 	for {
-		loc := libpqPassword.FindStringIndex(dsn)
+		loc := libpqPassword.FindStringSubmatchIndex(dsn)
 		if loc == nil {
 			out.WriteString(dsn)
 			return out.String()
 		}
 		out.WriteString(dsn[:loc[0]])
-		out.WriteString("password=****")
+		out.WriteString(strings.ToLower(dsn[loc[2]:loc[3]]) + "=****")
 		i := loc[1]
 		var quote byte
 		if i < len(dsn) && (dsn[i] == '\'' || dsn[i] == '"') {
@@ -295,36 +340,97 @@ func redactKeywordPasswords(dsn string) string {
 	}
 }
 
-// Redact is a log-safe view of a PostgreSQL DSN. It masks URL userinfo
-// passwords, `?password=` query values, and libpq `password=` keywords.
+// A raw '@' in Path, RawQuery or Fragment means url.Parse split a password on
+// an unencoded '#', '/' or '?'. That cannot be told from a harmless '@' in a
+// value, so it fails closed.
+func hasSplitUserinfoPassword(u *url.URL) bool {
+	return strings.IndexByte(u.Fragment, '@') >= 0 ||
+		strings.IndexByte(u.Path, '@') >= 0 ||
+		strings.IndexByte(u.RawQuery, '@') >= 0
+}
+
+// A key that does not decode is masked too: its spelling cannot be checked.
+func redactParams(raw string) string {
+	var out strings.Builder
+	out.Grow(len(raw))
+	start := 0
+	for i := 0; i <= len(raw); i++ {
+		if i < len(raw) && raw[i] != '&' && raw[i] != ';' {
+			continue
+		}
+		p := raw[start:i]
+		key, _, _ := strings.Cut(p, "=")
+		if k, err := url.QueryUnescape(key); err != nil || isDSNSecretParam(k) {
+			out.WriteString(key + "=****")
+		} else {
+			out.WriteString(p)
+		}
+		if i < len(raw) {
+			out.WriteByte(raw[i])
+		}
+		start = i + 1
+	}
+	return out.String()
+}
+
+// Redact is a log-safe view of a PostgreSQL DSN, or of another URL. It masks
+// URL userinfo passwords, a userinfo without a password (a token in the user
+// part cannot be told apart from a user name), secret query and fragment
+// values (`password`, `sslpassword`, `token`, `api_key`, `access_token`,
+// etc.), and libpq `password=` and `sslpassword=` keywords and their
+// `pgpassword`, `passwd` and `auth` spellings, in any letter case.
 // Unrecognised input still runs the userinfo and keyword masks so a parse
 // failure cannot print the secret.
 func Redact(dsn string) string {
 	if dsn == "" {
 		return dsn
 	}
-	if u, err := url.Parse(dsn); err == nil && (u.Scheme == "postgres" || u.Scheme == "postgresql") {
+	if u, err := url.Parse(dsn); err == nil && u.Scheme != "" {
 		if u.Opaque != "" {
 			return u.Scheme + ":[redacted]"
+		}
+		if hasSplitUserinfoPassword(u) {
+			return u.Scheme + "://[redacted]"
 		}
 		if u.User != nil {
 			if _, hasPw := u.User.Password(); hasPw {
 				u.User = url.UserPassword(u.User.Username(), "****")
+			} else if u.User.Username() != "" {
+				u.User = url.User("****")
 			}
 		}
-		q := u.Query()
-		if q.Has("password") {
-			q.Set("password", "****")
-			u.RawQuery = q.Encode()
+		fragment := u.EscapedFragment()
+		u.Fragment, u.RawFragment = "", ""
+		if u.RawQuery != "" {
+			q, qerr := url.ParseQuery(u.RawQuery)
+			if qerr != nil {
+				return u.Scheme + "://[redacted]"
+			}
+			masked := false
+			for k := range q {
+				if isDSNSecretParam(k) {
+					q[k] = []string{"****"}
+					masked = true
+				}
+			}
+			if masked {
+				u.RawQuery = q.Encode()
+			}
+		}
+		if fragment != "" {
+			return u.String() + "#" + redactParams(fragment)
 		}
 		return u.String()
 	}
 	// A URL whose password has an unencoded # / ? or % does not parse; its
-	// password still runs from the first : after the scheme to the last @.
+	// password still runs from the first : after the scheme to the last @. A
+	// userinfo without a colon is masked whole.
 	if i := strings.Index(dsn, "://"); i >= 0 {
 		if at := strings.LastIndex(dsn, "@"); at > i {
 			if c := strings.Index(dsn[i+3:at], ":"); c >= 0 {
 				dsn = dsn[:i+3+c+1] + "****" + dsn[at:]
+			} else if !strings.ContainsAny(dsn[i+3:at], "/?#") {
+				dsn = dsn[:i+3] + "****" + dsn[at:]
 			}
 		}
 	}
