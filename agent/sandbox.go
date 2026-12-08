@@ -254,16 +254,21 @@ func formatSandboxExecResult(resp sandbox.ExecResponse, tc *actool.ToolContext) 
 // does not allow. Through a proxy the sandbox dialer only sees the proxy, so
 // this is where each hop is checked; the policy is re-read per hop so an
 // approval or revocation reaches a running run. A nil policy refuses every hop.
+// The target gate (check) decides first: CheckURL resolves the name, and a hop
+// the gate has not approved must not reach DNS.
 func sandboxRedirectCheck(policy func() *sandbox.EgressPolicy, check func(*http.Request, []*http.Request) error) func(*http.Request, []*http.Request) error {
 	return func(req *http.Request, via []*http.Request) error {
 		pol := policy()
 		if pol == nil {
 			return errors.New("sandbox WebFetch blocked redirect: missing task egress policy")
 		}
+		if err := check(req, via); err != nil {
+			return err
+		}
 		if err := pol.CheckURL(req.Context(), req.URL.String()); err != nil {
 			return fmt.Errorf("sandbox WebFetch blocked redirect: %w", err)
 		}
-		return check(req, via)
+		return nil
 	}
 }
 
