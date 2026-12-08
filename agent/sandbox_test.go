@@ -334,3 +334,24 @@ func TestExecInSandboxCancellationDoesNotPause(t *testing.T) {
 		})
 	}
 }
+
+// The planner and the worker name their task in the Bash environment so the
+// local kill switch still finds a process that leaves the task directory.
+func TestTaskBashEnvNamesTask(t *testing.T) {
+	env := taskBashEnv("http://127.0.0.1:18080", "", 42)
+	want := ExecTaskEnv + "=42"
+	found := false
+	for _, kv := range env {
+		if kv == want {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("task Bash env missing %q: %v", want, env)
+	}
+	for _, kv := range taskBashEnv("", "", 0) {
+		if strings.HasPrefix(kv, ExecTaskEnv+"=") {
+			t.Fatalf("a task-less run names a task: %q", kv)
+		}
+	}
+}

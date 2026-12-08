@@ -24,6 +24,7 @@ type runInput struct {
 	tools    []actool.CoreTool
 	def      DeferredInfo
 	dir      string
+	taskID   int64 // the task this run belongs to; 0 for a task-less chat session
 }
 
 // agentEnv is the provider and network configuration every session-running
@@ -109,8 +110,9 @@ func (e agentEnv) baseOptions(in runInput) agentcore.Options {
 		DeepSeekSearchModel:   e.web.DeepSeekModel,
 		WebSearchProxy:        e.web.Proxy,
 		// Bash subcommands' HTTP goes through the recording proxy + trusts its CA by
-		// default (tools need no -x/-k).
-		BashEnv:       proxyEnv(e.proxyAddr, e.proxyCACert),
+		// default (tools need no -x/-k). The task env names the task for the local
+		// kill switch, so a process that leaves the task directory is still found.
+		BashEnv:       taskBashEnv(e.proxyAddr, e.proxyCACert, in.taskID),
 		WorkingDir:    in.dir,
 		ToolOutputDir: cmdOutDir(in.dir),
 		// Frame every text tool result as untrusted data between nonce-tagged
