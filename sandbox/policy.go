@@ -357,7 +357,7 @@ func (p *EgressPolicy) ResolveAndCheck(ctx context.Context, host string) (netip.
 		if p.ipInScopeCIDR(addr) {
 			return addr, nil
 		}
-		if isDefaultDeniedAddr(addr) {
+		if isDefaultDeniedAddr(addr) || p.inNever(addr) {
 			continue
 		}
 		return addr, nil
@@ -456,7 +456,7 @@ func (p *EgressPolicy) CheckURL(ctx context.Context, rawURL string) error {
 	}
 	for _, addr := range addrs {
 		addr = addr.Unmap()
-		if !p.ipInScopeCIDR(addr) && isDefaultDeniedAddr(addr) {
+		if !p.ipInScopeCIDR(addr) && (isDefaultDeniedAddr(addr) || p.inNever(addr)) {
 			return fmt.Errorf("egress denied: %q resolved to disallowed/private/IPv6 address %s", host, addr)
 		}
 	}
