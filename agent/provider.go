@@ -242,6 +242,11 @@ type providerDefaults struct {
 	endpointSuffix string
 }
 
+// defaultOpenAIResponsesModel is the model used by the openai-responses format
+// when none is set. OpenAI shuts gpt-5 down on 2026-12-11 and lists
+// gpt-6.2-sol as its replacement (platform deprecations page).
+const defaultOpenAIResponsesModel = "gpt-6.2-sol"
+
 // defaultsFor returns the built-in defaults for a (case-normalized) provider
 // name. Unknown names fall back to Anthropic, the historical behavior of both
 // entry points.
@@ -250,7 +255,7 @@ func defaultsFor(prov string) providerDefaults {
 	case "openai":
 		return providerDefaults{format: llm.FormatOpenAI, model: "gpt-4o", endpointSuffix: "/chat/completions"}
 	case "openai-responses":
-		return providerDefaults{format: llm.FormatOpenAIResponses, model: "gpt-5", endpointSuffix: "/responses"}
+		return providerDefaults{format: llm.FormatOpenAIResponses, model: defaultOpenAIResponsesModel, endpointSuffix: "/responses"}
 	case "ollama":
 		return providerDefaults{format: FormatOllama, model: "llama3.2"}
 	}
