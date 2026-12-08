@@ -234,9 +234,7 @@ VALUES(?,?, 'HTTP/1.1 200 OK', ?, ?)`, id, "GET "+path+" HTTP/1.1\nHost: "+host,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runOneTaskArchiveJob(); err != nil {
-		t.Fatalf("archive v2 task: %v", err)
-	}
+	runTaskArchiveJob(t, s, job.ID)
 	// Exclusive host traffic must have been compacted out of the hot SQLite store.
 	if _, _, err := s.m.traffic.Get("ex-v2-rw"); err == nil {
 		t.Fatal("expected hot traffic to be compacted by archive")
@@ -245,9 +243,7 @@ VALUES(?,?, 'HTTP/1.1 200 OK', ?, ?)`, id, "GET "+path+" HTTP/1.1\nHost: "+host,
 	if _, err := s.m.pg.QueueTaskArchiveRestore(job.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runOneTaskArchiveJob(); err != nil {
-		t.Fatalf("restore v2 task: %v", err)
-	}
+	runTaskArchiveJob(t, s, job.ID)
 
 	if out := callTrafficGet("ex-v2-rw"); !strings.HasPrefix(out, "=== REWRITTEN === rewrite rules [2 7] ") {
 		t.Fatalf("restored v2 traffic_get(ex-v2-rw) = %q, want REWRITTEN line", out)
@@ -295,9 +291,7 @@ VALUES(?,?, 'HTTP/1.1 200 OK', ?, ?)`, id, "GET "+path+" HTTP/1.1\nHost: "+host,
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runOneTaskArchiveJob(); err != nil {
-		t.Fatalf("archive v1 fixture task: %v", err)
-	}
+	runTaskArchiveJob(t, s, jobV1.ID)
 
 	// Repackage the task archive with a version-1 traffic.json (no rewrite provenance fields).
 	archivedV1, err := s.m.pg.GetTaskArchive(jobV1.ID)
@@ -351,9 +345,7 @@ VALUES(?,?, 'HTTP/1.1 200 OK', ?, ?)`, id, "GET "+path+" HTTP/1.1\nHost: "+host,
 	if _, err := s.m.pg.QueueTaskArchiveRestore(jobV1.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.runOneTaskArchiveJob(); err != nil {
-		t.Fatalf("restore v1 task: %v", err)
-	}
+	runTaskArchiveJob(t, s, jobV1.ID)
 	if out := callTrafficGet("ex-v1-legacy"); strings.Contains(out, "REWRITTEN") {
 		t.Fatalf("restored v1 traffic_get(ex-v1-legacy) unexpectedly gained REWRITTEN: %q", out)
 	}
