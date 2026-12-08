@@ -165,3 +165,35 @@ func TestTaskEgressGrants(t *testing.T) {
 		t.Errorf("TaskEgressGrants(0) = %v, %v, want nil, nil", got, err)
 	}
 }
+
+// A company egress read error is not swallowed: the gate must report an
+// unavailable grant set instead of silently narrowing it.
+func TestTaskEgressGrantsPropagatesCompanyReadError(t *testing.T) {
+	dsn, name := scratchDSN(t, "egress_read_error")
+	defer dropScratchDB(t, name)
+	d, err := Open(dsn)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer d.Close()
+	var companyID, expID, taskID int64
+	if err := d.QueryRow(`INSERT INTO companies(name, nkey) VALUES ('Read Error Corp', 'read error corp') RETURNING id`).Scan(&companyID); err != nil {
+		t.Fatalf("insert company: %v", err)
+	}
+	if err := d.QueryRow(`INSERT INTO explorations(goal) VALUES ('read error fixture') RETURNING id`).Scan(&expID); err != nil {
+		t.Fatalf("insert exploration: %v", err)
+	}
+	if err := d.QueryRow(`INSERT INTO tasks(name, description, goal, exploration_id) VALUES ('read error', 'read error', 'read error', $1) RETURNING id`, expID).Scan(&taskID); err != nil {
+		t.Fatalf("insert task: %v", err)
+	}
+	if _, err := d.Exec(`INSERT INTO task_scope(task_id, kind, company_id, source, approved_by_operator)
+VALUES ($1, 'company', $2, 'manual', true)`, taskID, companyID); err != nil {
+		t.Fatalf("insert approved company scope: %v", err)
+	}
+	if _, err := d.Exec(`ALTER TABLE task_scope_egress RENAME TO task_scope_egress_hidden`); err != nil {
+		t.Fatalf("hide company egress table: %v", err)
+	}
+	if _, err := d.TaskEgressGrants(taskID); err == nil {
+		t.Fatal("TaskEgressGrants returned no error while the company egress table was unreadable")
+	}
+}

@@ -70,7 +70,8 @@ func targetTestDB(t *testing.T) *db.DB {
 // on and the given wait bound.
 func taskScope(t *testing.T, d *db.DB, ic *Interceptor, wait time.Duration) TargetScope {
 	t.Helper()
-	task, err := d.CreateTaskWithOptions("target requests", "request, wait, decide", db.TaskCreateOptions{})
+	gateOn := true
+	task, err := d.CreateTaskWithOptions("target requests", "request, wait, decide", db.TaskCreateOptions{TargetGate: &gateOn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -819,6 +820,35 @@ func TestTargetGateSwitchOffReleasesPlainRequest(t *testing.T) {
 	}
 	if got := pins(t, d, scope); len(got) != 0 {
 		t.Fatalf("late approvals created pins: %+v", got)
+	}
+}
+
+// TestTargetGateSystemCloseReleasesWaiterWithStaleFlag: another instance closed
+// the row after a gate switch-off, but this instance's flag still reads on. The
+// persisted reason releases the call instead of turning the close into a plain
+// denial.
+func TestTargetGateSystemCloseReleasesWaiterWithStaleFlag(t *testing.T) {
+	d := targetTestDB(t)
+	ic := New(d)
+	scope := taskScope(t, d, ic, 30*time.Second)
+	scope.Enabled = func() bool { return true } // this instance has not seen the switch
+	call := request(context.Background(), ic, scope, nil, target("stale.example.com", 443, "203.0.113.9"))
+	id := oneOpenRow(t, d, scope)
+	eventually(t, "the target wait", func() bool { return waiters(ic, id) == 1 })
+
+	if err := ic.CloseTargetRequests(scope.dbRef(t), db.TargetGateDisabledReason); err != nil {
+		t.Fatal(err)
+	}
+	if res := promptResult(t, call); res.Code != "" {
+		t.Fatalf("call after a system gate-off close = %+v, want no block", res)
+	}
+	row, err := d.GetInterceptDetail(id)
+	if err != nil || row == nil || row.Status != "denied" || row.DecidedBy != "system" ||
+		row.Audit == nil || row.Audit.DecisionReason != db.TargetGateDisabledReason {
+		t.Fatalf("closed target row = %+v, %v", row, err)
+	}
+	if got := pins(t, d, scope); len(got) != 0 {
+		t.Fatalf("the system close created pins: %+v", got)
 	}
 }
 
