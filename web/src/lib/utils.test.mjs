@@ -1,5 +1,5 @@
-// Guard tests for cards and sheets. No DOM: a stub document records the
-// capture-phase pointerdown listener and answers querySelector from fake elements.
+// No DOM here: a stub document records the capture-phase pointerdown listener
+// and answers querySelector from fake elements.
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -29,8 +29,6 @@ function matchesAny(attrs, selectorList) {
   });
 }
 
-// Runs one outside interaction: the elements present at pointerdown, then the guard on a target
-// that is either the overlay or something else. Returns whether the guard blocked the close.
 function blocked(present, { onOverlay = true, slot = "sheet-overlay" } = {}) {
   elements = present;
   onPointerDown();
@@ -64,7 +62,6 @@ test("only the newest request for the current task is current", () => {
   assert.equal(guard.current(second), true);
   assert.equal(guard.sameTask(first), true);
 
-  // A newer request started after a switch belongs to the new task only.
   guard.show("B");
   const forB = guard.begin();
   assert.equal(guard.current(second), false);

@@ -1,5 +1,3 @@
-// The API client must keep two fetch options no caller can widen, and every path
-// that ends a session must leave no route-guard cookie behind.
 import assert from "node:assert/strict";
 import test from "node:test";
 

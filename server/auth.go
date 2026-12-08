@@ -182,16 +182,14 @@ type sessionClaims struct {
 	jwt.RegisteredClaims
 }
 
-// jwtIssuer and jwtAudience go into every new session token. Tokens issued
-// before they were added carry neither claim and are still accepted.
+// Tokens issued before these claims existed carry neither and are still accepted.
 const (
 	jwtIssuer   = "artex"
 	jwtAudience = "artex-api"
 )
 
-// parseSessionJWT returns the claims of tokenStr when it is a valid,
-// non-expired session token. Only HS256 is accepted. The iss and aud claims
-// are checked when present; tokens issued before they were added have neither.
+// iss and aud are checked only when present: tokens issued before they were
+// added carry neither.
 func parseSessionJWT(tokenStr string, key []byte) (*sessionClaims, bool) {
 	claims := &sessionClaims{}
 	t, err := jwt.ParseWithClaims(tokenStr, claims, func(*jwt.Token) (any, error) {
@@ -601,8 +599,7 @@ func (s *Server) authChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.OldPassword)); err != nil {
 		// 403, not 401: the console treats a 401 as an expired session and sends
-		// the operator to /login. A wrong current password is a failed re-check on
-		// a valid session.
+		// the operator to /login.
 		writeErr(w, 403, "Current password is wrong")
 		return
 	}

@@ -30,7 +30,6 @@ func signTestJWT(t *testing.T, method jwt.SigningMethod, key any, c sessionClaim
 	return tok
 }
 
-// New tokens carry iss "artex" and aud "artex-api" and are accepted.
 func TestSignJWTSetsIssuerAndAudience(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	tok, err := signJWTVersion(key, 3)
@@ -58,7 +57,6 @@ func TestVerifyJWTClaimsAndAlgorithm(t *testing.T) {
 		tok    string
 		accept bool
 	}{
-		// Tokens issued by earlier releases have no iss or aud and keep working.
 		{"legacy claims, HS256", signTestJWT(t, jwt.SigningMethodHS256, key, testJWTClaims("", nil, 0)), true},
 		{"iss without aud", signTestJWT(t, jwt.SigningMethodHS256, key, testJWTClaims("artex", nil, 0)), true},
 		{"aud without iss", signTestJWT(t, jwt.SigningMethodHS256, key, testJWTClaims("", aud, 0)), true},
@@ -80,7 +78,6 @@ func TestVerifyJWTClaimsAndAlgorithm(t *testing.T) {
 	}
 }
 
-// The password version check still applies to legacy tokens.
 func TestVerifyJWTLegacyTokenPasswordVersion(t *testing.T) {
 	key := []byte("0123456789abcdef0123456789abcdef")
 	tok := signTestJWT(t, jwt.SigningMethodHS256, key, testJWTClaims("", nil, 2))

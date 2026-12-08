@@ -1,5 +1,3 @@
-// Shared display formatters (sizes), so every page renders the same value the same way.
-
 const BYTE_UNITS = ["B", "KB", "MB", "GB"] as const;
 
 /** Human file size: 512 B, 1.5 KB, 3.2 MB, 2.0 GB. Missing or non-positive sizes render as `empty` (default "0 B"). */

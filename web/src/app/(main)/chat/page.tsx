@@ -64,7 +64,6 @@ import { isBtwCommand } from "@/lib/side-questions";
 import type { Activity, Agent, ChatAttachment, Conversation, LLMProfile } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
-// fmtBytes renders a human file size for attachment chips.
 function fmtBytes(n: number): string {
   return formatBytes(n);
 }

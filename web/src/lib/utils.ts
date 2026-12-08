@@ -12,11 +12,9 @@ export function safeFetchInit(init?: RequestInit): RequestInit {
   return { ...init, credentials: "same-origin", redirect: "error" };
 }
 
-// A card that stays mounted while its task changes cannot trust an async response
-// that arrives later: a late read for the previous task would paint that task's
-// rules into the new card, and a late write could clear its half-typed form.
-// createTaskRequestGuard names the task the card shows now (begin() fails to stay
-// current once it moved) and drops a response a newer request has replaced.
+// A card that stays mounted while its task changes cannot trust a late response:
+// a read for the previous task would paint its rules into the new card, and a
+// late write could clear its half-typed form.
 export interface TaskRequestTicket {
   task: string;
   request: number;
@@ -32,11 +30,9 @@ export function createTaskRequestGuard(initialTask: string) {
     begin(): TaskRequestTicket {
       return { task, request: ++request };
     },
-    // current: the ticket belongs to the task shown now and no newer request exists.
     current(ticket: TaskRequestTicket): boolean {
       return ticket.task === task && ticket.request === request;
     },
-    // sameTask: the ticket belongs to the task shown now, whatever newer requests exist.
     sameTask(ticket: TaskRequestTicket): boolean {
       return ticket.task === task;
     },
@@ -89,10 +85,9 @@ export function radixOverlayWasOpenAtPointerDown(): boolean {
   return overlayOpenAtLastPointerDown;
 }
 
-// overlayDismissBlocked is the onInteractOutside decision of a sheet or dialog: the
-// only interaction that closes it is a click on its own overlay while no popover is
-// open. Everything else (a popover option, a focus move after the popover closes, or
-// the sheet's own trigger) is prevented. Callers still run their own handler.
+// Only a click on the overlay with no popover open closes a sheet or dialog; a
+// popover option, a focus move after the popover closes, or the sheet's own
+// trigger is prevented. Callers still run their own handler.
 export function overlayDismissBlocked(e: { detail: { originalEvent: { target: unknown } } }, slot: string): boolean {
   const target = e.detail.originalEvent.target as Element | null;
   const onOverlay = !!target?.closest?.(`[data-slot='${slot}']`);

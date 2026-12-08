@@ -8,14 +8,13 @@ import remarkGfm from "remark-gfm";
 
 import { sameOriginImageSrc } from "@/lib/markdown-image";
 
-// httpHref returns raw when it is an http(s) URL, otherwise undefined.
 function httpHref(raw: string | undefined): string | undefined {
   if (!raw) return undefined;
   try {
     const url = new URL(raw);
     if (url.protocol === "http:" || url.protocol === "https:") return url.href;
   } catch {
-    // not an absolute URL
+    return undefined;
   }
   return undefined;
 }
@@ -41,7 +40,6 @@ const components: Components = {
       // biome-ignore lint/performance/noImgElement: same-origin API content, not a static asset next/image could optimize.
       return <img {...p} src={safe} alt={alt} className="my-1 max-w-full" />;
     }
-    // Not loaded: show the alt text and the URL so the operator can choose to open it.
     const href = httpHref(raw);
     const label = (
       <>

@@ -102,8 +102,7 @@ func changePasswordServer(t *testing.T, clk *fakeClock) (*Server, string, func(r
 	return s, tok, post
 }
 
-// A wrong current password is a failed re-check on a valid session, not an
-// expired session: answer 403 so the console does not log the operator out.
+// 403, not 401: the console logs the operator out on a 401.
 func TestChangePasswordWrongCurrentPasswordIsForbidden(t *testing.T) {
 	_, _, post := changePasswordServer(t, newFakeClock())
 	w := post("192.0.2.43:40000", "wrong-password-xx", "correct-horse-9")

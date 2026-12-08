@@ -142,7 +142,6 @@ import type {
 import { cn } from "@/lib/utils";
 import { useActiveCompanyID } from "@/stores/company/company-store";
 
-// fmtBytes renders a human file size for the upload manifest.
 function fmtBytes(n: number): string {
   return formatBytes(n);
 }

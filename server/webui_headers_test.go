@@ -83,9 +83,8 @@ func TestHSTSOnlyOverHTTPS(t *testing.T) {
 	}
 }
 
-// The console renders Markdown from agent and target text. Without img-src a
-// Markdown image pointing off-origin is fetched as soon as it renders, which
-// leaks whatever the URL carries; the policy keeps images on this origin.
+// Without img-src a Markdown image pointing off-origin is fetched as soon as
+// it renders, leaking whatever the URL carries.
 func TestConsoleCSPImgSrc(t *testing.T) {
 	handler := (&Server{}).Handler()
 

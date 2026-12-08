@@ -79,7 +79,6 @@ function resolutionLabel(r: TaskLLMResolution): string {
   return r.name || r.model || "Unnamed config";
 }
 
-// fmtBytes renders a human file size for attachment chips.
 function fmtBytes(n: number): string {
   return formatBytes(n);
 }
