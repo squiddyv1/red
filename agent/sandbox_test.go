@@ -291,3 +291,46 @@ func TestEgressPolicyForRun(t *testing.T) {
 		t.Fatalf("policy = %+v", pol)
 	}
 }
+
+// runnerFunc adapts a function to SandboxRunner.
+type runnerFunc func(ctx context.Context, taskID string, req sandbox.ExecRequest) (sandbox.ExecResponse, error)
+
+func (f runnerFunc) Exec(ctx context.Context, taskID string, req sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+	return f(ctx, taskID, req)
+}
+
+// A cancelled run (or a deadline) says nothing about runner health: it must not
+// reach the runner when it is already done, and must not pause the task.
+func TestExecInSandboxCancellationDoesNotPause(t *testing.T) {
+	for _, before := range []bool{true, false} {
+		name := "during"
+		if before {
+			name = "before"
+		}
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls := 0
+			fr := runnerFunc(func(context.Context, string, sandbox.ExecRequest) (sandbox.ExecResponse, error) {
+				calls++
+				cancel()
+				return sandbox.ExecResponse{}, sandbox.ErrRunnerUnavailable
+			})
+			paused := 0
+			withRequiredSandbox(t, fr, func(string, error) { paused++ })
+			if before {
+				cancel()
+			}
+			ctx = WithSandboxRunInfo(ctx, SandboxRunInfo{TaskID: "1"})
+			if _, err := ExecInSandbox(ctx, []string{"true"}, "", 1000, nil); err == nil {
+				t.Fatal("cancellation returned success")
+			}
+			if before && calls != 0 {
+				t.Fatal("an already-cancelled run reached the runner")
+			}
+			if paused != 0 {
+				t.Fatalf("a cancelled run paused the task %d time(s)", paused)
+			}
+		})
+	}
+}
