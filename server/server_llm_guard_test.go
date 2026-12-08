@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Autumn-27/artex/agent"
 	"github.com/Autumn-27/artex/db"
 	"github.com/Autumn-27/norma/llm"
 )
@@ -310,5 +313,69 @@ func TestModelRouteRefusesSOCKSProxy(t *testing.T) {
 	t.Cleanup(func() { _, _ = m.pg.Exec(`DELETE FROM llm_profiles WHERE name LIKE $1`, name+"%") })
 	if rec := saveProfileRequest(s, map[string]any{"name": name, "format": "openai", "model": "probe-model", "proxy": "socks5://proxy.example:1080", "api_key": "synthetic-key", "streaming": false}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("saving a SOCKS5 proxy: HTTP %d %s, want 400", rec.Code, rec.Body.String())
+	}
+}
+
+// The run-time client checks the address each connection dials, not only the
+// URL: a name that passed the URL check and then resolves to loopback (DNS
+// rebinding) is still refused, while an allow-listed host:port is dialled.
+func TestGuardModelConfigChecksEveryDial(t *testing.T) {
+	t.Setenv(LLMPrivateEndpointsEnv, "")
+	s := &Server{}
+	fake, hits := fakeModelServer(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cfg := s.guardModelConfig(agent.ConfigFrom("openai", "probe-model", "https://model.example/v1", "synthetic-key", ""))
+	tr, ok := cfg.HTTPTransport.(*guardedModelTransport)
+	if !ok || cfg.RedirectPolicy == nil {
+		t.Fatalf("guarded config has transport %T, redirect policy %v", cfg.HTTPTransport, cfg.RedirectPolicy)
+	}
+	if c, err := tr.base.DialContext(ctx, "tcp", fake.Listener.Addr().String()); err == nil {
+		c.Close()
+		t.Fatal("a connection to a loopback address was dialled")
+	}
+	if hits.Load() != 0 {
+		t.Fatal("the loopback server was reached")
+	}
+
+	t.Setenv(LLMPrivateEndpointsEnv, fake.Listener.Addr().String())
+	cfg = s.guardModelConfig(agent.ConfigFrom("openai", "probe-model", fake.URL+"/v1", "synthetic-key", ""))
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, fake.URL+"/v1/models", nil)
+	resp, err := cfg.HTTPTransport.RoundTrip(req)
+	if err != nil {
+		t.Fatalf("allow-listed endpoint: %v", err)
+	}
+	resp.Body.Close()
+}
+
+// A request through a SOCKS5 proxy is refused even when the profile reached the
+// store before the save check existed.
+func TestGuardModelConfigRefusesSOCKSProxy(t *testing.T) {
+	s := &Server{modelLookupIP: lookupPublic}
+	cfg := agent.ConfigFrom("openai", "probe-model", "", "synthetic-key", "socks5://proxy.example:1080")
+	req, _ := http.NewRequest(http.MethodPost, "https://api.openai.com/v1/chat/completions", nil)
+	if _, err := s.guardModelConfig(cfg).HTTPTransport.RoundTrip(req); err == nil {
+		t.Fatal("a request through a SOCKS5 proxy was sent")
+	}
+}
+
+// A redirect that leaves the configured origin is returned, not followed, as
+// the model client does without the guard.
+func TestGuardModelConfigKeepsRedirectsOnOrigin(t *testing.T) {
+	s := &Server{modelLookupIP: lookupPublic}
+	cfg := s.guardModelConfig(agent.ConfigFrom("openai", "probe-model", "https://model.example/v1", "synthetic-key", ""))
+	pol, ok := cfg.RedirectPolicy.(sameOriginModelRedirects)
+	if !ok {
+		t.Fatalf("redirect policy is %T, want sameOriginModelRedirects", cfg.RedirectPolicy)
+	}
+	from := (&http.Request{URL: &url.URL{Scheme: "https", Host: "model.example", Path: "/v1/chat/completions"}}).WithContext(context.Background())
+	to := (&http.Request{URL: &url.URL{Scheme: "https", Host: "other.example", Path: "/v1/chat/completions"}}).WithContext(context.Background())
+	if err := pol.CheckRedirect(to, []*http.Request{from}); !errors.Is(err, http.ErrUseLastResponse) {
+		t.Fatalf("cross-origin redirect: %v, want ErrUseLastResponse", err)
+	}
+	same := (&http.Request{URL: &url.URL{Scheme: "https", Host: "model.example", Path: "/v2/chat/completions"}}).WithContext(context.Background())
+	if err := pol.CheckRedirect(same, []*http.Request{from}); err != nil {
+		t.Fatalf("same-origin redirect: %v", err)
 	}
 }

@@ -98,6 +98,9 @@ func TestSecretsNeverReturnedInClear(t *testing.T) {
 // back on save keeps the stored proxy instead of storing "__masked__".
 func TestLLMProfileProxyMaskedRoundTrip(t *testing.T) {
 	s, _, request := trafficEvidenceServer(t)
+	// Profile saves pass the model URL guard: the example proxy host resolves
+	// to a public address here.
+	s.modelLookupIP = lookupPublic
 	pg := s.m.PG()
 	proxy := "http://u:llm-proxy-plain@proxy.example:3128"
 	pname := fmt.Sprintf("t-secproxy-%d", time.Now().UnixNano())
