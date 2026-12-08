@@ -75,9 +75,8 @@ func (s dbTargetStore) ScopePins(scope db.TargetScopeRef) ([]*db.TargetPin, erro
 }
 
 // pinsFor returns the active pins that may cover (host, port), the pin on the
-// exact port first, as db.ActiveTargetPins does: a target on a declared port
-// has the pin on that port and the pin on port 0 as candidates, a target whose
-// port is not declared only the pin on port 0.
+// exact port first, as db.ActiveTargetPins does: a declared port also matches
+// the pin on port 0, an undeclared port only that pin.
 func pinsFor(pins []*db.TargetPin, host string, port int) []*db.TargetPin {
 	var out []*db.TargetPin
 	for _, p := range pins {
@@ -155,9 +154,8 @@ type targetCheck struct {
 	// fresh makes every lookup skip the cache: the decision of a connection
 	// (dialTarget) compares the answer it is about to dial.
 	fresh bool
-	// direct is set for a connection the platform opens itself (dialTarget):
-	// no proxy chooses its address, so no cover is name-only and the
-	// connection goes only to the addresses the run compared.
+	// direct is set for a connection the platform opens itself (dialTarget): no
+	// proxy chooses its address, so no cover is name-only.
 	direct bool
 	// checked is what the run decided about each target, read by dialTarget.
 	checked []*checkedTarget
@@ -166,8 +164,8 @@ type targetCheck struct {
 	pinsRead bool
 }
 
-// activePins returns the active pins that may cover (host, port). The pins of
-// the scope are read on the first call of a run and reused for every target.
+// activePins returns the active pins that may cover (host, port); the scope's
+// pins are read once per run.
 func (c *targetCheck) activePins(host string, port int) ([]*db.TargetPin, error) {
 	if err := c.readPins(); err != nil {
 		return nil, err
@@ -214,8 +212,8 @@ type checkedTarget struct {
 	err        error // the name did not resolve
 	exemptVoid bool
 	cover      string // what let the target pass; empty when nothing did
-	// unresolved: a name no stored exemption, grant or pin names. It is never
-	// resolved by the check and is requested by name.
+	// unresolved: a name no stored exemption, grant or pin names; never resolved
+	// by the check, requested by name.
 	unresolved bool
 }
 
@@ -280,16 +278,14 @@ func (c *targetCheck) run(targets []Target) ([]TargetRequest, TargetResult) {
 			return c.block(TargetRuleBlocked, "rule_blocked", ct, fmt.Sprintf("%s is blocked by an asset rule. %s", t, rule.Reason()))
 		}
 	}
-	// Behind a proxy the proxy chooses the address it connects to, so every pin
-	// is name-only for a call whose traffic goes through one: the recording
-	// proxy, the global egress proxy and a custom tool's own proxy all count.
-	// It is decided for this check only, from the path it decides, never from
-	// the pin row: a connection the platform opens itself (direct) is never
-	// name-only, whatever proxy is set and whatever state the pin was approved
-	// in, and a pin approved behind a proxy compares its addresses again once
-	// the proxy is gone.
-	// A direct hop (WithDirectHop, a custom tool's own proxy checked as a
-	// target) is not behind the proxies either: the tool dials it itself.
+	// Behind a proxy the proxy chooses the address it connects to, so no pin is
+	// address-binding for traffic through one: the recording proxy, the global
+	// egress proxy and a custom tool's own proxy all count. It is decided per
+	// check, from the path of that check, never from the pin row: a connection
+	// the platform opens itself (direct) or to a direct hop (WithDirectHop,
+	// which the tool dials itself) is never name-only, whatever proxy is set,
+	// and a pin approved behind a proxy compares its addresses again once the
+	// proxy is gone.
 	nameOnly := !(c.direct || DirectHop(c.ctx)) && i.nameOnly(c.tool)
 
 	// The decision on each target, in the order the call declares them. slots
@@ -443,7 +439,6 @@ func (c *targetCheck) resolve(ct *checkedTarget, fresh bool) {
 	ct.ips, ct.resolvedAt, ct.err = res.ips, res.at, err
 }
 
-// tooMany blocks a call that names more targets to request than one call may.
 func (c *targetCheck) tooMany(unpinned []TargetRequest) ([]TargetRequest, TargetResult) {
 	names := make([]string, len(unpinned))
 	audit := make([]db.InterceptTarget, len(unpinned))

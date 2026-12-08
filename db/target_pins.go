@@ -352,8 +352,8 @@ func (d *DB) ResolveTargetRequest(id int64, allowed bool, approver, remoteAddr s
 	return d.ResolveTargetRequestWith(id, allowed, approver, remoteAddr, nil)
 }
 
-// TargetAddresses are the addresses resolved for a target request that was
-// raised by name only, after a human approved it.
+// TargetAddresses are the addresses resolved for a target request raised by
+// name only, after a human approved it.
 type TargetAddresses struct {
 	IPs        []string
 	Resolver   string
@@ -361,9 +361,8 @@ type TargetAddresses struct {
 }
 
 // ResolveTargetRequestWith is ResolveTargetRequest for a request the gate
-// raised by name only (a name nothing approved is not resolved before a human
-// approves it): on approval, resolved gives the addresses to pin when the
-// request displays none. A request that displays addresses ignores resolved.
+// raised by name only: on approval, resolved gives the addresses to pin when
+// the request displays none. A request that displays addresses ignores it.
 func (d *DB) ResolveTargetRequestWith(id int64, allowed bool, approver, remoteAddr string, resolved *TargetAddresses) (pin *TargetPin, ok bool, err error) {
 	tx, err := d.Begin()
 	if err != nil {

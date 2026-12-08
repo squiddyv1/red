@@ -45,8 +45,8 @@ type TargetRequest struct {
 	// target; empty when the call names the target itself.
 	RedirectFrom string
 	// NameOnly: the check that raised the request decides traffic a proxy
-	// carries, so the proxy chooses the address. Never set for a connection
-	// the platform opens itself.
+	// carries, so the proxy chooses the address; never set for a connection the
+	// platform opens itself.
 	NameOnly bool
 }
 
@@ -125,9 +125,8 @@ func (i *Interceptor) RequestTargets(ctx context.Context, scope TargetScope, too
 		return TargetResult{Code: TargetGateUnavailable, Reason: err.Error()}
 	}
 	// An approval pins the addresses the request displays, so a request without
-	// any is never opened: approving it would pin nothing. The one exception is
-	// a name nothing approved, which the check does not resolve: it is requested
-	// by name, and Decide resolves it once a human approved it.
+	// any is never opened, with one exception: a name nothing approved, which the
+	// check does not resolve and Decide resolves once a human approves it.
 	for _, t := range targets {
 		if len(t.ResolvedIPs) == 0 && (t.Kind != TargetDomain || t.Pin != nil) {
 			return TargetResult{Code: TargetResolveFailed, Host: t.Host, Port: t.Port,
@@ -297,8 +296,7 @@ func (i *Interceptor) RequestTargets(ctx context.Context, scope TargetScope, too
 // emits nothing, and never rewrites the addresses a human may be reading.
 func (i *Interceptor) openTargetRequest(ctx context.Context, ref db.TargetScopeRef, scope TargetScope, toolName string, input []byte, t TargetRequest, ask *Decision) (*targetWaiter, error) {
 	// Raised for traffic a proxy carries, the approval covers the name for that
-	// traffic, and the row and the pin record it. Raised for a connection the
-	// platform opens itself, it is never name-only.
+	// traffic; for a connection the platform opens itself, it is never name-only.
 	nameOnly := t.NameOnly
 
 	dec := Decision{Action: "ask"}

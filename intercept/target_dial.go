@@ -43,7 +43,7 @@ func PinnedDialer(toolName string, scoped bool) func(ctx context.Context, networ
 }
 
 // pinnedDial decides one connection to addr for PinnedDialer. at, when not
-// empty, is the only address the connection may be opened to
+// empty, is the only address the connection may open to
 // (PinnedDialerDirectAt): every path that would dial addr dials at instead.
 func pinnedDial(ctx context.Context, toolName string, scoped bool, network, addr, at string) (net.Conn, error) {
 	open := addr
@@ -68,7 +68,7 @@ func pinnedDial(ctx context.Context, toolName string, scoped bool, network, addr
 }
 
 // PinnedDialerDirect is PinnedDialer for a connection ARTEX opens itself to a
-// named hop, such as a custom HTTP tool's own proxy. The hop is not behind the
+// named hop, such as a custom HTTP tool's own proxy. The hop is not behind a
 // proxy: the dial is checked and opened on the addresses the decision compared,
 // so a pin for its name cannot be satisfied by a name that later rebinds.
 func PinnedDialerDirect(toolName string) func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -78,16 +78,13 @@ func PinnedDialerDirect(toolName string) func(ctx context.Context, network, addr
 	}
 }
 
-// PinnedDialerDirectAt is PinnedDialerDirect for a named hop that another
-// layer resolved first: in ARTEX_SANDBOX=required the task's egress policy
-// resolves the name of a custom HTTP tool's own proxy and allows one address,
-// at (that IP and the port of addr). The gate decides on addr, the name, as
-// PinnedDialerDirect does, and the connection is opened to at and nowhere
-// else: under a pin, a grant or a stored exemption at must be one of the
-// addresses the decision compared, or the connection fails closed, so a name
-// that answers another address between the approval and the dial is not
-// dialled, even when the other layer allows that address. A derived exemption
-// does not compare: at is dialled as the other layer allowed it.
+// PinnedDialerDirectAt is PinnedDialerDirect for a named hop another layer
+// resolved first: in ARTEX_SANDBOX=required the task's egress policy allows one
+// address for it, at (that IP and the port of addr). The gate decides on addr,
+// the name, and the connection opens to at and nowhere else: under a pin, a
+// grant or a stored exemption at must be one of the addresses the decision
+// compared, or it fails closed, so a later answer is not dialled even when the
+// other layer allows it. A derived exemption dials at as the other layer allowed.
 func PinnedDialerDirectAt(toolName string) func(ctx context.Context, network, addr, at string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr, at string) (net.Conn, error) {
 		if at == "" {
@@ -122,9 +119,8 @@ func (i *Interceptor) baseDialer() func(ctx context.Context, network, addr strin
 // nothing else; an address outside them fails closed.
 //
 // at, when not empty, is the one address another layer allowed for addr
-// (PinnedDialerDirectAt): it is what a derived exemption or a gate switched
-// off dials instead of addr, and any other cover dials it only if it is one of
-// the addresses the lookup compared.
+// (PinnedDialerDirectAt): a derived exemption or a gate switched off dials it
+// instead of addr, and any other cover dials it only if the lookup compared it.
 func (i *Interceptor) dialTarget(ctx context.Context, scope TargetScope, toolName, network, addr, at string) (net.Conn, error) {
 	open := addr
 	if at != "" {
@@ -163,8 +159,8 @@ func (i *Interceptor) dialTarget(ctx context.Context, scope TargetScope, toolNam
 		return i.baseDialer()(ctx, network, open)
 	default:
 		// coverScope lands here too: the grant covers the name, but the
-		// connection is still bound to the addresses the decision compared,
-		// as for an address-pinned cover.
+		// connection is still bound to the addresses the decision compared, as
+		// for an address-pinned cover.
 		if at == "" {
 			return i.dialAddrs(ctx, network, ct.ips, t.Port)
 		}

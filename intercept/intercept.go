@@ -237,9 +237,9 @@ func (i *Interceptor) nameOnly(toolName string) bool {
 }
 
 // directHopKey marks a check or a connection the platform opens itself to a
-// named hop. A custom HTTP tool's own proxy is such a hop: the tool dials the
-// proxy directly, and the proxy, not ARTEX, connects to the target. Pins for it
-// bind the addresses the decision compared, never the name alone.
+// named hop. A custom HTTP tool's own proxy is one: the tool dials the proxy
+// directly, and the proxy, not ARTEX, connects to the target, so its pins bind
+// the addresses the decision compared, never the name alone.
 type directHopKey struct{}
 
 // WithDirectHop marks ctx as a direct connection to the hop being checked or
@@ -248,7 +248,6 @@ func WithDirectHop(ctx context.Context) context.Context {
 	return context.WithValue(ctx, directHopKey{}, true)
 }
 
-// DirectHop reports whether ctx was marked by WithDirectHop.
 func DirectHop(ctx context.Context) bool {
 	v, _ := ctx.Value(directHopKey{}).(bool)
 	return v
@@ -1607,10 +1606,10 @@ func (i *Interceptor) cancelPending(pendingID int64, audit *db.InterceptAudit) b
 
 var ErrAlreadyDecided = errors.New("approval already decided or does not exist; please refresh the list")
 
-// ErrTargetAddressBlocked reports an approval of a request raised by name whose
-// name resolved, on approval, to an address an asset block rule refuses. Nothing
-// is pinned and the request is closed as denied by the system; the error wraps
-// ErrAlreadyDecided, as a click the system turned into a denial does.
+// ErrTargetAddressBlocked reports an approval whose name resolved to an address
+// an asset block rule refuses. Nothing is pinned and the request is closed as
+// denied by the system; the error wraps ErrAlreadyDecided, as a system denial of
+// a click does.
 var ErrTargetAddressBlocked = errors.New("the approved name resolves to an address an asset block rule refuses")
 
 // Decide resolves a pending request. Called by the HTTP decide endpoint.
@@ -1662,8 +1661,8 @@ func (i *Interceptor) Decide(pendingID int64, allowed bool, approver, remoteAddr
 // resolveApprovedName resolves the name of a target request the gate raised by
 // name only, now that a human approved it, and returns the addresses to pin.
 // It returns nil for any other request: those pin the addresses they display.
-// A name that does not resolve is refused like a request without addresses,
-// and the request stays open.
+// A name that does not resolve is refused like a request without addresses, and
+// the request stays open.
 func (i *Interceptor) resolveApprovedName(pendingID int64) (*db.TargetAddresses, error) {
 	detail, err := i.db.GetInterceptDetail(pendingID)
 	if err != nil || detail == nil || detail.Audit == nil || len(detail.Audit.Targets) != 1 {
@@ -1679,10 +1678,9 @@ func (i *Interceptor) resolveApprovedName(pendingID int64) (*db.TargetAddresses,
 	}
 	// The addresses meet the asset block rules before anything is pinned, as
 	// the gate matches every address it resolves. One blocked address refuses
-	// the whole approval: a pin never holds a blocked address, and a partial
-	// pin would cover a name that still answers it. A block is final in the
-	// gate (it opens no request), so the request is closed as denied by the
-	// system instead of left open for an approval that can never pin.
+	// the whole approval: a partial pin would cover a name that still answers
+	// it, and a block opens no request, so the request is closed as denied by
+	// the system instead of left open for an approval that can never pin.
 	ref, err := detailScope(detail)
 	if err != nil {
 		return nil, err

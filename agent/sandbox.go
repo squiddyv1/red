@@ -93,13 +93,11 @@ func SandboxRunInfoFromContext(ctx context.Context) (SandboxRunInfo, bool) {
 }
 
 // sandboxPolicyResolver, when set, resolves names for the egress policies the
-// panel builds. Tests install a table resolver so a name can answer differently
-// between two lookups; production leaves it nil and the policy resolves with the
-// system resolver.
+// panel builds; tests use it so a name can answer differently between lookups.
 var sandboxPolicyResolver func(ctx context.Context, host string) ([]netip.Addr, error)
 
-// SetSandboxPolicyResolver installs (or clears, with nil) the resolver of the
-// egress policies built for a run. Test seam only.
+// SetSandboxPolicyResolver installs the test resolver of the egress policies,
+// or clears it with nil.
 func SetSandboxPolicyResolver(f func(ctx context.Context, host string) ([]netip.Addr, error)) {
 	sandboxPolicyResolver = f
 }

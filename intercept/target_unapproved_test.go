@@ -229,12 +229,11 @@ func TestApprovingNameRequestPinsResolvedAddresses(t *testing.T) {
 }
 
 // A name approved by name meets the asset block rules on the addresses it
-// resolves to on approval, before anything is pinned. One blocked address (here
-// inside a blocked range, next to a clean one) refuses the whole approval: no
-// pin, the request closed as denied by the system, the waiting call refused,
-// and no dial reaches the address. A clean name pins and dials as before, and
-// a pinned name that later answers a blocked address is refused at the check
-// and at the dial.
+// resolves to on approval, before anything is pinned. One blocked address
+// refuses the whole approval: no pin, the request closed as denied by the
+// system, the waiting call refused, and no dial reaches the address. A clean
+// name pins and dials as before, and a pinned name that later answers a blocked
+// address is refused at the check and at the dial.
 func TestApprovedNameResolvingToBlockedAddressIsNotPinned(t *testing.T) {
 	d := targetTestDB(t)
 	ic := New(d)

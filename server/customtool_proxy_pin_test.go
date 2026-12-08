@@ -235,14 +235,11 @@ func proxyCanary(t *testing.T, addr string) (*atomic.Int32, string) {
 }
 
 // ARTEX_SANDBOX=required with the gate on: the approved proxy of a custom HTTP
-// tool is dialled at the address its approval pinned. The proxy name answers
-// the pinned address when the sandbox checks the proxy and when the gate
-// approves it, and another address when the sandbox dialer resolves it again
-// for the connection. An in-scope rebound address is not dialled, whether the
-// gate's own lookup still answers the pinned address or answers the rebound one
-// too; an address outside the scope or default-denied stays refused by the
-// sandbox; a name that keeps its pinned address connects. A tool without its
-// own proxy reaches its approved target as before.
+// tool is dialled at the address its approval pinned. The name answers the
+// pinned address to the sandbox check and the approval, and another address to
+// the sandbox dialer; an in-scope rebound address is not dialled, an
+// out-of-scope or default-denied one stays refused. A tool without its own
+// proxy reaches its target as before.
 func TestCustomHTTPOwnProxyPinnedAtDial(t *testing.T) {
 	const (
 		name     = "proxy.example.com"
@@ -332,12 +329,11 @@ func TestCustomHTTPOwnProxyPinnedAtDial(t *testing.T) {
 }
 
 // ARTEX_SANDBOX=required with the gate on, a tool with use_recording_proxy and
-// its own proxy: the call goes through the tool's own proxy while capture is
-// off and no global proxy is set. The operator sets a global proxy after the
-// call's transport is built (httpToolTransportHook). The call keeps the proxy
-// it chose, checked and built its transport for, and the dial of that proxy
-// stays pinned: when the name answers another in-scope address at the dial,
-// that address gets nothing and the call fails closed.
+// its own proxy: capture off and no global proxy, so the call goes through the
+// tool's own proxy. The operator sets a global proxy after the transport is
+// built (httpToolTransportHook). The call keeps the proxy it chose and checked,
+// and its dial stays pinned: an in-scope rebound address at the dial gets
+// nothing and the call fails closed.
 func TestCustomHTTPOwnProxyStaysPinnedWhenOperatorProxyChangesMidCall(t *testing.T) {
 	const (
 		name     = "proxy.example.com"
@@ -406,13 +402,10 @@ func TestCustomHTTPOwnProxyStaysPinnedWhenOperatorProxyChangesMidCall(t *testing
 }
 
 // ARTEX_SANDBOX=required with the gate on, a tool with its own approved proxy.
-// The operator switches the task's gate off after the call's transport is built
-// (httpToolTransportHook). In the first case the gate is switched back on
-// before the connection, by the sandbox lookup of the dial, which answers
-// another in-scope address: the dial still goes through the gate's pinned
-// dialer, so the rebound address gets nothing and the call fails closed. In the
-// second case the gate stays off: the proxy is dialled at the address the
-// sandbox allowed, as with the gate off.
+// The operator switches the task's gate off after the transport is built
+// (httpToolTransportHook). Switched back on by the sandbox lookup at the dial,
+// the pinned dialer still runs and the rebound address gets nothing; left off,
+// the proxy is dialled at the address the sandbox allowed.
 func TestCustomHTTPOwnProxyStaysPinnedWhenGateFlipsMidCall(t *testing.T) {
 	const (
 		name     = "proxy.example.com"
