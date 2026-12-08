@@ -52,6 +52,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { useSideQuestions } from "@/hooks/use-side-questions";
 import { api } from "@/lib/api";
 import { shouldSubmitOnKey, useChatSendMode } from "@/lib/chat-send-mode";
+import { formatBytes } from "@/lib/format";
 import { MOCK } from "@/lib/mock/enabled";
 import { isBtwCommand } from "@/lib/side-questions";
 import { openSSE, type SSEStream } from "@/lib/sse";
@@ -78,11 +79,9 @@ function resolutionLabel(r: TaskLLMResolution): string {
   return r.name || r.model || "Unnamed config";
 }
 
-// fmtBytes renders a human file size for attachment chips (mirrors transcript.tsx).
+// fmtBytes renders a human file size for attachment chips.
 function fmtBytes(n: number): string {
-  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
-  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
-  return `${n} B`;
+  return formatBytes(n);
 }
 
 // ── Reliability model (see docs/task-session-history-sse-remediation.md) ──────────

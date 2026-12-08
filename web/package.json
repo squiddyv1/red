@@ -13,6 +13,7 @@
     "check:fix": "biome check --write",
     "prepare": "husky",
     "test:replay": "node --test scripts/replay.test.mjs",
+    "test:format": "node --test src/lib/format.test.mjs",
     "test:markdown": "node --test src/components/markdown.test.mjs"
   },
   "lint-staged": {

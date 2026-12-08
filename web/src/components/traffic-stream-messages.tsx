@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { api } from "@/lib/api";
+import { formatBytes } from "@/lib/format";
 import { createTrafficStreamPager, emptyTrafficStreamState, type TrafficStreamState } from "@/lib/traffic-stream";
 import type { TrafficStreamDirection, TrafficStreamMessage } from "@/lib/types";
 
@@ -15,11 +16,7 @@ import type { TrafficStreamDirection, TrafficStreamMessage } from "@/lib/types";
 const HEX_PREVIEW_BYTES = 64 * 1024;
 
 function fmtBytes(n: number) {
-  if (n <= 0) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), units.length - 1);
-  const v = n / 1024 ** i;
-  return `${i === 0 ? v : v.toFixed(1)} ${units[i]}`;
+  return formatBytes(n);
 }
 
 function fmtDirection(direction: string) {

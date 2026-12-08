@@ -24,6 +24,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { api } from "@/lib/api";
+import { formatBytes } from "@/lib/format";
 import type { Activity, InterceptPending } from "@/lib/types";
 
 // ---- per-agent lane tone (planner + work#1/#2/#3 …) ---------------------------
@@ -563,9 +564,7 @@ function MessageBlock({
 // and shown in full (bubble is whitespace-pre-wrap, so long/multi-line text wraps).
 // fmtBytes renders a human file size for attachment chips.
 function fmtBytes(n: number): string {
-  if (n >= 1 << 20) return `${(n / (1 << 20)).toFixed(1)} MB`;
-  if (n >= 1 << 10) return `${(n / (1 << 10)).toFixed(1)} KB`;
-  return `${n} B`;
+  return formatBytes(n);
 }
 
 type MsgAttachment = { name: string; path: string; size: number };
